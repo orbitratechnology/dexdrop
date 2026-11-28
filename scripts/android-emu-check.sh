@@ -125,6 +125,34 @@ else
   app_sh "ls /data/data/$pkg/shared_prefs" | grep -q keyring-dexdrop ||
     fail "no keyring-dexdrop store in the app's SharedPreferences"
   note "- The identity key is in the Android Keystore; identity.json holds only the certificate"
+
+  # An older install's identity, its key still in the file (version 1, as
+  # DexDrop kept it before the Keystore): the CLI makes one (it has no Java
+  # VM here, so its key stays in its file), it takes the place of the app's
+  # identity.json (written into the app's own file, which keeps its owner),
+  # and the app starts again. The key must move into the Keystore and the
+  # file keep only the certificate: the same device, the same ID.
+  dexdrop --state "$dev/old" id >"$out/old-identity.txt" 2>&1 || fail "the CLI could not make an identity"
+  old_file=$(sh_ "find $dev/old -name identity.json | head -1" | tr -d '\r')
+  old_ident=$(sh_ "cat $old_file" | tr -d ' \t\r\n')
+  case "$old_ident" in *key_pkcs8*) ;; *) fail "the CLI's identity keeps no key in its file (${old_ident:0:120})" ;; esac
+  old_cert=$(grep -oE '"cert_der":"[^"]+"' <<<"$old_ident")
+  app_file=$(app_sh "find /data/data/$pkg -name identity.json | head -1" | tr -d '\r')
+  sh_ "am force-stop $pkg"
+  app_sh "cat $old_file > $app_file" || fail "could not put the older identity in place"
+  ad open "$pkg" --relaunch >/dev/null || fail "the app did not open again"
+  ad wait text "Nearby" 60000 >/dev/null || { step 00-relaunch-failed; fail "the home screen did not appear after the identity changed"; }
+  moved=$(app_sh "cat $app_file" | tr -d ' \t\r\n')
+  case "$moved" in
+    *key_pkcs8*) fail "the older identity's key stayed in identity.json (no move to the Keystore)" ;;
+    *'"key_in_system_store":true'*) ;;
+    *) fail "the older identity was not kept (identity.json: ${moved:0:120})" ;;
+  esac
+  [ "$(grep -oE '"cert_der":"[^"]+"' <<<"$moved")" = "$old_cert" ] ||
+    fail "the app made a new identity instead of moving the older one's key"
+  crash=$(app_crash)
+  [ -z "$crash" ] || fail "the app crashed moving the key: $crash"
+  note "- An older install's identity (its key in the file) moved into the Android Keystore on launch: the same certificate, the key gone from the file"
 fi
 note "- Launched: home screen shown ($(($(date +%s) - t0)) s)"
 
