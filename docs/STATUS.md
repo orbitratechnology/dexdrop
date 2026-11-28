@@ -196,7 +196,7 @@ names the test or check; "Gap" is what is still missing.
 | FR-080 Remote connection | P1 | Done | Iroh 1.5: direct path with hole punching, the route shown (direct / through a relay) and followed live; engine test over a local relay | Real NATs and carrier networks not measured |
 | FR-081 Relay fallback | P1 | Partial | Relay carries only encrypted data (two layers: Iroh and DexDrop's TLS); configurable (`DEXDROP_RELAY_URL`, `--relay`) | Uses n0's public relays until the project runs its own `iroh-relay` (PRD 9.5) |
 | FR-082 Remote consent | P1 | Done | Same consent, trust and verification number as local; invitations carry the key and relay; known devices from any network | Codes stay local (no rendezvous service) |
-| FR-083 – FR-084 Browser | P2 | Partial | Web preview says browsers cannot discover or connect | Phase 7 |
+| FR-083 – FR-084 Browser | P2 | Partial | Devices accept browsers over Iroh's relay (`dexdrop-web/1`, ADR-012), and the browser's client (`crates/dexdrop-web`, built for WebAssembly in CI) sends files to a device with its invitation: the device asks its user, both show the same verification number, the files arrive whole (`crates/dexdrop-web/tests/browser.rs`, a local relay) | The web build's pages (pick files, the invitation, progress, a download for receiving) and receiving in the browser come next; until then the web preview says what it cannot do |
 
 ## UX and platform requirements (PRD 7, 8, 10)
 
@@ -246,7 +246,7 @@ Audited 2026-11-23 against the PRD's technology stack.
 | Phones' files | Media browser; system pickers in open mode | Photos, videos and audio are browsed in the app and sent in place: Android through MediaStore with the granular `READ_MEDIA_*` permissions, iOS through PhotoKit. Documents come through Android's `ACTION_OPEN_DOCUMENT` with a persistable grant, and iOS's document picker with a bookmark and security scope. Selections hold reference paths (`dexdrop_core::asset`), read through `dexdrop_core::source` and never copied (ADR-009, `docs/FILE_SELECTION.md`) | Done, checked on the emulator and the simulator (CI runs 103, 105, 110). Not yet: iCloud placeholders not downloaded to the iPhone |
 | iOS background | not guaranteed | foreground transfers, journaled, resumed on return | Done as the PRD expects |
 | Android background | — | a `dataSync` foreground service while files move, with Wi-Fi locks so the radio does not doze (docs/CONNECTIVITY.md 4.1) | Done |
-| Browser | WebRTC, optional | web preview of the UI only, no engine | Not planned for v1 |
+| Browser | WebRTC, optional | Iroh in the browser through its relay (not WebRTC): the same keys and invitations as internet transfers (ADR-012) | Partial: the client sends; the web pages come next |
 | Benchmarks | real devices | loopback benches in CI (throughput, files/s, memory, TCP vs QUIC); no real-device numbers yet | Open |
 
 ## Quality, acceptance and release gates (PRD 11, 13, 16)

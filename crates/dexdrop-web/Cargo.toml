@@ -1,0 +1,28 @@
+[package]
+name = "dexdrop-web"
+description = "DexDrop in a browser: sending to a device over the internet (FR-083)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The browser's side of DexDrop (docs/ARCHITECTURE.md ADR-012): an Iroh
+# endpoint that reaches a device through its relay with the key and relay
+# an invitation carries, and DexDrop's session protocol straight on the
+# Iroh stream (remote::WEB_ALPN). It builds for wasm32-unknown-unknown (the
+# app's web build) and natively, where tests run it against the engine.
+[features]
+# Tests against a local Iroh relay (self-signed certificate).
+test-relay = ["iroh/test-utils"]
+
+[dependencies]
+dexdrop-core = { path = "../dexdrop-core" }
+blake3 = "1.8.7"
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
+iroh = { version = "1.5.0", default-features = false, features = ["tls-ring"] }
+thiserror = "2"
+tokio = { version = "1.54.1", default-features = false, features = ["io-util", "sync", "macros"] }
+
+[dev-dependencies]
+dexdrop-net = { path = "../dexdrop-net", features = ["test-relay"] }
+tempfile = "3"
+tokio = { version = "1.54.1", features = ["full", "test-util"] }

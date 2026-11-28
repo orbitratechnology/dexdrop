@@ -664,3 +664,39 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
   legacy mode, a soft access point any device joins, rather than Mobile
   Hotspot (which shares the internet connection and needs one); the WLAN
   API with a profile made for the transfer to join, deleted after.
+
+## ADR-012: Browsers send and receive through Iroh's relay, without the inner TLS
+
+Status: accepted (phase 7a: devices accept browsers, and the browser's
+client sends to them; the web build's pages and receiving come next).
+
+- **The route.** A browser cannot discover devices or open TCP
+  connections, but Iroh 1.5 builds for `wasm32-unknown-unknown` and
+  reaches its relays over WebSockets. So a page reaches a device the way
+  an internet transfer does, with the Ed25519 key and home relay an
+  invitation carries; every browser connection goes through that relay,
+  end-to-end encrypted. n0's public relays accept browsers.
+- **No TLS inside the Iroh stream for browsers.** Devices run their own
+  TLS 1.3 inside Iroh's, with their device certificate; a browser has no
+  certificate (its generation is native-only). Iroh's handshake is TLS 1.3
+  with both ends' raw Ed25519 keys, client authentication mandatory, and
+  the remote's key verified, and those keys are DexDrop's device IDs. So
+  devices accept browsers on a second protocol name, `dexdrop-web/1`
+  (`remote::WEB_ALPN`): the session protocol straight on the Iroh stream,
+  the browser's Iroh key its device ID, and the verification number and
+  pairing binding exported from Iroh's TLS session with DexDrop's labels.
+  Everything after the handshake is the devices' own code
+  (`incoming::serve`).
+- **The browser's client is a crate of its own** (`crates/dexdrop-web`):
+  the engine needs Tokio's runtime and the file system, a page has
+  neither. It speaks the same wire protocol over files held in memory
+  (NSH's picker hands the page whole files, up to 512 MiB each), and
+  builds both for WebAssembly (CI builds it) and natively, where its tests
+  run it against the real engine through a local relay.
+- **A page's identity** is a random key the page keeps between visits;
+  trusting a browser is trusting that key.
+- **Last words.** Dropping an Iroh connection's last handle closes it at
+  once and loses what is still in flight (a refusal, `Complete`): devices
+  keep an internet connection up to 3 s after its session for the other
+  side to close it, and the browser closes its endpoint gracefully.
+

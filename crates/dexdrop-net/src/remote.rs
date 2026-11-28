@@ -31,6 +31,37 @@ use crate::tls::BoxLink;
 /// The application protocol on Iroh connections.
 pub const ALPN: &[u8] = b"dexdrop/1";
 
+/// Browsers' sessions (FR-083, docs/ARCHITECTURE.md ADR-012): DexDrop's
+/// protocol straight on the Iroh stream, without the TLS inside it, which a
+/// browser cannot run (no device certificate there). Iroh's own TLS 1.3
+/// already proves both ends' Ed25519 keys, which are DexDrop's device IDs,
+/// and encrypts end to end through the relay.
+pub const WEB_ALPN: &[u8] = b"dexdrop-web/1";
+
+/// Keying-material labels, the same as the inner TLS's (`tls.rs`): the
+/// verification number and the pairing proofs' binding.
+const SAS_LABEL: &[u8] = b"EXPORTER-dexdrop-sas";
+const BINDING_LABEL: &[u8] = b"EXPORTER-dexdrop-pairing";
+
+/// Who a browser's connection comes from, as the inner TLS would say it:
+/// its Iroh key (verified by Iroh's handshake) is its device ID, and the
+/// verification number and pairing binding come from Iroh's TLS session.
+pub fn web_session(conn: &Connection) -> Result<crate::tls::PeerSession, String> {
+    let key = *conn.remote_id().as_bytes();
+    let mut material = [0u8; 32];
+    conn.export_keying_material(&mut material, SAS_LABEL, b"")
+        .map_err(|e| format!("{e:?}"))?;
+    let mut binding = [0u8; 32];
+    conn.export_keying_material(&mut binding, BINDING_LABEL, b"")
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(crate::tls::PeerSession {
+        peer_id: dexdrop_core::PeerId::from_ed25519_key(&key),
+        sas: dexdrop_core::identity::sas_digits(&material),
+        binding,
+        key: Some(key),
+    })
+}
+
 /// Which relay servers carry traffic when no direct path exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Relay {
@@ -109,7 +140,7 @@ pub async fn bind(identity: &Identity, config: &RemoteConfig) -> Result<Endpoint
     };
     builder
         .secret_key(secret)
-        .alpns(vec![ALPN.to_vec()])
+        .alpns(vec![ALPN.to_vec(), WEB_ALPN.to_vec()])
         .relay_mode(relay)
         .bind()
         .await

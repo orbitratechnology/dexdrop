@@ -38,8 +38,8 @@ Follow `docs/TESTING.md` (from https://nsh.dev/docs/testing-and-trace.md):
 - agent-device scripts (`scripts/*-check.sh`) only for what crosses apps:
   system pickers, the CLI as the other device, network discovery.
 - Before pushing: `cargo fmt --all`,
-  `cargo clippy --workspace --all-targets --features dexdrop-net/test-relay`,
-  `cargo test --workspace --features dexdrop-net/test-relay` (~25 s).
+  `cargo clippy --workspace --all-targets --features dexdrop-net/test-relay,dexdrop-web/test-relay`,
+  `cargo test --workspace --features dexdrop-net/test-relay,dexdrop-web/test-relay` (~30 s).
 
 ## Keep the docs current
 

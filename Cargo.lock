@@ -1581,6 +1581,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dexdrop-web"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "dexdrop-core",
+ "dexdrop-net",
+ "getrandom 0.4.3",
+ "iroh",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "diatomic-waker"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -61,7 +61,7 @@ map_files() {
       scripts/desktop-check.py)
         out+=(linux windows apple) ;;
       # Shared code: its tests; platforms only for their own lines (below).
-      crates/dexdrop-core/* | crates/dexdrop-net/* | crates/dexdrop-cli/* | crates/dexdrop-bench/*)
+      crates/dexdrop-core/* | crates/dexdrop-net/* | crates/dexdrop-web/* | crates/dexdrop-cli/* | crates/dexdrop-bench/*)
         out+=(engine app) ;;
       app/src/* | app/tests/* | app/assets/* | app/theme.json | app/*.png)
         out+=(app) ;;

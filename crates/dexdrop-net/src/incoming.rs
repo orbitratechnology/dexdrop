@@ -31,16 +31,38 @@ pub(crate) enum Via {
     /// The internet (Iroh); the connection, to check the sender's key and
     /// follow the route.
     Internet(iroh::endpoint::Connection),
+    /// A browser over the internet (`remote::WEB_ALPN`): no TLS inside the
+    /// Iroh stream; Iroh's handshake says who it is.
+    Web(iroh::endpoint::Connection),
 }
 
 pub(crate) async fn handle(ctx: Arc<Ctx>, link: tls::BoxLink, via: Via) {
+    let conn = match &via {
+        Via::Internet(conn) | Via::Web(conn) => Some(conn.clone()),
+        Via::Nearby(_) => None,
+    };
     if let Err(err) = run(ctx, link, via).await {
         tracing::debug!("incoming connection ended: {err}");
     }
+    // Over the internet the last words (a refusal, Complete) may still be
+    // on their way: dropping the connection's last handle would close it
+    // at once and lose them. It goes when the other side closes it, or
+    // after a few seconds.
+    if let Some(conn) = conn {
+        let _ = tokio::time::timeout(LAST_WORDS, conn.closed()).await;
+    }
 }
 
+/// How long an internet connection stays after its session, for the last
+/// messages to arrive.
+const LAST_WORDS: Duration = Duration::from_secs(3);
+
 async fn run(ctx: Arc<Ctx>, link: tls::BoxLink, via: Via) -> Result<(), SessionError> {
-    let (mut stream, peer) = tokio::time::timeout(HANDSHAKE, tls::accept(&ctx.tls, link))
+    if let Via::Web(conn) = &via {
+        let peer = crate::remote::web_session(conn).map_err(SessionError::Protocol)?;
+        return serve(ctx, link, peer, via).await;
+    }
+    let (stream, peer) = tokio::time::timeout(HANDSHAKE, tls::accept(&ctx.tls, link))
         .await
         .map_err(|_| WireError::Timeout)?
         .map_err(WireError::from)?;
@@ -53,6 +75,20 @@ async fn run(ctx: Arc<Ctx>, link: tls::BoxLink, via: Via) -> Result<(), SessionE
             "the internet key and the certificate name different devices".into(),
         ));
     }
+    serve(ctx, stream, peer, via).await
+}
+
+/// The session after the handshake, the same for every way in: the
+/// sender's Hello and proof, its offer, the user's answer, the files.
+async fn serve<S>(
+    ctx: Arc<Ctx>,
+    mut stream: S,
+    peer: tls::PeerSession,
+    via: Via,
+) -> Result<(), SessionError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let route = match &via {
         // A device that joined the network this one hosts came over the
         // direct link.
@@ -64,7 +100,7 @@ async fn run(ctx: Arc<Ctx>, link: tls::BoxLink, via: Via) -> Result<(), SessionE
             Route::PeerToPeer
         }
         Via::Nearby(peer) => crate::link::local_route(*peer),
-        Via::Internet(conn) => crate::remote::route(conn),
+        Via::Internet(conn) | Via::Web(conn) => crate::remote::route(conn),
     };
 
     let hello = match wire::read_msg_within(&mut stream, HANDSHAKE).await? {
@@ -267,9 +303,9 @@ async fn run(ctx: Arc<Ctx>, link: tls::BoxLink, via: Via) -> Result<(), SessionE
 
 /// Whether the sender went away while the user was deciding: the stream
 /// already ended. (Checked without waiting.)
-fn gone_while_deciding(stream: &mut crate::tls::ServerStream) -> bool {
+fn gone_while_deciding<S: tokio::io::AsyncRead + Unpin>(stream: &mut S) -> bool {
     use std::task::{Context, Poll};
-    use tokio::io::{AsyncRead, ReadBuf};
+    use tokio::io::ReadBuf;
     let waker = futures_util::task::noop_waker();
     let mut cx = Context::from_waker(&waker);
     let mut byte = [0u8; 1];

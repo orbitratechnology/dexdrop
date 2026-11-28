@@ -275,7 +275,12 @@ pub async fn spawn(
                         tokio::time::timeout(Duration::from_secs(20), incoming.into_future()).await
                         && let Ok(link) = crate::remote::accept(conn.clone()).await
                     {
-                        incoming::handle(ctx, link, incoming::Via::Internet(conn)).await;
+                        let via = if conn.alpn() == crate::remote::WEB_ALPN {
+                            incoming::Via::Web(conn)
+                        } else {
+                            incoming::Via::Internet(conn)
+                        };
+                        incoming::handle(ctx, link, via).await;
                     }
                     drop(slot);
                 });
