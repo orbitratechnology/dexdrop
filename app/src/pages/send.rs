@@ -16,7 +16,7 @@ use crate::{
     bridge,
     pages::body,
     state::{
-        Category, Picked, Route, Selection, desktop_platform, picked, platform_label, push,
+        Category, Picked, Route, Selection, desktop_platform, picked, platform_label, pop, push,
         reset_to, selection, toast,
     },
     ui::{self, Icon, Variant, muted, space},
@@ -616,6 +616,13 @@ fn sources() -> Vec<Source> {
                 hue: ui::Source::Folder,
                 pick: || choose(OpenDialog::folders()),
             },
+            Source {
+                icon: Icon::Doc,
+                label: "Text",
+                detail: "Typed or pasted, sent as a text file",
+                hue: ui::Source::Files,
+                pick: || push(Route::Text),
+            },
         ];
     }
     let mut list = vec![
@@ -813,7 +820,7 @@ fn empty_hero() -> impl IntoElement {
     // less the header (about 100 pt), the choices and the tab bar, less
     // the art and two lines of text.
     let room = window().height.0 - 100.0 - dock_height(false) - ui::above_tab_bar();
-    let top = ((room - (art + 90.0)) / 2.0).clamp(space::M, 160.0);
+    let top = ((room - (art + 90.0 + TEXT_LINK)) / 2.0).clamp(space::M, 160.0);
     view()
         .items_center()
         .gap(px(space::S))
@@ -831,6 +838,134 @@ fn empty_hero() -> impl IntoElement {
                 .text_center()
                 .max_w(px(300.0)),
         )
+        // Text, as a link: the sources below fill a small phone's thumb
+        // reach already (FR-037).
+        .child(
+            ui::icon_btn(Icon::Doc, "Send text", Variant::Plain)
+                .test_id("pick-text")
+                .on_press(|| push(Route::Text)),
+        )
+}
+
+/// The room the phones' "Send text" link takes in the hero.
+const TEXT_LINK: f32 = 44.0;
+
+/// The name a text goes by: its first line, cleaned of what file names
+/// cannot hold and shortened, as a `.txt` file ("Text.txt" when it has no
+/// words).
+pub fn text_file_name(text: &str) -> String {
+    let first = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let cleaned: String = first
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    let mut name = String::new();
+    for word in words {
+        let next = if name.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{name} {word}")
+        };
+        if next.chars().count() > 40 {
+            if name.is_empty() {
+                name = word.chars().take(40).collect();
+            }
+            break;
+        }
+        name = next;
+    }
+    let name = name.trim_matches('.').trim();
+    if name.is_empty() {
+        "Text.txt".to_owned()
+    } else {
+        format!("{name}.txt")
+    }
+}
+
+/// Text to send (FR-037), typed or pasted: it goes as a `.txt` file, which
+/// any DexDrop (and any other app) opens, and the receiver can copy it.
+pub fn text_page() -> impl IntoElement {
+    let entry = signal(String::new());
+    let add = move || {
+        let text = entry.with_untracked(|e| e.clone());
+        if text.trim().is_empty() {
+            toast(NoticeKind::Info, "Write or paste some text first.");
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // In staging, which the engine tidies once nothing sends it.
+            let dir = bridge::state_dir("staging")
+                .join(dexdrop_core::hex(&dexdrop_core::random_bytes::<6>()));
+            let path = dir.join(text_file_name(&text));
+            let written = blocking(move || {
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(&path, text.as_bytes())?;
+                Ok::<_, std::io::Error>(path)
+            });
+            detached(async move {
+                match written.await {
+                    Ok(Ok(path)) => {
+                        select(vec![path]);
+                        pop();
+                    }
+                    Ok(Err(err)) => {
+                        toast(NoticeKind::Error, format!("Could not keep the text: {err}"))
+                    }
+                    Err(_) => {}
+                }
+            });
+        }
+    };
+    body(
+        view()
+            .gap(px(space::L))
+            .child(muted("It arrives as a text file the other device can open or copy.").w_full())
+            .child(
+                ui::field("Text", ui::FieldSize::Regular)
+                    .test_id("text-entry")
+                    .multiline(true)
+                    .min_h(px(160.0))
+                    .py(px(space::M))
+                    .value(move || entry.get())
+                    .on_change(move |v: &str| entry.set(v.to_owned()))
+                    .placeholder("Write or paste text")
+                    .self_stretch(),
+            )
+            .child(
+                ui::icon_btn(Icon::Copy, "Paste", Variant::Secondary)
+                    .test_id("paste-text")
+                    .on_press(move || {
+                        let pasted = clipboard_string();
+                        spawn(async move {
+                            let text = pasted.await;
+                            if text.is_empty() {
+                                toast(NoticeKind::Info, "The clipboard has no text.");
+                            } else {
+                                entry.update(|e| e.push_str(&text));
+                            }
+                        });
+                    }),
+            )
+            .child(
+                ui::icon_btn(Icon::Plus, "Add to send", Variant::Primary)
+                    .test_id("add-text")
+                    .self_stretch()
+                    .disabled(move || entry.with(|e| e.trim().is_empty()))
+                    .on_press(add),
+            ),
+    )
 }
 
 /// Computers: the two choices side by side at the top, flat (no shadow),
@@ -1798,5 +1933,27 @@ fn apply_qr(
         }
         Some(Err(err)) => toast(NoticeKind::Error, err.to_string()),
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::text_file_name;
+
+    /// A text goes by its first words, cleaned of what file names cannot
+    /// hold, at most 40 characters, as a `.txt` file.
+    #[test]
+    fn a_text_is_named_by_its_first_line() {
+        assert_eq!(text_file_name("Meeting at 5\nRoom 2"), "Meeting at 5.txt");
+        assert_eq!(
+            text_file_name("\n\n  https://a.b/c?d  "),
+            "https a.b c d.txt"
+        );
+        assert_eq!(text_file_name("   \n\t"), "Text.txt");
+        assert_eq!(text_file_name("../.."), "Text.txt");
+        let long =
+            text_file_name("The quick brown fox jumps over the lazy dog and keeps on running");
+        assert_eq!(long, "The quick brown fox jumps over the lazy.txt");
+        assert_eq!(text_file_name(&"x".repeat(80)).len(), 44);
     }
 }

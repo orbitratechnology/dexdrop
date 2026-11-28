@@ -142,7 +142,7 @@ names the test or check; "Gap" is what is still missing.
 | ID | P | Status | Evidence | Gap |
 |---|---|---|---|---|
 | FR-001 No account | P0 | Done | Starts on the home screen; no sign-in exists | |
-| FR-002 Cryptographic identity | P0 | Done | Ed25519, OS credential store on Windows, Linux, iOS and Android (core unit tests, CI Windows keystore; Android Keystore through `android-native-keyring-store` with the context NSH sets, checked on CI's emulator) | macOS Keychain needs signed builds; the migration of a key from an older Android install is not yet tried on a phone |
+| FR-002 Cryptographic identity | P0 | Done | Ed25519, OS credential store on Windows, Linux, iOS and Android (core unit tests, CI Windows keystore; Android Keystore through `android-native-keyring-store` with the context NSH sets, checked on CI's emulator) | macOS Keychain needs signed builds. The move of an older Android install's key (in its file) into the Keystore runs in CI's emulator: the app restarts on such an identity and keeps it, the key gone from the file |
 | FR-003 Device name | P0 | Done | Generic default (`iPhone DSO6`), rename in Settings (UI test) | |
 | FR-004 Local-network explanation | P0 | Done | iOS/macOS: one screen before discovery starts, then the system prompt (UI test `explains_the_local_network_once`, engine test, seen in the iOS Simulator); plist strings set | Android 17's permission (target API 37) when the target moves |
 | FR-005 Empty states | P0 | Done | Home: looking / blocked network → use a code / after 8 s what to check; History, Trusted devices, browser preview | |
@@ -167,7 +167,7 @@ names the test or check; "Gap" is what is still missing.
 | FR-034 Any file type | P0 | Done | Opaque bytes, no compression | |
 | FR-035 Share-sheet entry | P1 | Partial | Android: DexDrop is in the share sheet for any file (`nsh.json` `fileTypes`, NSH's `SEND`/`SEND_MULTIPLE` filters); the shared files join Send's selection and Send shows them, at launch or while running (`app/tests/opened.rs`); CI checks the APK declares the filters. macOS: Open With and drops on the Dock icon; iOS: "Open in" | Not yet tried on a phone. iOS's share sheet proper ("Share to DexDrop") needs a share extension; files opened in place from the Files app may not be readable (NSH hands over the path only) |
 | FR-036 Drag and drop | P1 | Done | Desktop drop overlay; path parsing tests on every OS | |
-| FR-037 Clipboard text | P2 | Open | — | Later |
+| FR-037 Clipboard text | P2 | Done | Send › Text (a third choice on computers, a link under Send's heading on phones): text typed or pasted goes as a `.txt` file named by its first line, which any DexDrop, older ones included, and any other app opens; a finished incoming transfer of one text file up to 1 MiB offers "Copy text" (`app/tests/text.rs`, unit tests) | The receiver copies on request, never on its own |
 | FR-040 Consent | P0 | Done | Request sheet; nothing saved before Accept (engine tests) | |
 | FR-041 Details before accepting | P0 | Done | Sender, files, size, verification number, where it is saved | |
 | FR-042 Destination | P0 | Done | The system's Downloads by default: `~/Downloads` on computers, Android's shared Download (app storage on Android 10 and older), the app's Documents on iOS (Files › On My iPhone › DexDrop). Settings › Receiving › Save to shows it everywhere; computers choose another folder or go back to Downloads; plus "Share or save" | Phones cannot choose another folder (NSH's pickers choose files) |

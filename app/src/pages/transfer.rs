@@ -593,7 +593,46 @@ fn control(
 }
 
 /// After a transfer: share or show what came in, and leave.
+/// The one small text file a finished incoming transfer brought (text sent
+/// from another device's Send › Text, FR-037), to copy.
+fn received_text(t: &TransferSnapshot) -> Option<std::path::PathBuf> {
+    if t.direction != Direction::Incoming || t.state != TransferState::Completed {
+        return None;
+    }
+    let [file] = t.saved_files.as_slice() else {
+        return None;
+    };
+    let text = file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    let small = std::fs::metadata(file).is_ok_and(|m| m.len() <= TEXT_TO_COPY);
+    (text && small).then(|| file.clone())
+}
+
+/// The largest text file offered to copy: 1 MiB.
+const TEXT_TO_COPY: u64 = 1 << 20;
+
+/// Puts a received text file's words on the clipboard.
+fn copy_text(path: std::path::PathBuf) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let read = blocking(move || std::fs::read_to_string(path));
+        spawn(async move {
+            match read.await {
+                Ok(Ok(text)) => crate::state::copy(text, "Text copied."),
+                _ => toast(
+                    dexdrop_core::api::NoticeKind::Error,
+                    "Could not read the text.",
+                ),
+            }
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = path;
+}
+
 fn after(s: impl Fn() -> TransferSnapshot + Copy + 'static) -> impl IntoElement {
+    let text = computed(move || received_text(&s()));
     let first_video = move || {
         s().items
             .iter()
@@ -603,6 +642,18 @@ fn after(s: impl Fn() -> TransferSnapshot + Copy + 'static) -> impl IntoElement 
     view()
         .self_stretch()
         .gap(px(space::S))
+        .child(when(
+            move || text.with(Option::is_some),
+            move || {
+                ui::icon_btn(Icon::Copy, "Copy text", Variant::Primary)
+                    .test_id("copy-text")
+                    .on_press(move || {
+                        if let Some(path) = text.get_untracked() {
+                            copy_text(path);
+                        }
+                    })
+            },
+        ))
         .child(when(
             move || first_video().is_some(),
             move || {
@@ -913,7 +964,7 @@ mod tests {
         store::Direction,
     };
 
-    use super::slow_nearby;
+    use super::{TEXT_TO_COPY, received_text, slow_nearby};
 
     fn moving(route: Route, rate: f64, eta: u64) -> TransferSnapshot {
         TransferSnapshot {
@@ -959,5 +1010,42 @@ mod tests {
         let mut paused = moving(Route::Nearby, 2_000_000.0, 60);
         paused.state = TransferState::Paused { by_peer: false };
         assert!(!slow_nearby(&paused));
+    }
+
+    /// A finished incoming transfer that brought one small text file
+    /// offers it to copy; a large one, several files, a sent one or an
+    /// unfinished one do not.
+    #[test]
+    fn one_small_text_file_received_is_offered_to_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("Meeting at 5.txt");
+        std::fs::write(&note, "Meeting at 5").unwrap();
+        let mut t = moving(Route::Nearby, 1.0, 1);
+        t.direction = Direction::Incoming;
+        t.state = TransferState::Completed;
+        t.saved_files = vec![note.clone()];
+        assert_eq!(received_text(&t), Some(note.clone()));
+
+        let mut sent = t.clone();
+        sent.direction = Direction::Outgoing;
+        assert_eq!(received_text(&sent), None);
+        let mut moving_still = t.clone();
+        moving_still.state = TransferState::Transferring;
+        assert_eq!(received_text(&moving_still), None);
+        let mut two = t.clone();
+        two.saved_files.push(note.clone());
+        assert_eq!(received_text(&two), None);
+
+        let photo = dir.path().join("photo.jpg");
+        std::fs::write(&photo, [0u8; 4]).unwrap();
+        let mut not_text = t.clone();
+        not_text.saved_files = vec![photo];
+        assert_eq!(received_text(&not_text), None);
+
+        let big = dir.path().join("log.txt");
+        std::fs::write(&big, vec![b'a'; TEXT_TO_COPY as usize + 1]).unwrap();
+        let mut large = t;
+        large.saved_files = vec![big];
+        assert_eq!(received_text(&large), None);
     }
 }

@@ -130,6 +130,7 @@ remaining check.
 | Source tiles: press | Scale 0.97 `fast`; pictures fade to 92% on hover | No scale |
 | A file is added or removed | Selection row or tile appears and leaves with its list | Instant |
 | Code field focus | Border becomes `ring` in `instant` | Instant |
+| Text page: Add to send | Back to Send, the text's file row appears with the selection | Instant |
 | Device list: send progress | `ui::progress` fill eases `base` | Instant |
 | Sent / waiting | Glyph changes color (`soft_glyph`) | Instant |
 
