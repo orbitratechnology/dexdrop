@@ -723,6 +723,10 @@ build's page sends to them, and they send to it).
   NSH's web builds use getrandom's custom backend (NSH supplies the
   browser's entropy) while Iroh turns on its `wasm_js` feature, and 0.4.3
   then fails to compile; one `cfg` guard fixes it (third_party/README.md).
+  That backend's function (`__getrandom_v03_custom`) NSH defines only
+  where its JavaScript engine is linked, which a Rust app's web runtime is
+  not: the app defines it with `crypto.getRandomValues`
+  (`app/src/entropy.rs`).
 - **wasm-bindgen is pinned** to the version NSH links (0.2.129), whose CLI
   `nsh` runs on the page's Rust (Iroh's WebSocket, the user agent).
 - **Last words.** Dropping an Iroh connection's last handle closes it at

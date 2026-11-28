@@ -1475,6 +1475,7 @@ dependencies = [
  "dexdrop-photos",
  "dexdrop-web",
  "env_logger",
+ "getrandom 0.4.3",
  "image",
  "iroh",
  "js-sys",

@@ -38,6 +38,8 @@ dexdrop-net = { path = "../crates/dexdrop-net" }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.129"
 js-sys = "0.3"
+# Its custom backend, which NSH's web builds select (src/entropy.rs).
+getrandom = "0.4.3"
 # The browser's name; downloads of received files (a Blob behind a link).
 web-sys = { version = "0.3", features = [
   "Window",
@@ -47,6 +49,7 @@ web-sys = { version = "0.3", features = [
   "HtmlAnchorElement",
   "Blob",
   "Url",
+  "Crypto",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
