@@ -150,7 +150,7 @@ names the test or check; "Gap" is what is still missing.
 | FR-011 Device info | P0 | Done | Avatar, name, platform badge; no IP or port in the UI | |
 | FR-012 Deduplicate | P0 | Done | Keyed by peer ID (engine) | |
 | FR-013 Network changes | P0 | Done | Re-advertises on address change (5 s poll); after returning from the background or waking from sleep (NSH `lifecycle`, `wake_count`) it looks again and retries at once the transfers that gave up | |
-| FR-014 Denied permission | P0 | Done | Discovery failure says the network blocks it and points to the code; no prompt loop (the app never asks itself) | No deep link to iOS Settings (NSH has none) |
+| FR-014 Denied permission | P0 | Done | Discovery failure says the network blocks it and points to the code; no prompt loop (the app never asks itself) | Done since NSH 0.7.1's `open_app_settings`: on iOS and Android, Home's blocked-network message and the media browser after a refusal offer Open Settings, and Settings › System settings opens DexDrop's page (`tests/device.rs`) |
 | FR-015 Trusted devices | P1 | Done | Trust on accept, list, forget (engine tests) | |
 | FR-016 Connection quality | P1 | Done | Measured MB/s only, after a transfer | |
 | FR-020 QR invitation | P0 | Done | Receive page: QR + code, single-use tokens (CI iOS/Android: invitation read from the QR) | |

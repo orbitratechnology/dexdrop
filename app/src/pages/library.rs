@@ -648,6 +648,9 @@ fn limited(b: Browser) -> impl IntoElement {
 /// Before the user allows reading their media: what it is for, and the
 /// system's prompt a tap away.
 fn allow(b: Browser) -> impl IntoElement {
+    let can_open = crate::device::can_open_settings();
+    // Refused once: on iOS only Settings changes it, on Android after two.
+    let refused = move || global::<Asked>().with(|a| a.0 == Some(Access::None));
     view()
         .flex_1()
         .items_center()
@@ -670,6 +673,14 @@ fn allow(b: Browser) -> impl IntoElement {
                 .max_w(px(360.0))
                 .on_press(move || ask(move || b.access.set(read_access()))),
         )
+        .child(when(
+            move || refused() && can_open.get(),
+            || {
+                ui::icon_btn(Icon::Gear, "Open Settings", Variant::Plain)
+                    .test_id("open-settings")
+                    .on_press(crate::device::open_settings)
+            },
+        ))
 }
 
 fn empty(b: Browser) -> impl IntoElement {

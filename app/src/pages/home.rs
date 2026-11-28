@@ -357,6 +357,15 @@ fn ask_forget(peer: PeerInfo) {
 
 /// No device yet: a small radar while discovery looks.
 fn looking() -> impl IntoElement {
+    let can_open = crate::device::can_open_settings();
+    let blocked = move || {
+        engine::status().with(|engine::EngineStatus(status)| {
+            matches!(
+                status.as_ref().map(|s| &s.discovery),
+                Some(dexdrop_core::api::DiscoveryStatus::Unavailable(_))
+            )
+        })
+    };
     // After a while with nobody found, say what to check (FR-005).
     let waited = signal(false);
     set_timeout(std::time::Duration::from_secs(8), move || waited.set(true));
@@ -390,6 +399,16 @@ fn looking() -> impl IntoElement {
                 .max_w(px(320.0))
                 .self_center(),
         )
+        // A phone that refused the local network turns it back on in the
+        // system's settings (FR-014).
+        .child(when(
+            move || blocked() && can_open.get(),
+            || {
+                ui::icon_btn(Icon::Gear, "Open Settings", Variant::Plain)
+                    .test_id("open-settings")
+                    .on_press(crate::device::open_settings)
+            },
+        ))
 }
 
 // ---------------------------------------------------------------- recent

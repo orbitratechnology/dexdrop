@@ -113,3 +113,20 @@ fn large_text_stacks_home_actions() {
         "stacked with large text: {send:?} {receive:?}"
     );
 }
+
+/// Where the system has a page for DexDrop (iOS and Android), Settings
+/// offers it, for permissions refused earlier (FR-014); elsewhere it does
+/// not.
+#[test]
+fn settings_open_the_systems_page_where_there_is_one() {
+    let (mut app, _dir) = start(|env| env.app_settings = true);
+    app.press_key("mod+3").unwrap();
+    app.wait_for_within("id:system-settings", std::time::Duration::from_secs(5))
+        .unwrap();
+    app.press("id:system-settings").unwrap();
+
+    let (mut app, _dir) = start(|env| env.app_settings = false);
+    app.press_key("mod+3").unwrap();
+    app.wait_for("Export diagnostics").unwrap();
+    assert!(app.screen().id("id:system-settings").is_err());
+}

@@ -325,6 +325,30 @@ pub enum Buzz {
     Failed,
 }
 
+/// Whether the system's page for DexDrop opens here (iOS and Android:
+/// where the user turns a refused permission back on), answered soon after
+/// it is asked.
+pub fn can_open_settings() -> Signal<bool> {
+    let can = signal(false);
+    let asked = nsh_core::mobile::app_settings_available();
+    spawn(async move { can.set(asked.await) });
+    can
+}
+
+/// Opens the system's page for DexDrop: its permissions (local network,
+/// photos, nearby devices, notifications).
+pub fn open_settings() {
+    let opened = nsh_core::mobile::open_app_settings();
+    spawn(async move {
+        if !matches!(opened.await, Ok(true)) {
+            crate::state::toast(
+                dexdrop_core::api::NoticeKind::Error,
+                "Could not open Settings.",
+            );
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

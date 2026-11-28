@@ -336,6 +336,7 @@ fn trust() -> impl IntoElement {
 }
 
 fn privacy() -> impl IntoElement {
+    let can_open = crate::device::can_open_settings();
     view()
         .gap(px(space::S))
         .child(ui::section("Privacy"))
@@ -360,6 +361,24 @@ fn privacy() -> impl IntoElement {
                     "Reset device identity…",
                     "",
                     reset_identity,
+                ))
+                // Phones: the system's page for DexDrop, where a refused
+                // permission comes back (FR-014).
+                .child(when(
+                    move || can_open.get(),
+                    || {
+                        view()
+                            .child(ui::separator(58.0))
+                            .child(
+                                ui::nav_row(
+                                    g(Icon::Gear),
+                                    "System settings",
+                                    "Permissions",
+                                    crate::device::open_settings,
+                                )
+                                .test_id("system-settings"),
+                            )
+                    },
                 )),
         )
         .child(
