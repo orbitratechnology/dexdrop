@@ -11,13 +11,13 @@ use std::{
     time::Duration,
 };
 
-use dexdrop_app::web::{Link, Sending, Update, use_link};
+use dexdrop_app::web::{Link, Receiving, Sending, Update, use_link};
 use dexdrop_core::{
     PeerId,
     invitation::{Invitation, RemoteHint},
     protocol::RejectReason,
 };
-use dexdrop_web::{OutFile, Sent};
+use dexdrop_web::{InFile, OutFile, Received, Sent};
 use nsh_core::{element::Os, geometry::size, image::ImageData, picker::PickedFile, prelude::px};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
@@ -39,6 +39,17 @@ struct Asked {
 #[derive(Default)]
 struct Fake {
     asked: Mutex<Vec<Asked>>,
+    /// Files saved, by name.
+    saved: Mutex<Vec<String>>,
+}
+
+fn in_file(path: &str, len: usize) -> InFile {
+    InFile {
+        name: path.rsplit('/').next().unwrap().to_owned(),
+        path: path.to_owned(),
+        data: vec![1; len],
+        mtime: None,
+    }
 }
 
 impl Link for Fake {
@@ -77,6 +88,44 @@ impl Link for Fake {
             }
         })
     }
+
+    /// Receiving: "Laptop" sends two files, "Huge" offers too much.
+    fn receive(
+        &self,
+        _key: [u8; 32],
+        invitation: Invitation,
+        _name: String,
+        update: Rc<dyn Fn(Update)>,
+    ) -> Receiving {
+        Box::pin(async move {
+            update(Update::Connected {
+                sas: "731406".into(),
+            });
+            match invitation.name.as_str() {
+                "Huge" => Ok(Received::TooLarge {
+                    total_bytes: 5 << 30,
+                }),
+                _ => {
+                    update(Update::Offered {
+                        files: 2,
+                        total_bytes: 1_300_000,
+                    });
+                    update(Update::Got(1_300_000));
+                    Ok(Received::Completed {
+                        files: vec![
+                            in_file("Trip/map.png", 1_200_000),
+                            in_file("Trip/notes.txt", 100_000),
+                        ],
+                        failed: 0,
+                    })
+                }
+            }
+        })
+    }
+
+    fn save(&self, file: &InFile) {
+        self.saved.lock().unwrap().push(file.name.clone());
+    }
 }
 
 fn fake() -> Arc<Fake> {
@@ -102,6 +151,15 @@ fn asked(device: &str) -> Vec<Asked> {
 
 /// An invitation from `device`, reachable through a relay or not.
 fn invitation(device: &str, relay: bool) -> String {
+    invitation_with(device, relay, false)
+}
+
+/// An invitation from `device` to send to a browser.
+fn invitation_to_receive(device: &str) -> String {
+    invitation_with(device, true, true)
+}
+
+fn invitation_with(device: &str, relay: bool, for_browser: bool) -> String {
     let key = [9u8; 32];
     Invitation {
         peer_id: PeerId::from_ed25519_key(&key),
@@ -114,6 +172,7 @@ fn invitation(device: &str, relay: bool) -> String {
             relay: relay.then(|| "https://relay.example/".into()),
         }),
         direct: None,
+        for_browser,
     }
     .encode()
 }
@@ -288,4 +347,54 @@ fn written_text_goes_as_a_text_file() {
     app.press("id:web-add-text").unwrap();
     app.wait_for_within("Gate code 4821.txt", WAIT).unwrap();
     assert!(app.screen().enabled("id:web-send").unwrap());
+}
+
+/// The device's invitation to send to a browser: the page says it
+/// receives, asks for no files, shows the number while it receives, and
+/// then each file to save, or all of them.
+#[test]
+fn a_browser_receives_from_a_device_and_saves_the_files() {
+    let (mut app, _dir, camera) = start_shot(1100.0, 800.0);
+    let out = shots();
+    app.type_text("id:web-invitation", &invitation_to_receive("Laptop"))
+        .unwrap();
+    app.wait_for_within("From Laptop", WAIT).unwrap();
+    assert!(app.shows("Receive from a device"));
+    assert!(!app.screen().matches("id:web-choose").unwrap());
+    camera.shoot(&mut app, &out, "desktop-receive-ready");
+    app.press("id:web-receive").unwrap();
+    app.wait_for_within("Received 2 files from Laptop", WAIT)
+        .unwrap();
+    assert!(app.shows("map.png"));
+    assert!(app.shows("notes.txt"));
+    camera.shoot(&mut app, &out, "desktop-received");
+
+    app.press("id:web-save-1").unwrap();
+    app.press("id:web-save-all").unwrap();
+    let saved: Vec<String> = fake().saved.lock().unwrap().clone();
+    let mine: Vec<&str> = saved
+        .iter()
+        .map(String::as_str)
+        .filter(|n| ["map.png", "notes.txt"].contains(n))
+        .collect();
+    assert_eq!(mine, ["notes.txt", "map.png", "notes.txt"]);
+
+    // Spent: the field is empty again.
+    app.press("id:web-again").unwrap();
+    app.wait_for_within("id:web-invitation", WAIT).unwrap();
+    assert_eq!(
+        app.screen().input_text("id:web-invitation").unwrap(),
+        Some("")
+    );
+}
+
+/// More than a browser holds is refused, and the page says why.
+#[test]
+fn too_much_for_a_browser_says_so() {
+    let (mut app, _dir) = start(390.0, 760.0);
+    app.type_text("id:web-invitation", &invitation_to_receive("Huge"))
+        .unwrap();
+    app.press("id:web-receive").unwrap();
+    app.wait_for_within("Too much to take from Huge", WAIT)
+        .unwrap();
 }

@@ -142,6 +142,14 @@ remaining check.
 | A file chosen or removed | Its row appears or leaves with the list | Instant |
 | Send | The form gives way to the card: reaching, the number, the progress, the outcome | Instant |
 | Progress | `ui::progress` fill eases `base` | Instant |
+| A device's invitation to receive | The heading and the button become Receive's; the files section leaves | Instant |
+| Received | The card lists the files, each with Save | Instant |
+
+### Sending to a browser (the apps)
+
+| Change | Motion | Reduced |
+|---|---|---|
+| A browser opens the invitation | The invitation card gives way to the transfer's progress | Instant |
 
 ### Library (media browser)
 

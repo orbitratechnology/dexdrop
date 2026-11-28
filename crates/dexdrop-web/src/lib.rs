@@ -14,7 +14,9 @@
 //!
 //! [`connect`] reaches the device of an invitation; [`send_files`] offers
 //! files held in memory (a page's picked files) and streams what the
-//! device asks for. The crate builds for `wasm32-unknown-unknown` (the
+//! device asks for; [`receive_files`] takes what a device sends to a
+//! browser (its invitation `for_browser`), into memory, for the page to
+//! save. The crate builds for `wasm32-unknown-unknown` (the
 //! app's web build) and natively, where its tests run it against the
 //! engine through a local relay.
 
@@ -23,8 +25,8 @@ use dexdrop_core::{
     identity::sas_digits,
     invitation::Invitation,
     protocol::{
-        ChunkHeader, DEFAULT_CHUNK_SIZE, EntryKind, Hello, MANIFEST_PAGE_ENTRIES, ManifestPage,
-        Message, Offer, Pairing, RejectReason, TransferId, WireEntry, chunk_hash,
+        ChunkHeader, DEFAULT_CHUNK_SIZE, EntryKind, FileFailure, Hello, MANIFEST_PAGE_ENTRIES,
+        ManifestPage, Message, Offer, Pairing, RejectReason, TransferId, WireEntry, chunk_hash,
     },
 };
 use iroh::{
@@ -221,15 +223,40 @@ impl Session {
     ) -> Result<Sent, WebError> {
         let token = self.token;
         let sent = send_files(&mut self.stream, device_name, token, files, progress).await;
-        self.close().await;
+        // The device's Complete came last: this side closes.
+        self.close(false).await;
         sent
+    }
+
+    /// Takes what the device sends (its invitation was `for_browser`) as
+    /// `device_name`: `offered` hears what it offers before it is
+    /// accepted, `progress` the bytes received so far.
+    pub async fn receive_files(
+        &mut self,
+        device_name: &str,
+        offered: impl FnOnce(&Offered),
+        progress: impl FnMut(u64),
+    ) -> Result<Received, WebError> {
+        let token = self.token;
+        let received = receive_files(&mut self.stream, device_name, token, offered, progress).await;
+        // This side's Complete went last: the device closes once it has it.
+        self.close(true).await;
+        received
     }
 
     /// Ends the session: the stream finished, the connection closed and the
     /// endpoint stopped once its last packets went out (dropping them
     /// would cut off what is still on its way).
-    async fn close(&mut self) {
+    /// When this side spoke last, `after_peer` waits (a few seconds at
+    /// most) for the device to close: closing first would drop the last
+    /// message on its way.
+    async fn close(&mut self, after_peer: bool) {
         let _ = self.stream.shutdown().await;
+        if after_peer {
+            let _ =
+                n0_future::time::timeout(std::time::Duration::from_secs(5), self._conn.closed())
+                    .await;
+        }
         self._conn.close(0u32.into(), b"done");
         self._endpoint.close().await;
     }
@@ -347,6 +374,174 @@ pub async fn send_files<S: AsyncRead + AsyncWrite + Unpin>(
             other => return Err(unexpected(&other)),
         }
     }
+}
+
+/// The most a page takes in one transfer: it holds the files in memory
+/// until it saves them.
+pub const MAX_RECEIVE: u64 = 1 << 30;
+/// The most entries a page takes in one transfer.
+const MAX_ENTRIES: u64 = 10_000;
+
+/// What a device offers a browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    pub label: String,
+    pub files: u64,
+    pub total_bytes: u64,
+}
+
+/// A file a device sent, held by the page until it saves it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct InFile {
+    /// Its name (the last part of its path).
+    pub name: String,
+    /// Its path in what was sent (`Trip/day 1/map.png`).
+    pub path: String,
+    pub data: Vec<u8>,
+    pub mtime: Option<u64>,
+}
+
+impl std::fmt::Debug for InFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InFile")
+            .field("path", &self.path)
+            .field("len", &self.data.len())
+            .finish()
+    }
+}
+
+/// How receiving ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Received {
+    /// Every file answered: those that arrived whole, and how many failed.
+    Completed { files: Vec<InFile>, failed: u64 },
+    /// More than a page holds ([`MAX_RECEIVE`]): refused.
+    TooLarge { total_bytes: u64 },
+    /// The device refused (a spent invitation).
+    Declined(RejectReason),
+    /// The device cancelled or paused.
+    Stopped,
+}
+
+/// The session protocol of a receiver, on any stream: Hello with the
+/// invitation's token, the device's offer and manifest, Accept, then each
+/// file asked for in turn, its chunks and the whole file checked against
+/// their BLAKE3 hashes, each answered with its result, and Complete.
+pub async fn receive_files<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut S,
+    device_name: &str,
+    token: [u8; 16],
+    offered: impl FnOnce(&Offered),
+    mut progress: impl FnMut(u64),
+) -> Result<Received, WebError> {
+    let ours = Hello::new(device_name, "web", Some(Pairing::Token(token)));
+    send(s, &Message::Hello(ours.clone())).await?;
+    match read_msg(s).await? {
+        Message::Hello(theirs) => {
+            if ours.negotiate(&theirs).is_none() {
+                return Ok(Received::Declined(RejectReason::Incompatible));
+            }
+        }
+        Message::Reject(reason) => return Ok(Received::Declined(reason)),
+        other => return Err(unexpected(&other)),
+    }
+    let offer = match read_msg(s).await? {
+        Message::Offer(offer) => offer,
+        Message::Cancel(_) | Message::Pause => return Ok(Received::Stopped),
+        other => return Err(unexpected(&other)),
+    };
+    if offer.entries > MAX_ENTRIES {
+        send(s, &Message::Reject(RejectReason::InvalidManifest)).await?;
+        return Err(WebError::Protocol("too many files".into()));
+    }
+    let mut entries: Vec<WireEntry> = Vec::new();
+    loop {
+        match read_msg(s).await? {
+            Message::ManifestPage(page) => {
+                entries.extend(page.entries);
+                if entries.len() as u64 > offer.entries {
+                    return Err(WebError::Protocol("more entries than offered".into()));
+                }
+                if page.last {
+                    break;
+                }
+            }
+            Message::Cancel(_) | Message::Pause => return Ok(Received::Stopped),
+            other => return Err(unexpected(&other)),
+        }
+    }
+    let total: u64 = entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::File)
+        .map(|e| e.size)
+        .sum();
+    if total > MAX_RECEIVE {
+        send(s, &Message::Reject(RejectReason::NotEnoughSpace)).await?;
+        return Ok(Received::TooLarge { total_bytes: total });
+    }
+    offered(&Offered {
+        label: offer.label.clone(),
+        files: offer.files,
+        total_bytes: total,
+    });
+    send(s, &Message::Accept).await?;
+
+    let mut files = Vec::new();
+    let (mut got, mut failed) = (0u64, 0u64);
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.kind != EntryKind::File {
+            continue;
+        }
+        let index = index as u32;
+        send(s, &Message::Want { index, offset: 0 }).await?;
+        let mut data: Vec<u8> = Vec::with_capacity(entry.size as usize);
+        let failure = loop {
+            match read_msg(s).await? {
+                Message::FileStart { index: i, offset } if i == index && offset == 0 => {}
+                Message::Chunk(h) => {
+                    if h.index != index
+                        || h.offset != data.len() as u64
+                        || data.len() as u64 + u64::from(h.len) > entry.size
+                    {
+                        return Err(WebError::Protocol("a chunk out of place".into()));
+                    }
+                    let start = data.len();
+                    data.resize(start + h.len as usize, 0);
+                    s.read_exact(&mut data[start..]).await?;
+                    if chunk_hash(&data[start..]) != h.hash {
+                        return Err(WebError::Protocol("a chunk did not match its hash".into()));
+                    }
+                    got += u64::from(h.len);
+                    progress(got);
+                }
+                Message::FileEnd { index: i, hash } if i == index => {
+                    break (data.len() as u64 != entry.size
+                        || *blake3::hash(&data).as_bytes() != hash)
+                        .then_some(FileFailure::IntegrityMismatch);
+                }
+                Message::FileError { index: i, failure } if i == index => break Some(failure),
+                Message::Cancel(_) | Message::Pause => return Ok(Received::Stopped),
+                other => return Err(unexpected(&other)),
+            }
+        };
+        send(s, &Message::FileResult { index, failure }).await?;
+        match failure {
+            None => files.push(InFile {
+                name: entry
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&entry.path)
+                    .to_owned(),
+                path: entry.path.clone(),
+                data,
+                mtime: entry.mtime,
+            }),
+            Some(_) => failed += 1,
+        }
+    }
+    send(s, &Message::Complete).await?;
+    Ok(Received::Completed { files, failed })
 }
 
 /// The manifest of picked files: their names (no folders: a page picks

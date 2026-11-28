@@ -105,6 +105,9 @@ mod native {
                 }
                 _ => dexdrop_net::remote::Relay::Public,
             },
+            // A local relay's self-signed certificate, in headless tests
+            // (only where dexdrop-net's `test-relay` feature is on).
+            insecure_relay_for_tests: std::env::var_os("DEXDROP_INSECURE_RELAY").is_some(),
             ..Default::default()
         });
         // The direct link (docs/CONNECTIVITY.md 4.3): the platform's where it

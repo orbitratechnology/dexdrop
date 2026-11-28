@@ -122,6 +122,20 @@ where
     let mut via_invitation = false;
     // A code attempt in progress: the code and the SPAKE2 key.
     let mut attempt: Option<(String, [u8; 32])> = None;
+    // A browser that opened the invitation of a transfer to a browser:
+    // that transfer offers it its files on this stream (ADR-012).
+    if let (Some(Pairing::Token(token)), Via::Web(conn)) = (&hello.pairing, &via)
+        && let Some(waiting) = ctx.browsers.take(token)
+    {
+        wire::send(&mut stream, &Message::Hello(ours)).await?;
+        let _ = waiting.send(crate::browser::Arrived {
+            stream: Box::new(stream),
+            session: peer,
+            hello,
+            conn: conn.clone(),
+        });
+        return Ok(());
+    }
     match &hello.pairing {
         None => {}
         Some(Pairing::Token(_)) => {

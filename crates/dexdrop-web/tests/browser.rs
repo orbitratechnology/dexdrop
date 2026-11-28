@@ -208,3 +208,132 @@ async fn a_spent_invitation_is_refused() {
         .unwrap();
     assert_eq!(sent, Sent::Declined(RejectReason::InvitationInvalid));
 }
+
+/// The device's invitation for a browser to receive with: its transfer to
+/// a browser shows it once the device knows its relay.
+async fn browser_invitation(
+    desk: &mut Device,
+    paths: Vec<std::path::PathBuf>,
+) -> (Invitation, [u8; 16]) {
+    desk.engine.send(Command::Send {
+        targets: vec![dexdrop_core::api::Target::Browser],
+        paths,
+        group: None,
+    });
+    let (id, text) = desk
+        .wait("the browser's invitation", |e| match e {
+            Event::Transfer(t) => t.browser_invitation.clone().map(|text| (t.id, text)),
+            _ => None,
+        })
+        .await;
+    let inv = Invitation::decode(&text, 0).unwrap();
+    assert!(inv.for_browser);
+    assert!(inv.remote.as_ref().is_some_and(|r| r.relay.is_some()));
+    (inv, id)
+}
+
+/// A device sends to a browser: its transfer to a browser shows an
+/// invitation, the browser opens it, is offered the files, and takes them
+/// whole; the device sees the browser by name, with the same number. The
+/// invitation is spent then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_sends_files_to_a_browser() {
+    let (_map, relay_url, _server) = iroh::test_utils::run_relay_server().await.unwrap();
+    let relay = relay_url.to_string();
+    let mut desk = Device::start(&relay).await;
+    let src = desk.dir.path().join("out");
+    std::fs::create_dir_all(src.join("Trip")).unwrap();
+    let photo = file("map.png", 3_000_000, 5);
+    std::fs::write(src.join("Trip/map.png"), photo.bytes()).unwrap();
+    std::fs::write(src.join("Trip/notes.txt"), b"day one").unwrap();
+    let (inv, id) = browser_invitation(&mut desk, vec![src.join("Trip")]).await;
+
+    let secret = dexdrop_web::new_secret();
+    let mut session = dexdrop_web::connect_insecure(&secret, &inv).await.unwrap();
+    let sas = session.sas.clone();
+    let receiving = tokio::spawn(async move {
+        let mut offered = None;
+        let mut last = 0;
+        let got = session
+            .receive_files(
+                "Chrome on a Mac",
+                |o| offered = Some(o.clone()),
+                |n| last = n,
+            )
+            .await;
+        (got, offered, last)
+    });
+    let done = desk
+        .wait("sent", |e| match e {
+            Event::Transfer(t) if t.id == id && t.state == TransferState::Completed => {
+                Some(t.clone())
+            }
+            Event::Transfer(t) if t.id == id && t.state.is_finished() => {
+                panic!("ended {:?}", t.state)
+            }
+            _ => None,
+        })
+        .await;
+    assert_eq!(done.peer_name, "Chrome on a Mac");
+    assert_eq!(done.peer_platform, "web");
+    assert_eq!(
+        done.sas.as_deref(),
+        Some(sas.as_str()),
+        "both show the same number"
+    );
+    assert_eq!(done.browser_invitation, None);
+
+    let (got, offered, last) = receiving.await.unwrap();
+    let offered = offered.expect("the offer was heard");
+    assert_eq!(offered.files, 2);
+    assert_eq!(offered.total_bytes, 3_000_007);
+    assert_eq!(last, 3_000_007);
+    let dexdrop_web::Received::Completed { files, failed } = got.unwrap() else {
+        panic!("not completed");
+    };
+    assert_eq!(failed, 0);
+    let mut paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+    paths.sort();
+    assert_eq!(paths, ["Trip/map.png", "Trip/notes.txt"]);
+    let map = files.iter().find(|f| f.name == "map.png").unwrap();
+    assert_eq!(map.data, photo.bytes());
+
+    // Spent: opened again, it is refused.
+    let mut again = dexdrop_web::connect_insecure(&secret, &inv).await.unwrap();
+    let got = again
+        .receive_files("Chrome on a Mac", |_| {}, |_| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        got,
+        dexdrop_web::Received::Declined(RejectReason::InvitationInvalid)
+    );
+}
+
+/// A transfer to a browser that no browser opened yet can be cancelled:
+/// its invitation goes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_transfer_waiting_for_a_browser_cancels() {
+    let (_map, relay_url, _server) = iroh::test_utils::run_relay_server().await.unwrap();
+    let relay = relay_url.to_string();
+    let mut desk = Device::start(&relay).await;
+    let path = desk.dir.path().join("a.txt");
+    std::fs::write(&path, b"a").unwrap();
+    let (inv, id) = browser_invitation(&mut desk, vec![path]).await;
+    desk.engine.send(Command::Cancel(id));
+    desk.wait("cancelled", |e| match e {
+        Event::Transfer(t) if t.id == id && matches!(t.state, TransferState::Cancelled { .. }) => {
+            assert_eq!(t.browser_invitation, None);
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    let secret = dexdrop_web::new_secret();
+    let mut late = dexdrop_web::connect_insecure(&secret, &inv).await.unwrap();
+    let got = late.receive_files("Browser", |_| {}, |_| {}).await.unwrap();
+    assert_eq!(
+        got,
+        dexdrop_web::Received::Declined(RejectReason::InvitationInvalid)
+    );
+}

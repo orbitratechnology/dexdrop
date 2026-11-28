@@ -49,6 +49,37 @@ pub struct Invitation {
     /// network in common to join (docs/CONNECTIVITY.md 4.3). Last, so an
     /// older version reads the rest and ignores it.
     pub direct: Option<DirectHint>,
+    /// The device sends to whoever opens it in a browser, rather than
+    /// receiving (ADR-012): a browser cannot be dialed, so it dials the
+    /// device and is sent the files the device chose. Last, as `direct`.
+    pub for_browser: bool,
+}
+
+/// Invitations as versions before the browser's flag wrote them.
+#[derive(Deserialize)]
+struct InvitationV2 {
+    peer_id: PeerId,
+    name: String,
+    addrs: Vec<SocketAddr>,
+    token: [u8; 16],
+    expires: u64,
+    remote: Option<RemoteHint>,
+    direct: Option<DirectHint>,
+}
+
+impl From<InvitationV2> for Invitation {
+    fn from(v2: InvitationV2) -> Self {
+        Invitation {
+            peer_id: v2.peer_id,
+            name: v2.name,
+            addrs: v2.addrs,
+            token: v2.token,
+            expires: v2.expires,
+            remote: v2.remote,
+            direct: v2.direct,
+            for_browser: false,
+        }
+    }
 }
 
 /// Invitations as versions before the direct link wrote them.
@@ -72,6 +103,7 @@ impl From<InvitationV1> for Invitation {
             expires: v1.expires,
             remote: v1.remote,
             direct: None,
+            for_browser: false,
         }
     }
 }
@@ -160,9 +192,12 @@ impl Invitation {
             .map_err(|_| InviteError::Malformed)?;
         let invitation: Invitation = match postcard::from_bytes(&bytes) {
             Ok(invitation) => invitation,
-            Err(_) => postcard::from_bytes::<InvitationV1>(&bytes)
-                .map_err(|_| InviteError::Malformed)?
-                .into(),
+            Err(_) => match postcard::from_bytes::<InvitationV2>(&bytes) {
+                Ok(v2) => v2.into(),
+                Err(_) => postcard::from_bytes::<InvitationV1>(&bytes)
+                    .map_err(|_| InviteError::Malformed)?
+                    .into(),
+            },
         };
         if invitation.addrs.len() > 16
             || (invitation.addrs.is_empty()
@@ -258,6 +293,7 @@ impl InvitationBook {
             expires: unix_now() + ttl,
             remote,
             direct: None,
+            for_browser: false,
         };
         self.open.push(Open {
             token: invitation.token,
@@ -429,6 +465,7 @@ mod tests {
             expires,
             remote: None,
             direct: None,
+            for_browser: false,
         }
     }
 
@@ -516,6 +553,43 @@ mod tests {
         let bytes = postcard::to_stdvec(&with_link).unwrap();
         let read: InvitationV1 = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(Invitation::from(read), sample(u64::MAX / 2));
+
+        // One written before the browser's flag reads with it off; one
+        // with it reads, flag ignored, where the flag is not known.
+        #[derive(Serialize)]
+        struct V2<'a> {
+            peer_id: crate::PeerId,
+            name: &'a str,
+            addrs: Vec<SocketAddr>,
+            token: [u8; 16],
+            expires: u64,
+            remote: Option<RemoteHint>,
+            direct: Option<DirectHint>,
+        }
+        let v2 = V2 {
+            peer_id: with_link.peer_id,
+            name: &with_link.name,
+            addrs: with_link.addrs.clone(),
+            token: with_link.token,
+            expires: with_link.expires,
+            remote: None,
+            direct: with_link.direct.clone(),
+        };
+        let text = format!(
+            "{PREFIX}{}",
+            BASE32_NOPAD.encode(&postcard::to_stdvec(&v2).unwrap())
+        );
+        assert_eq!(Invitation::decode(&text, 0).unwrap(), with_link);
+        let mut for_browser = with_link.clone();
+        for_browser.for_browser = true;
+        assert!(
+            Invitation::decode(&for_browser.encode(), 0)
+                .unwrap()
+                .for_browser
+        );
+        let bytes = postcard::to_stdvec(&for_browser).unwrap();
+        let read: InvitationV2 = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(Invitation::from(read), with_link);
     }
 
     #[test]

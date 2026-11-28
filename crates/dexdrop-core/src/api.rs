@@ -29,6 +29,9 @@ pub enum Target {
         addr: SocketAddr,
         peer_id: Option<PeerId>,
     },
+    /// Whoever opens the transfer's invitation in a browser (ADR-012): the
+    /// browser dials this device through its relay and is sent the files.
+    Browser,
 }
 
 /// What the UI asks of the engine.
@@ -294,6 +297,9 @@ pub struct TransferSnapshot {
     /// Outgoing: sent with others, the same files to several devices (the
     /// `group` of [`Command::Send`]).
     pub group: Option<TransferId>,
+    /// Outgoing to a browser ([`Target::Browser`]): the invitation to open
+    /// there, while no browser has.
+    pub browser_invitation: Option<String>,
 }
 
 /// An empty snapshot (a transfer the engine no longer reports): cancelled,
@@ -328,6 +334,7 @@ impl Default for TransferSnapshot {
             peer_avatar: None,
             items: Vec::new(),
             group: None,
+            browser_invitation: None,
         }
     }
 }

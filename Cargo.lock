@@ -1380,7 +1380,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1476,6 +1476,8 @@ dependencies = [
  "dexdrop-web",
  "env_logger",
  "image",
+ "iroh",
+ "js-sys",
  "log",
  "nsh-base",
  "nsh-core",
@@ -1488,6 +1490,7 @@ dependencies = [
  "nsh-testing",
  "resvg",
  "tempfile",
+ "tokio",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -1592,6 +1595,7 @@ dependencies = [
  "dexdrop-net",
  "getrandom 0.4.3",
  "iroh",
+ "n0-future",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2358,8 +2362,6 @@ dependencies = [
 [[package]]
 name = "getrandom"
 version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
 dependencies = [
  "cfg-if",
  "js-sys",
@@ -7075,7 +7077,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

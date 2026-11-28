@@ -1,19 +1,23 @@
 // DexDrop in a real browser (FR-083, ADR-012): the web build's page sends
-// to a device over the internet, through the device's Iroh relay, from
-// headless Chrome with NSH's test runner:
+// to a device and receives from one over the internet, through the
+// device's Iroh relay, from headless Chrome with NSH's test runner:
 //
 //   cd app
-//   DEXDROP_INVITATION=DEXDROP1:… nsh test e2e/web.test.ts --target web
+//   DEXDROP_INVITATION=DEXDROP1:… DEXDROP_BROWSER_INVITATION=DEXDROP1:… \
+//     nsh test e2e/web.test.ts --target web
 //
-// The device is the CLI (`dexdrop receive --yes --invite`), which accepts
-// and prints its invitation; CI starts it, hands its invitation to this
-// test, then checks the file it received. A browser's file picker cannot
-// be answered on a real platform, so the test sends written text, which
-// goes as a text file all the same.
+// The devices are the CLI: `dexdrop receive --yes --invite` accepts and
+// prints its invitation; `dexdrop send browser <file>` prints one for a
+// browser to take the file. CI starts both, hands their invitations to
+// these tests, then checks what the first received and that the second
+// sent. A browser's file picker cannot be answered on a real platform,
+// so the first test sends written text, which goes as a text file all the
+// same.
 import { expect, open, test } from "nsh/test";
 import process from "process";
 
 const invitation = process.env.DEXDROP_INVITATION ?? "";
+const fromDevice = process.env.DEXDROP_BROWSER_INVITATION ?? "";
 const device = process.env.DEXDROP_DEVICE ?? "CI Desk";
 
 test("a browser sends text to a device over the internet", async () => {
@@ -37,4 +41,23 @@ test("a browser sends text to a device over the internet", async () => {
   await app.waitFor("id:web-sas", { timeout: 60_000 });
   await app.waitFor("id:web-done", { timeout: 60_000 });
   expect(app.count(`text:Sent 1 file to ${device}`)).toBe(1);
+});
+
+test("a browser receives a file from a device over the internet", async () => {
+  expect(fromDevice.startsWith("DEXDROP1:")).toBe(true);
+  const app = await open("../nsh.json", {
+    width: 1100,
+    height: 800,
+    network: "live",
+    clipboard: fromDevice,
+  });
+  await app.waitFor("id:web-title");
+  await app.press("id:web-paste");
+  // The sending CLI goes by this machine's name.
+  await app.waitFor("text:/^From /");
+  await app.press("id:web-receive");
+  await app.waitFor("id:web-sas", { timeout: 60_000 });
+  await app.waitFor("id:web-received", { timeout: 60_000 });
+  expect(app.count("text:/^Received 1 file from /")).toBe(1);
+  expect(app.count("text:from-the-cli.txt")).toBe(1);
 });

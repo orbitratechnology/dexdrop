@@ -1,9 +1,11 @@
 //! DexDrop in a browser (FR-083, docs/ARCHITECTURE.md ADR-012): the web
 //! build's one page. A browser cannot find nearby devices or open
-//! connections of its own, so it sends to a device with that device's
+//! connections of its own, so it reaches a device with that device's
 //! invitation, through the device's Iroh relay, end-to-end encrypted: paste
-//! the invitation (or open a link that carries it), choose files, check
-//! the number both screens show, and the device accepts.
+//! the invitation (or open a link that carries it), then either choose
+//! files to send (the device's Receive invitation), or take what the
+//! device sends (its Send to a browser invitation) and save it; both
+//! screens show the same number.
 //!
 //! The page is chosen by the platform the app runs on (`os()` is the web),
 //! not by the build, so headless tests show it natively too (`tests/web.rs`)
@@ -21,7 +23,7 @@ use dexdrop_core::{
     format,
     invitation::{Invitation, InviteError},
 };
-use dexdrop_web::{OutFile, Sent};
+use dexdrop_web::{InFile, OutFile, Received, Sent};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -37,10 +39,16 @@ pub enum Update {
     Connected { sas: String },
     /// Bytes sent so far.
     Sent(u64),
+    /// Receiving: what the device offers, accepted.
+    Offered { files: u64, total_bytes: u64 },
+    /// Bytes received so far.
+    Got(u64),
 }
 
 /// A sending in progress, to its end.
 pub type Sending = Pin<Box<dyn Future<Output = Result<Sent, String>>>>;
+/// A receiving in progress, to its end.
+pub type Receiving = Pin<Box<dyn Future<Output = Result<Received, String>>>>;
 
 /// How the page reaches a device: Iroh through the device's relay
 /// ([`dexdrop_web`]); tests put one of their own in its place
@@ -54,6 +62,16 @@ pub trait Link: Send + Sync {
         files: Vec<OutFile>,
         update: Rc<dyn Fn(Update)>,
     ) -> Sending;
+    /// Takes what the device of a `for_browser` invitation sends.
+    fn receive(
+        &self,
+        key: [u8; 32],
+        invitation: Invitation,
+        name: String,
+        update: Rc<dyn Fn(Update)>,
+    ) -> Receiving;
+    /// Saves a received file where the browser saves downloads.
+    fn save(&self, file: &InFile);
 }
 
 static LINK: Mutex<Option<Arc<dyn Link>>> = Mutex::new(None);
@@ -95,6 +113,76 @@ impl Link for Iroh {
                 .map_err(|e| e.to_string())
         })
     }
+
+    fn receive(
+        &self,
+        key: [u8; 32],
+        invitation: Invitation,
+        name: String,
+        update: Rc<dyn Fn(Update)>,
+    ) -> Receiving {
+        Box::pin(async move {
+            let mut session = dexdrop_web::connect(&key, &invitation)
+                .await
+                .map_err(|e| e.to_string())?;
+            update(Update::Connected {
+                sas: session.sas.clone(),
+            });
+            session
+                .receive_files(
+                    &name,
+                    |o| {
+                        update(Update::Offered {
+                            files: o.files,
+                            total_bytes: o.total_bytes,
+                        })
+                    },
+                    |n| update(Update::Got(n)),
+                )
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn save(&self, file: &InFile) {
+        #[cfg(target_arch = "wasm32")]
+        if let Err(err) = download(&file.name, &file.data) {
+            toast(
+                NoticeKind::Error,
+                format!("{} could not be saved: {err}", file.name),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = file;
+    }
+}
+
+/// Hands `data` to the browser as a download named `name`: a Blob behind
+/// an object URL, and a click on a link to it (NSH has no save dialog on
+/// the web).
+#[cfg(target_arch = "wasm32")]
+fn download(name: &str, data: &[u8]) -> Result<(), String> {
+    use wasm_bindgen::JsCast;
+    let fail = |e: wasm_bindgen::JsValue| format!("{e:?}");
+    let window = web_sys::window().ok_or("no window")?;
+    let document = window.document().ok_or("no document")?;
+    let bytes = js_sys::Uint8Array::from(data);
+    let parts = js_sys::Array::of1(&bytes);
+    let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(fail)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(fail)?;
+    let link: web_sys::HtmlAnchorElement = document
+        .create_element("a")
+        .map_err(fail)?
+        .dyn_into()
+        .map_err(|_| "not a link".to_owned())?;
+    link.set_href(&url);
+    link.set_download(name);
+    link.click();
+    // The download has its bytes once it starts: the URL can go then.
+    set_timeout(std::time::Duration::from_secs(60), move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    Ok(())
 }
 
 /// Where the page's key is kept between visits (NSH's storage: the
@@ -219,7 +307,8 @@ fn read_invitation(text: &str, now: u64) -> Pasted {
             inv.name
         )),
         Err(InviteError::Malformed) => Pasted::Unusable(
-            "This is not a DexDrop invitation. On the device, open Receive and copy its invitation."
+            "This is not a DexDrop invitation. Copy one on the device: in Receive to send it \
+             files, or in Send, A browser, to get files from it."
                 .into(),
         ),
         Err(err) => Pasted::Unusable(err.to_string()),
@@ -249,6 +338,19 @@ enum Phase {
         files: u64,
         failed: u64,
     },
+    /// Receiving from the device: once it offered, `total` bytes.
+    Receiving {
+        device: String,
+        sas: String,
+        got: u64,
+        total: Option<u64>,
+    },
+    /// Received: the files, held until the page leaves, to save.
+    Received {
+        device: String,
+        files: Got,
+        failed: u64,
+    },
     /// It did not go: why, in words for the user.
     Failed {
         title: String,
@@ -263,6 +365,22 @@ struct Held(OutFile);
 impl PartialEq for Held {
     fn eq(&self, other: &Self) -> bool {
         self.0.name == other.0.name && Arc::ptr_eq(&self.0.data, &other.0.data)
+    }
+}
+
+/// Files received, compared by identity (they can be large).
+#[derive(Clone)]
+struct Got(Rc<Vec<InFile>>);
+
+impl PartialEq for Got {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for Got {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} files", self.0.len())
     }
 }
 
@@ -305,6 +423,11 @@ pub fn page() -> impl IntoElement {
             let Pasted::Ready(inv) = pasted.get_untracked() else {
                 return;
             };
+            if inv.for_browser {
+                let task = receive(*inv, entry, phase, running);
+                running.set(Running(Some(Rc::new(std::cell::Cell::new(Some(task))))));
+                return;
+            }
             let out: Vec<OutFile> =
                 files.with_untracked(|f| f.iter().map(|h| h.0.clone()).collect());
             if out.is_empty() {
@@ -332,6 +455,7 @@ pub fn page() -> impl IntoElement {
                         Phase::Sending { sent, .. } => *sent = n,
                         _ => {}
                     }),
+                    Update::Offered { .. } | Update::Got(_) => {}
                 })
             };
             let sending = link().send(
@@ -391,7 +515,7 @@ pub fn page() -> impl IntoElement {
             .px(px(space::L))
             .py(px(space::XXL))
             .gap(px(space::XL))
-            .child(heading())
+            .child(heading(pasted, phase))
             .child(dynamic(move || match phase.get() {
                 Phase::Ready => choose(entry, pasted, files, total, start).into_element(),
                 other => progress(other, total, phase, cancel).into_element(),
@@ -399,7 +523,83 @@ pub fn page() -> impl IntoElement {
     )
 }
 
-fn heading() -> impl IntoElement {
+/// Takes what the device of `inv` sends, and shows it to save.
+fn receive(
+    inv: Invitation,
+    entry: Signal<String>,
+    phase: Signal<Phase>,
+    running: Signal<Running>,
+) -> Spawned<()> {
+    let device = inv.name.clone();
+    phase.set(Phase::Connecting {
+        device: device.clone(),
+    });
+    let update: Rc<dyn Fn(Update)> = {
+        let device = device.clone();
+        Rc::new(move |u| match u {
+            Update::Connected { sas } => phase.set(Phase::Receiving {
+                device: device.clone(),
+                sas,
+                got: 0,
+                total: None,
+            }),
+            Update::Offered { total_bytes, .. } => phase.update(|p| {
+                if let Phase::Receiving { total, .. } = p {
+                    *total = Some(total_bytes);
+                }
+            }),
+            Update::Got(n) => phase.update(|p| {
+                if let Phase::Receiving { got, .. } = p {
+                    *got = n;
+                }
+            }),
+            Update::Sent(_) => {}
+        })
+    };
+    let receiving = link().receive(browser_key(), inv, browser_name(&user_agent()), update);
+    spawn(async move {
+        let ended = receiving.await;
+        running.set(Running::default());
+        // Spent either way: the device makes a new one to send again.
+        entry.set(String::new());
+        phase.set(match ended {
+            Ok(Received::Completed { files, failed }) => Phase::Received {
+                device,
+                files: Got(Rc::new(files)),
+                failed,
+            },
+            Ok(Received::TooLarge { total_bytes }) => Phase::Failed {
+                title: format!("Too much to take from {device}"),
+                why: format!(
+                    "A browser holds what it receives until it saves it: {} at most, and {device} \
+                     offered {}. Send less at a time, or use the DexDrop app.",
+                    format::bytes(dexdrop_web::MAX_RECEIVE),
+                    format::bytes(total_bytes)
+                ),
+            },
+            Ok(Received::Declined(reason)) => Phase::Failed {
+                title: format!("{device} did not send"),
+                why: reason.explain().to_owned(),
+            },
+            Ok(Received::Stopped) => Phase::Failed {
+                title: format!("{device} stopped the transfer"),
+                why: "Send again from the device for a new invitation.".to_owned(),
+            },
+            Err(why) => Phase::Failed {
+                title: format!("Could not receive from {device}"),
+                why,
+            },
+        });
+    })
+}
+
+fn heading(pasted: Memo<Pasted>, phase: Signal<Phase>) -> impl IntoElement {
+    // Receiving: the invitation says so, and the page says so until it is
+    // back to the start (the spent invitation is gone by then).
+    let receiving = move || match phase.get() {
+        Phase::Receiving { .. } | Phase::Received { .. } => true,
+        _ => matches!(pasted.get(), Pasted::Ready(inv) if inv.for_browser),
+    };
     view()
         .gap(px(space::S))
         .child(
@@ -407,14 +607,40 @@ fn heading() -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap(px(space::M))
-                .child(ui::soft_glyph(Icon::Send, Tone::Accent, 40.0))
-                .child(ui::title("Send to a device").test_id("web-title")),
+                .child(dynamic(move || {
+                    ui::soft_glyph(
+                        if receiving() {
+                            Icon::Receive
+                        } else {
+                            Icon::Send
+                        },
+                        Tone::Accent,
+                        40.0,
+                    )
+                }))
+                .child(
+                    ui::title(move || -> SharedString {
+                        if receiving() {
+                            "Receive from a device".into()
+                        } else {
+                            "Send to a device".into()
+                        }
+                    })
+                    .test_id("web-title"),
+                ),
         )
         .child(
-            muted(
-                "From this browser to a phone or computer with DexDrop, over the internet. \
-                 Encrypted end to end: only that device can read what you send.",
-            )
+            muted(move || -> SharedString {
+                if receiving() {
+                    "From a phone or computer with DexDrop to this browser, over the internet. \
+                     Encrypted end to end: only this browser can read what it sends."
+                        .into()
+                } else {
+                    "From this browser to a phone or computer with DexDrop, over the internet. \
+                     Encrypted end to end: only that device can read what you send."
+                        .into()
+                }
+            })
             .w_full(),
         )
 }
@@ -428,6 +654,8 @@ fn choose(
     start: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
     let ready = move || matches!(pasted.get(), Pasted::Ready(_)) && files.with(|f| !f.is_empty());
+    // The device's invitation sends to this browser: nothing to choose.
+    let receiving = move || matches!(pasted.get(), Pasted::Ready(inv) if inv.for_browser);
     let writing = signal(false);
     view()
         .gap(px(space::XL))
@@ -445,7 +673,8 @@ fn choose(
                 )
                 .child(dynamic(move || match pasted.get() {
                     Pasted::Empty => muted(
-                        "On the device, open Receive and choose Copy invitation, then paste it here.",
+                        "Copy an invitation on the device and paste it here: in Receive to send \
+                         it files, or in Send, A browser, to get files from it.",
                     )
                     .w_full()
                     .into_element(),
@@ -455,9 +684,13 @@ fn choose(
                         .gap(px(space::S))
                         .child(ui::soft_glyph(Icon::Check, Tone::Success, 24.0))
                         .child(
-                            ui::body(format!("To {}", inv.name))
-                                .test_id("web-device")
-                                .number_of_lines(1),
+                            ui::body(if inv.for_browser {
+                                format!("From {}", inv.name)
+                            } else {
+                                format!("To {}", inv.name)
+                            })
+                            .test_id("web-device")
+                            .number_of_lines(1),
                         )
                         .into_element(),
                     Pasted::Unusable(why) => text(why)
@@ -484,65 +717,96 @@ fn choose(
                         }),
                 ),
         )
-        .child(
-            view()
-                .gap(px(space::S))
-                .child(ui::section("Files"))
-                .child(dynamic(move || {
-                    let held = files.get();
-                    if held.is_empty() {
-                        return muted("Up to 512 MB per file.").into_element();
-                    }
-                    ui::group()
-                        .children(held.into_iter().enumerate().map(|(i, h)| {
-                            let name = h.0.name.clone();
-                            let len = h.0.bytes().len() as u64;
-                            ui::row(
-                                ui::file_badge(&name, 32.0),
-                                name.clone(),
-                                move || format::bytes(len),
-                                ui::round_btn(Icon::X, format!("Remove {name}"), Variant::Secondary, 28.0)
-                                    .test_id(&format!("web-remove-{i}"))
-                                    .on_press(move || {
-                                        files.update(|f| {
-                                            if i < f.len() {
-                                                f.remove(i);
-                                            }
-                                        })
-                                    }),
-                            )
-                        }))
-                        .into_element()
-                }))
-                .child(when(
-                    move || files.with(|f| f.len() > 1),
-                    move || muted(move || format!("{} in all", format::bytes(total()))),
-                ))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(space::S))
-                        .child(
-                            ui::icon_btn(Icon::Plus, "Choose files", Variant::Secondary)
-                                .test_id("web-choose")
-                                .on_press(move || choose_files(files)),
-                        )
-                        .child(
-                            ui::icon_btn(Icon::Pencil, "Write text", Variant::Secondary)
-                                .test_id("web-text")
-                                .on_press(move || writing.update(|w| *w = !*w)),
-                        ),
-                )
-                .child(when(move || writing.get(), move || write_text(files, writing))),
-        )
-        .child(
-            ui::icon_btn(Icon::Send, "Send", Variant::Primary)
-                .test_id("web-send")
+        .child(when(receiving, move || {
+            ui::icon_btn(Icon::Receive, "Receive", Variant::Primary)
+                .test_id("web-receive")
                 .self_stretch()
-                .disabled(move || !ready())
-                .on_press(start),
-        )
+                .on_press(start)
+        }))
+        .child(when(
+            move || !receiving(),
+            move || {
+                view()
+                    .gap(px(space::XL))
+                    .child(
+                        view()
+                            .gap(px(space::S))
+                            .child(ui::section("Files"))
+                            .child(dynamic(move || {
+                                let held = files.get();
+                                if held.is_empty() {
+                                    return muted("Up to 512 MB per file.").into_element();
+                                }
+                                ui::group()
+                                    .children(held.into_iter().enumerate().map(|(i, h)| {
+                                        let name = h.0.name.clone();
+                                        let len = h.0.bytes().len() as u64;
+                                        ui::row(
+                                            ui::file_badge(&name, 32.0),
+                                            name.clone(),
+                                            move || format::bytes(len),
+                                            ui::round_btn(
+                                                Icon::X,
+                                                format!("Remove {name}"),
+                                                Variant::Secondary,
+                                                28.0,
+                                            )
+                                            .test_id(&format!("web-remove-{i}"))
+                                            .on_press(
+                                                move || {
+                                                    files.update(|f| {
+                                                        if i < f.len() {
+                                                            f.remove(i);
+                                                        }
+                                                    })
+                                                },
+                                            ),
+                                        )
+                                    }))
+                                    .into_element()
+                            }))
+                            .child(when(
+                                move || files.with(|f| f.len() > 1),
+                                move || muted(move || format!("{} in all", format::bytes(total()))),
+                            ))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .gap(px(space::S))
+                                    .child(
+                                        ui::icon_btn(
+                                            Icon::Plus,
+                                            "Choose files",
+                                            Variant::Secondary,
+                                        )
+                                        .test_id("web-choose")
+                                        .on_press(move || choose_files(files)),
+                                    )
+                                    .child(
+                                        ui::icon_btn(
+                                            Icon::Pencil,
+                                            "Write text",
+                                            Variant::Secondary,
+                                        )
+                                        .test_id("web-text")
+                                        .on_press(move || writing.update(|w| *w = !*w)),
+                                    ),
+                            )
+                            .child(when(
+                                move || writing.get(),
+                                move || write_text(files, writing),
+                            )),
+                    )
+                    .child(
+                        ui::icon_btn(Icon::Send, "Send", Variant::Primary)
+                            .test_id("web-send")
+                            .self_stretch()
+                            .disabled(move || !ready())
+                            .on_press(start),
+                    )
+            },
+        ))
 }
 
 /// Text to send (FR-037): it goes as a text file named by its first line,
@@ -688,6 +952,33 @@ fn progress(
                     .test_id("web-again")
                     .on_press(move || phase.set(Phase::Ready)),
             ),
+        Phase::Receiving { device, sas, .. } => {
+            let got = move || match phase.get() {
+                Phase::Receiving { got, total, .. } => (got, total),
+                _ => (0, None),
+            };
+            card.child(muted(format!("Check that {device} shows this number")).text_center())
+                .child(sas_text(&sas))
+                .child(ui::body(format!("Receiving from {device}")).test_id("web-receiving"))
+                .child(view().self_stretch().child(ui::progress(
+                    move || match got() {
+                        (n, Some(all)) if all > 0 => n as f64 / all as f64,
+                        (_, Some(_)) => 1.0,
+                        _ => 0.0,
+                    },
+                    true,
+                )))
+                .child(muted(move || match got() {
+                    (n, Some(all)) => format!("{} of {}", format::bytes(n), format::bytes(all)),
+                    _ => format!("Waiting for {device} to send…"),
+                }))
+                .child(cancel_btn(cancel))
+        }
+        Phase::Received {
+            device,
+            files,
+            failed,
+        } => received(device, files, failed, phase),
         Phase::Failed { title, why } => card
             .child(ui::soft_glyph(Icon::Alert, Tone::Danger, 48.0))
             .child(ui::strong(title).test_id("web-failed").text_center())
@@ -698,6 +989,67 @@ fn progress(
                     .on_press(move || phase.set(Phase::Ready)),
             ),
     }
+}
+
+/// What arrived: each file to save, or all of them. A browser keeps them
+/// in memory until the page leaves; saving hands them to its downloads.
+fn received(device: String, files: Got, failed: u64, phase: Signal<Phase>) -> View {
+    let n = files.0.len();
+    let all = files.clone();
+    ui::group()
+        .p(px(space::XL))
+        .gap(px(space::L))
+        .items_center()
+        .child(ui::soft_glyph(Icon::Check, Tone::Success, 48.0))
+        .child(
+            ui::strong(match n {
+                1 => format!("Received 1 file from {device}"),
+                n => format!("Received {n} files from {device}"),
+            })
+            .test_id("web-received")
+            .text_center(),
+        )
+        .child(when(
+            move || failed > 0,
+            move || muted(format!("{failed} did not arrive whole.")).text_center(),
+        ))
+        .child(
+            ui::flat_group()
+                .self_stretch()
+                .children(files.0.iter().enumerate().map(|(i, f)| {
+                    let file = f.clone();
+                    let len = f.data.len() as u64;
+                    ui::row(
+                        ui::file_badge(&f.name, 32.0),
+                        f.name.clone(),
+                        move || format::bytes(len),
+                        ui::icon_btn(Icon::Receive, "Save", Variant::Secondary)
+                            .test_id(&format!("web-save-{i}"))
+                            .accessibility_label(format!("Save {}", f.name))
+                            .on_press(move || link().save(&file)),
+                    )
+                })),
+        )
+        .child(when(
+            move || n > 1,
+            move || {
+                let all = all.clone();
+                ui::icon_btn(Icon::Receive, "Save all", Variant::Primary)
+                    .test_id("web-save-all")
+                    .self_stretch()
+                    .on_press(move || {
+                        let link = link();
+                        for f in all.0.iter() {
+                            link.save(f);
+                        }
+                    })
+            },
+        ))
+        .child(
+            ui::btn("Done", Variant::Secondary)
+                .test_id("web-again")
+                .on_press(move || phase.set(Phase::Ready)),
+        )
 }
 
 /// The verification number, large, as the device shows it (FR-023).
@@ -792,6 +1144,7 @@ mod tests {
             expires: 100,
             remote: None,
             direct: None,
+            for_browser: false,
         };
         assert!(matches!(
             read_invitation(&inv.encode(), 10),

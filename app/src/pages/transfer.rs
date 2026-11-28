@@ -172,9 +172,59 @@ pub fn page(id: Option<TransferId>) -> impl IntoElement {
     });
     body(dynamic(move || match shown.get() {
         None => ui::empty(ui::Art::Waiting, "Getting ready…").into_element(),
-        Some(Shown::One(id)) => progress(id).into_element(),
+        Some(Shown::One(id)) => one(id).into_element(),
         Some(Shown::Group(g)) => group_progress(g).into_element(),
     }))
+}
+
+/// One transfer: to a browser that has not opened it yet, its invitation;
+/// else its progress.
+fn one(id: TransferId) -> impl IntoElement {
+    let invitation = computed(move || find(Some(id)).and_then(|t| t.browser_invitation));
+    dynamic(move || match invitation.get() {
+        Some(text) => browser_invitation(id, text).into_element(),
+        None => progress(id).into_element(),
+    })
+}
+
+/// Sending to a browser (ADR-012): the invitation to open in DexDrop's web
+/// page, copied or scanned, until a browser opens it.
+fn browser_invitation(id: TransferId, text: String) -> impl IntoElement {
+    let qr = dexdrop_core::invitation::qr_matrix(&text);
+    let copied = text.clone();
+    view()
+        .items_center()
+        .gap(px(space::L))
+        .pt(px(space::L))
+        .child(ui::soft_glyph(Icon::Globe, Tone::Accent, 48.0))
+        .child(
+            ui::title("Open it in a browser")
+                .test_id("browser-invitation")
+                .text_center(),
+        )
+        .child(
+            muted(
+                "On DexDrop's web page, in any browser, paste this invitation or scan the code. \
+                 It works once, for 10 minutes. Both screens then show the same number.",
+            )
+            .text_center()
+            .w_full(),
+        )
+        .child(
+            ui::icon_btn(Icon::Copy, "Copy invitation", Variant::Primary)
+                .test_id("copy-browser-invitation")
+                .on_press(move || crate::state::copy(copied.clone(), "Invitation copied.")),
+        )
+        .child(match qr {
+            Some((width, modules)) => ui::qr(width, modules, 188.0).into_element(),
+            None => view().into_element(),
+        })
+        .child(muted("Waiting for a browser…").test_id("browser-waiting"))
+        .child(
+            ui::btn("Cancel", Variant::Plain)
+                .test_id("cancel-browser")
+                .on_press(move || bridge::send(Command::Cancel(id))),
+        )
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -995,6 +1045,7 @@ mod tests {
             peer_avatar: None,
             items: Vec::new(),
             group: None,
+            browser_invitation: None,
         }
     }
 

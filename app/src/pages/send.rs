@@ -1513,14 +1513,32 @@ pub fn devices_page() -> impl IntoElement {
                             .test_id("send-to-all")
                     },
                 ))
-                .child(ui::group().child(ui::nav_row(
-                    ui::glyph(Icon::Keypad, 30.0),
-                    "Use a code",
-                    "",
-                    || push(Route::Code),
-                ))),
+                .child(
+                    ui::group()
+                        .child(ui::nav_row(
+                            ui::glyph(Icon::Keypad, 30.0),
+                            "Use a code",
+                            "",
+                            || push(Route::Code),
+                        ))
+                        // A browser dials this device through its relay
+                        // (ADR-012): only with transfers over the internet.
+                        .child(when(internet_on, || ui::separator(56.0)))
+                        .child(when(internet_on, || {
+                            ui::nav_row(ui::glyph(Icon::Globe, 30.0), "A browser", "", || {
+                                send_to(Target::Browser)
+                            })
+                            .test_id("send-to-browser")
+                        })),
+                ),
         ))
         .child(when(sent_any, move || progress_bar(group)))
+}
+
+/// Transfers over the internet run on this device.
+fn internet_on() -> bool {
+    engine::status()
+        .with(|engine::EngineStatus(status)| status.as_ref().is_some_and(|s| s.internet))
 }
 
 fn short_screen() -> bool {

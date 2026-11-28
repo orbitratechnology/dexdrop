@@ -257,6 +257,7 @@ pub async fn spawn(
         known: Mutex::new(dexdrop_core::store::KnownPeers::load(&state.known())),
         direct: config.direct_link.clone(),
         hosted: Mutex::new(None),
+        browsers: Default::default(),
     });
 
     // Incoming internet connections: the same handler as local ones, a
@@ -436,6 +437,8 @@ pub(crate) struct Ctx {
     pub direct: Option<Arc<dyn crate::direct::DirectLink>>,
     /// The network this device hosts now, if any.
     pub hosted: Mutex<Option<crate::direct::Hosted>>,
+    /// Transfers waiting for a browser to open their invitation.
+    pub browsers: crate::browser::Waiting,
 }
 
 impl Ctx {
@@ -531,6 +534,12 @@ pub(crate) enum Internal {
     DirectStopped,
     /// The internet endpoint reached its home relay (or gave up waiting).
     RelayKnown,
+    /// A transfer to a browser: the invitation to open there, or none once
+    /// a browser came or the wait ended.
+    BrowserInvitation {
+        id: TransferId,
+        text: Option<String>,
+    },
 }
 
 struct Transfer {
@@ -1204,6 +1213,17 @@ impl Actor {
                 snap.peer_id = *peer_id;
                 snap.peer_name = addr.to_string();
             }
+            Target::Browser => {
+                if self.ctx.remote.is_none() {
+                    self.notice(
+                        NoticeKind::Error,
+                        "Turn on transfers over the internet to send to a browser.",
+                    );
+                    return None;
+                }
+                snap.peer_name = "A browser".into();
+                snap.peer_platform = "web".into();
+            }
         }
         snap.state = TransferState::Preparing;
         snap.group = group;
@@ -1671,6 +1691,14 @@ impl Actor {
                 // A device this one reached: reachable over the internet later.
                 if let Some(key) = key {
                     self.remember(peer_id, name, platform, avatar, key);
+                }
+            }
+            Internal::BrowserInvitation { id, text } => {
+                if let Some(t) = self.transfers.get_mut(&id)
+                    && t.snap.browser_invitation != text
+                {
+                    t.snap.browser_invitation = text;
+                    let _ = self.events.send(Event::Transfer(t.snap.clone()));
                 }
             }
             Internal::Route { id, route } => {
@@ -2274,6 +2302,7 @@ fn blank_snapshot(id: TransferId, direction: Direction) -> TransferSnapshot {
         peer_avatar: None,
         items: Vec::new(),
         group: None,
+        browser_invitation: None,
     }
 }
 

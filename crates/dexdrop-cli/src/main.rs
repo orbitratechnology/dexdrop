@@ -62,8 +62,10 @@ enum Cmd {
     Send {
         /// A nearby device's name or ID prefix, an invitation (DEXDROP1:…) or
         /// a picture of its QR code (.png/.jpg/.webp), a pairing code
-        /// (K7P2-QX9M) or an address (host:port[#peer-id]). Several,
-        /// separated by commas ("Desk,Laptop"), are sent to at once.
+        /// (K7P2-QX9M) or an address (host:port[#peer-id]); `browser`
+        /// prints an invitation for DexDrop's web page, which then takes
+        /// the files. Several, separated by commas ("Desk,Laptop"), are
+        /// sent to at once.
         to: String,
         #[arg(required = true)]
         paths: Vec<PathBuf>,
@@ -365,6 +367,9 @@ async fn resolve_target(
     if to.to_ascii_uppercase().starts_with(invitation::PREFIX) {
         return Ok(Target::Invitation(to.to_owned()));
     }
+    if to.eq_ignore_ascii_case("browser") {
+        return Ok(Target::Browser);
+    }
     let (addr_part, id_part) = match to.split_once('#') {
         Some((a, i)) => (a, Some(i)),
         None => (to, None),
@@ -434,6 +439,7 @@ async fn send(state: PathBuf, to: String, paths: Vec<PathBuf>) -> Result<()> {
         group: Some(group),
     });
     let mut announced = std::collections::HashSet::new();
+    let mut invited = std::collections::HashSet::new();
     let mut live: std::collections::HashMap<_, dexdrop_net::TransferSnapshot> = Default::default();
     let mut failed = false;
     while let Some(event) = events.recv().await {
@@ -441,6 +447,13 @@ async fn send(state: PathBuf, to: String, paths: Vec<PathBuf>) -> Result<()> {
             // Transfers restored from earlier sessions also report; follow
             // only this command's.
             Event::Transfer(t) if t.group == Some(group) => {
+                if let Some(text) = &t.browser_invitation
+                    && invited.insert(t.id)
+                {
+                    println!(
+                        "Open this invitation on DexDrop's web page (valid 10 minutes, once):\n  {text}"
+                    );
+                }
                 if let Some(sas) = &t.sas
                     && announced.insert(t.id)
                 {

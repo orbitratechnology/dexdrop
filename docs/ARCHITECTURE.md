@@ -667,8 +667,8 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
 
 ## ADR-012: Browsers send and receive through Iroh's relay, without the inner TLS
 
-Status: accepted (phases 7a and 7b: devices accept browsers, and the web
-build's page sends to them; receiving in the browser comes next).
+Status: accepted (phases 7a to 7c: devices accept browsers, the web
+build's page sends to them, and they send to it).
 
 - **The route.** A browser cannot discover devices or open TCP
   connections, but Iroh 1.5 builds for `wasm32-unknown-unknown` and
@@ -706,6 +706,22 @@ build's page sends to them; receiving in the browser comes next).
   device reached its home relay has none; the engine waits for the relay
   (up to a minute) and makes a new one, which the Receive page and the
   CLI show in its place.
+- **A device sends to a browser by waiting for it.** A page cannot be
+  dialed, so a transfer to "A browser" (`Target::Browser`) makes an
+  invitation flagged `for_browser`, with a token of its own and no
+  addresses, once the device knows its relay, and waits up to its ten
+  minutes. The browser dials on `dexdrop-web/1` with the token in its
+  Hello; the incoming side sees a waiting transfer's token and hands it
+  the stream (`browser::Waiting`), and the transfer offers its files as to
+  any device (the sender's code runs on a boxed stream, TLS or not). The
+  browser takes them into memory (1 GiB at most) and saves them as
+  downloads. A browser's transfer is not kept to resume, nor the browser
+  as a device to reach later. Older apps read the flag's invitations
+  without it (an `InvitationV2` fallback reads theirs).
+- **getrandom 0.4.3 is patched** (`third_party/`, `[patch.crates-io]`):
+  NSH's web builds use getrandom's custom backend (NSH supplies the
+  browser's entropy) while Iroh turns on its `wasm_js` feature, and 0.4.3
+  then fails to compile; one `cfg` guard fixes it (third_party/README.md).
 - **wasm-bindgen is pinned** to the version NSH links (0.2.129), whose CLI
   `nsh` runs on the page's Rust (Iroh's WebSocket, the user agent).
 - **Last words.** Dropping an Iroh connection's last handle closes it at

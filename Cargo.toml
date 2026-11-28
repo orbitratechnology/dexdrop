@@ -2,6 +2,8 @@
 resolver = "3"
 members = ["crates/dexdrop-core", "crates/dexdrop-net", "crates/dexdrop-web", "crates/dexdrop-photos", "crates/dexdrop-cli", "crates/dexdrop-bench", "app"]
 default-members = ["crates/dexdrop-core", "crates/dexdrop-net", "crates/dexdrop-web", "crates/dexdrop-photos", "crates/dexdrop-cli", "app"]
+# Patched crates.io crates ([patch.crates-io] below), not ours.
+exclude = ["third_party"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,3 +11,11 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
 rust-version = "1.97"
+
+# getrandom 0.4.3 fails to build for the browser with a custom backend (NSH's
+# web builds set `getrandom_backend = "custom"`) while a dependency turns on
+# `wasm_js` (Iroh does): its error text names a constant only the wasm_js
+# backend defines. One line differs; see third_party/README.md. Drop this
+# once a getrandom release fixes it.
+[patch.crates-io]
+getrandom = { path = "third_party/getrandom-0.4.3" }

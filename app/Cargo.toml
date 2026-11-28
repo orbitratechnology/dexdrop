@@ -33,11 +33,21 @@ dexdrop-web = { path = "../crates/dexdrop-web" }
 dexdrop-net = { path = "../crates/dexdrop-net" }
 
 # Browser APIs from Rust (nsh.dev/docs/web, "Browser APIs from Rust"): the
-# browser's name for the device that receives, and Iroh's WebSocket. `nsh`
+# browser's name for the device, downloads, and Iroh's WebSocket. `nsh`
 # runs the wasm-bindgen CLI of the version NSH links, pinned here to match.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.129"
-web-sys = { version = "0.3", features = ["Window", "Navigator"] }
+js-sys = "0.3"
+# The browser's name; downloads of received files (a Blob behind a link).
+web-sys = { version = "0.3", features = [
+  "Window",
+  "Navigator",
+  "Document",
+  "Element",
+  "HtmlAnchorElement",
+  "Blob",
+  "Url",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { version = "=0.7.1", default-features = false, features = ["svg"] }
@@ -58,6 +68,12 @@ nsh-platform-macos = { version = "=0.7.1", default-features = false, features = 
 nsh-platform-windows = { version = "=0.7.1", default-features = false, features = ["svg", "media"] }
 
 [dev-dependencies]
+# A device sending to a browser, end to end (tests/browser.rs): a local
+# Iroh relay, and the browser's client trusting its certificate.
+dexdrop-net = { path = "../crates/dexdrop-net", features = ["test-relay"] }
+dexdrop-web = { path = "../crates/dexdrop-web", features = ["test-relay"] }
+iroh = { version = "1.5.0", features = ["test-utils"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
 nsh-engine = "=0.7.1"
 nsh-testing = "=0.7.1"
 tempfile = "3"
