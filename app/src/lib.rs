@@ -16,6 +16,7 @@ mod pages;
 mod shell;
 mod state;
 mod ui;
+pub mod web;
 
 use nsh_base::theme;
 use nsh_core::{element::desktop::window as app_window, prelude::*};
@@ -69,7 +70,12 @@ pub fn App() -> impl IntoElement {
         Ok(tokens) => set_tokens(tokens),
         Err(err) => log::warn!("theme: {err}"),
     }
-    bridge::start();
+    // In a browser, the page that sends to a device (`web`): a browser
+    // finds no devices and runs no engine.
+    let browser = os() == nsh_core::platform::Os::Web;
+    if !browser {
+        bridge::start();
+    }
     // Its size at first launch (the packaged runners' own default is a
     // phone's on Linux), then where the user left it.
     app_window()
@@ -77,11 +83,19 @@ pub fn App() -> impl IntoElement {
         .default_size(nsh_core::geometry::size(px(1040.0), px(720.0)))
         .restore_bounds(true)
         .attributes(window_attributes())
-        .content(|| {
+        .content(move || {
             view()
                 .flex_1()
                 .bg(move || theme().background)
                 .text_color(move || theme().foreground)
-                .child(shell::shell())
+                .child(if browser {
+                    view()
+                        .flex_1()
+                        .child(web::page())
+                        .child(shell::toast_stack())
+                        .into_element()
+                } else {
+                    shell::shell().into_element()
+                })
         })
 }

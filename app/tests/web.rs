@@ -1,0 +1,291 @@
+//! DexDrop in a browser (FR-083), headless: the web build's page, shown
+//! where the app runs on the web, with a link of the test's own in place
+//! of Iroh (the real one is tested against the engine in
+//! crates/dexdrop-web/tests/browser.rs). The invitation is pasted, files
+//! chosen, and the page shows the number to compare, the progress and how
+//! it ended.
+
+use std::{
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use dexdrop_app::web::{Link, Sending, Update, use_link};
+use dexdrop_core::{
+    PeerId,
+    invitation::{Invitation, RemoteHint},
+    protocol::RejectReason,
+};
+use dexdrop_web::{OutFile, Sent};
+use nsh_core::{element::Os, geometry::size, image::ImageData, picker::PickedFile, prelude::px};
+use nsh_engine::{EngineConfig, Root};
+use nsh_testing::Headless;
+
+#[path = "common/shot.rs"]
+mod shot;
+
+/// What the page asked the link to send, by device.
+#[derive(Clone, Debug)]
+struct Asked {
+    device: String,
+    browser: String,
+    files: Vec<(String, usize)>,
+}
+
+/// The test's link. What happens depends on the device's name, so tests
+/// running at once share it: "Desk" accepts, "Busy" declines and "Slow"
+/// never answers.
+#[derive(Default)]
+struct Fake {
+    asked: Mutex<Vec<Asked>>,
+}
+
+impl Link for Fake {
+    fn send(
+        &self,
+        _key: [u8; 32],
+        invitation: Invitation,
+        name: String,
+        files: Vec<OutFile>,
+        update: Rc<dyn Fn(Update)>,
+    ) -> Sending {
+        self.asked.lock().unwrap().push(Asked {
+            device: invitation.name.clone(),
+            browser: name,
+            files: files
+                .iter()
+                .map(|f| (f.name.clone(), f.bytes().len()))
+                .collect(),
+        });
+        let total: u64 = files.iter().map(|f| f.bytes().len() as u64).sum();
+        Box::pin(async move {
+            update(Update::Connected {
+                sas: "482913".into(),
+            });
+            match invitation.name.as_str() {
+                "Busy" => Ok(Sent::Declined(RejectReason::Declined)),
+                "Slow" => std::future::pending().await,
+                _ => {
+                    update(Update::Sent(total / 2));
+                    update(Update::Sent(total));
+                    Ok(Sent::Completed {
+                        files: files.len() as u64,
+                        failed: 0,
+                    })
+                }
+            }
+        })
+    }
+}
+
+fn fake() -> Arc<Fake> {
+    static FAKE: std::sync::OnceLock<Arc<Fake>> = std::sync::OnceLock::new();
+    FAKE.get_or_init(|| {
+        let fake = Arc::new(Fake::default());
+        use_link(fake.clone());
+        fake
+    })
+    .clone()
+}
+
+fn asked(device: &str) -> Vec<Asked> {
+    fake()
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| a.device == device)
+        .cloned()
+        .collect()
+}
+
+/// An invitation from `device`, reachable through a relay or not.
+fn invitation(device: &str, relay: bool) -> String {
+    let key = [9u8; 32];
+    Invitation {
+        peer_id: PeerId::from_ed25519_key(&key),
+        name: device.into(),
+        addrs: vec!["192.168.1.20:5000".parse().unwrap()],
+        token: [3; 16],
+        expires: 4_000_000_000,
+        remote: Some(RemoteHint {
+            key,
+            relay: relay.then(|| "https://relay.example/".into()),
+        }),
+        direct: None,
+    }
+    .encode()
+}
+
+fn start(w: f32, h: f32) -> (Headless, tempfile::TempDir) {
+    let (app, dir, _) = start_shot(w, h);
+    (app, dir)
+}
+
+fn start_shot(w: f32, h: f32) -> (Headless, tempfile::TempDir, shot::Camera) {
+    fake();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+    config.data_dir = Some(dir.path().to_path_buf());
+    config.viewport = size(px(w), px(h));
+    config.environment.window = config.viewport;
+    config.environment.os = Os::Web;
+    config.environment.platform = Some("web");
+    let mut app = Headless::start(config).unwrap();
+    let camera = shot::Camera::attach(&mut app);
+    app.wait_for("Send to a device").unwrap();
+    (app, dir, camera)
+}
+
+fn picked(name: &str, len: usize) -> PickedFile {
+    let mut file = PickedFile::new(
+        name,
+        "application/octet-stream",
+        ImageData::from(vec![7u8; len]),
+    );
+    file.len = len as u64;
+    file
+}
+
+const WAIT: Duration = Duration::from_secs(5);
+
+/// Where the pictures go: `DEXDROP_SHOTS`, else `target/shots/web`.
+fn shots() -> std::path::PathBuf {
+    let out = std::env::var_os("DEXDROP_SHOTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/shots/web")
+        });
+    std::fs::create_dir_all(&out).unwrap();
+    out
+}
+
+/// A pasted invitation and two chosen files go to the device: the page
+/// names it, sends as this browser, and says what arrived. The spent
+/// invitation and the files are cleared for the next sending.
+#[test]
+fn a_browser_sends_chosen_files_with_a_pasted_invitation() {
+    let (mut app, _dir, camera) = start_shot(1100.0, 800.0);
+    let out = shots();
+    camera.shoot(&mut app, &out, "desktop-empty");
+    assert!(!app.screen().enabled("id:web-send").unwrap());
+    app.set_clipboard(Some(invitation("Desk", true)));
+    app.press("id:web-paste").unwrap();
+    app.wait_for_within("To Desk", WAIT).unwrap();
+    app.on_pick(|_| vec![picked("notes.txt", 70_000), picked("photo.jpg", 1_200_000)]);
+    app.press("id:web-choose").unwrap();
+    app.wait_for_within("photo.jpg", WAIT).unwrap();
+    assert!(app.shows("notes.txt"));
+    assert!(app.screen().enabled("id:web-send").unwrap());
+    camera.shoot(&mut app, &out, "desktop-ready");
+
+    app.press("id:web-send").unwrap();
+    app.wait_for_within("Sent 2 files to Desk", WAIT).unwrap();
+    camera.shoot(&mut app, &out, "desktop-done");
+    let asked = asked("Desk");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0].files,
+        vec![
+            ("notes.txt".to_owned(), 70_000),
+            ("photo.jpg".to_owned(), 1_200_000)
+        ]
+    );
+    // Outside a browser there is no user agent to name it by.
+    assert_eq!(asked[0].browser, "Web browser");
+
+    app.press("id:web-again").unwrap();
+    app.wait_for_within("id:web-choose", WAIT).unwrap();
+    assert_eq!(
+        app.screen().input_text("id:web-invitation").unwrap(),
+        Some("")
+    );
+    assert!(!app.shows("photo.jpg"));
+}
+
+/// While the device asks its user, the page shows the number to compare,
+/// and Cancel goes back with the invitation and the files kept.
+#[test]
+fn the_page_shows_the_number_to_compare_and_can_cancel() {
+    let (mut app, _dir, camera) = start_shot(390.0, 760.0);
+    let out = shots();
+    app.type_text("id:web-invitation", &invitation("Slow", true))
+        .unwrap();
+    app.wait_for_within("To Slow", WAIT).unwrap();
+    app.on_pick(|_| vec![picked("a.bin", 10)]);
+    app.press("id:web-choose").unwrap();
+    app.wait_for_within("a.bin", WAIT).unwrap();
+    camera.shoot(&mut app, &out, "phone-ready");
+    app.press("id:web-send").unwrap();
+    app.wait_for_within("482913", WAIT).unwrap();
+    camera.shoot(&mut app, &out, "phone-waiting");
+    assert!(app.shows("Waiting for Slow to accept…"));
+    assert!(app.shows("Check that Slow shows this number"));
+
+    app.press("id:web-cancel").unwrap();
+    app.wait_for_within("id:web-send", WAIT).unwrap();
+    assert!(app.shows("To Slow"));
+    assert!(app.shows("a.bin"));
+}
+
+/// A device that declines says so, and its invitation is spent.
+#[test]
+fn a_declined_sending_says_why() {
+    let (mut app, _dir) = start(1100.0, 800.0);
+    app.type_text("id:web-invitation", &invitation("Busy", true))
+        .unwrap();
+    app.on_pick(|_| vec![picked("b.bin", 10)]);
+    app.press("id:web-choose").unwrap();
+    app.wait_for_within("b.bin", WAIT).unwrap();
+    app.press("id:web-send").unwrap();
+    app.wait_for_within("Busy did not accept", WAIT).unwrap();
+    assert!(app.shows("The other device declined the transfer."));
+    app.press("id:web-again").unwrap();
+    app.wait_for_within("id:web-invitation", WAIT).unwrap();
+    assert_eq!(
+        app.screen().input_text("id:web-invitation").unwrap(),
+        Some("")
+    );
+}
+
+/// Text that is not an invitation, or one with no relay (the device has
+/// transfers over the internet off), says what to do, and Send stays off.
+#[test]
+fn an_unusable_invitation_says_what_to_do() {
+    let (mut app, _dir) = start(1100.0, 800.0);
+    app.on_pick(|_| vec![picked("c.bin", 10)]);
+    app.press("id:web-choose").unwrap();
+    app.wait_for_within("c.bin", WAIT).unwrap();
+
+    app.type_text("id:web-invitation", "hello").unwrap();
+    app.wait_for_within("id:web-invitation-error", WAIT)
+        .unwrap();
+    assert!(!app.screen().enabled("id:web-send").unwrap());
+
+    app.clear("id:web-invitation").unwrap();
+    app.type_text("id:web-invitation", &invitation("Offline", false))
+        .unwrap();
+    app.wait_for_within(
+        "Offline cannot be reached from a browser: turn on transfers over the internet on it, \
+         then copy a new invitation.",
+        WAIT,
+    )
+    .unwrap();
+    assert!(!app.screen().enabled("id:web-send").unwrap());
+}
+
+/// Text written on the page goes as a text file named by its first line.
+#[test]
+fn written_text_goes_as_a_text_file() {
+    let (mut app, _dir) = start(1100.0, 800.0);
+    app.type_text("id:web-invitation", &invitation("Desk", true))
+        .unwrap();
+    app.press("id:web-text").unwrap();
+    app.wait_for_within("id:web-text-entry", WAIT).unwrap();
+    app.type_text("id:web-text-entry", "Gate code 4821\nsee you")
+        .unwrap();
+    app.press("id:web-add-text").unwrap();
+    app.wait_for_within("Gate code 4821.txt", WAIT).unwrap();
+    assert!(app.screen().enabled("id:web-send").unwrap());
+}

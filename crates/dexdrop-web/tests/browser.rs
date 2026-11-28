@@ -64,32 +64,36 @@ impl Device {
         }
     }
 
-    /// The device's invitation. Made before the engine reached its relay,
-    /// it has no relay yet: the test fills in the only one the device uses
-    /// (an app shows its invitation later, once the relay is known).
+    /// The device's invitation a browser can use: one made before the
+    /// engine reached its relay has none, and the engine makes a new one,
+    /// with the relay, once it knows it.
     async fn invitation(&mut self, relay: &str) -> Invitation {
         self.engine.send(Command::CreateInvitation);
-        let text = self
-            .wait("an invitation", |e| match e {
-                Event::Invitation(view) => Some(view.text.clone()),
-                _ => None,
-            })
-            .await;
-        let mut inv = Invitation::decode(&text, 0).unwrap();
-        let remote = inv.remote.as_mut().expect("the device is on the internet");
-        if remote.relay.is_none() {
-            remote.relay = Some(relay.to_owned());
+        loop {
+            let text = self
+                .wait("an invitation", |e| match e {
+                    Event::Invitation(view) => Some(view.text.clone()),
+                    _ => None,
+                })
+                .await;
+            let inv = Invitation::decode(&text, 0).unwrap();
+            let remote = inv.remote.as_ref().expect("the device is on the internet");
+            if let Some(known) = &remote.relay {
+                assert_eq!(known.trim_end_matches('/'), relay.trim_end_matches('/'));
+                return inv;
+            }
         }
-        inv
     }
 }
 
 fn file(name: &str, len: usize, seed: u8) -> OutFile {
-    OutFile {
-        name: name.into(),
-        data: (0..len).map(|i| (i as u8).wrapping_mul(seed)).collect(),
-        mtime: Some(1_700_000_000),
-    }
+    OutFile::new(
+        name,
+        (0..len)
+            .map(|i| (i as u8).wrapping_mul(seed))
+            .collect::<Vec<u8>>(),
+        Some(1_700_000_000),
+    )
 }
 
 /// A browser sends two files with the device's invitation: the device asks
@@ -162,11 +166,11 @@ async fn a_browser_sends_files_with_an_invitation() {
     let downloads = desk.dir.path().join("Downloads");
     assert_eq!(
         std::fs::read(downloads.join("photo.jpg")).unwrap(),
-        file("photo.jpg", 9_000_000, 7).data
+        file("photo.jpg", 9_000_000, 7).bytes()
     );
     assert_eq!(
         std::fs::read(downloads.join("notes.txt")).unwrap(),
-        file("notes.txt", 70_000, 3).data
+        file("notes.txt", 70_000, 3).bytes()
     );
 }
 

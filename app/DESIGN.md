@@ -18,7 +18,7 @@ is or where it comes from.
 |---|---|---|
 | Mobile | iOS, Android | The system's tab bar on iOS. On Android, a drawn bar above the navigation. Sheets come up from the bottom. Back goes back. Hit targets are 44 pt on iOS and 48 dp on Android (`ui::hit`). The system's switch and segmented control. |
 | Desktop | macOS, Windows, Linux | The app's own title bar (`ui::window_bar`), a sidebar when wide, a drawn tab bar when narrow. Compact pointer controls (36 pt), tooltips on icon-only buttons. Hover washes. Keyboard shortcuts (`mod+1..3`, `mod+o`, Escape, Shift+F10 for context menus). The window is declared `main`, 1040 × 720 at first, at least 360 × 560. |
-| Web | Browser preview | Shares the desktop's design; the engine is off. |
+| Web | Any browser | One page, Send to a device (`web.rs`, ADR-012): no tabs and no engine, as a browser finds no devices. The desktop's compact controls at any width, the content at most 560 pt wide. |
 
 ## Tokens
 
@@ -133,6 +133,15 @@ remaining check.
 | Text page: Add to send | Back to Send, the text's file row appears with the selection | Instant |
 | Device list: send progress | `ui::progress` fill eases `base` | Instant |
 | Sent / waiting | Glyph changes color (`soft_glyph`) | Instant |
+
+### The browser's page
+
+| Change | Motion | Reduced |
+|---|---|---|
+| An invitation pasted | The device's name appears under the field with its check | Instant |
+| A file chosen or removed | Its row appears or leaves with the list | Instant |
+| Send | The form gives way to the card: reaching, the number, the progress, the outcome | Instant |
+| Progress | `ui::progress` fill eases `base` | Instant |
 
 ### Library (media browser)
 

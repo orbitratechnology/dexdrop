@@ -157,13 +157,46 @@ async fn connect_with(
     })
 }
 
+/// A file's bytes, shared rather than copied: the picker's own (a page
+/// holds each picked file once, up to 512 MiB of it).
+pub type Bytes = std::sync::Arc<dyn AsRef<[u8]> + Send + Sync>;
+
 /// A file the page holds, to send.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct OutFile {
     pub name: String,
-    pub data: Vec<u8>,
+    pub data: Bytes,
     /// Modification time, Unix seconds, when the browser said.
     pub mtime: Option<u64>,
+}
+
+impl OutFile {
+    pub fn new(
+        name: impl Into<String>,
+        data: impl AsRef<[u8]> + Send + Sync + 'static,
+        mtime: Option<u64>,
+    ) -> OutFile {
+        OutFile {
+            name: name.into(),
+            data: std::sync::Arc::new(data),
+            mtime,
+        }
+    }
+
+    /// Its bytes.
+    pub fn bytes(&self) -> &[u8] {
+        (*self.data).as_ref()
+    }
+}
+
+impl std::fmt::Debug for OutFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutFile")
+            .field("name", &self.name)
+            .field("len", &self.bytes().len())
+            .field("mtime", &self.mtime)
+            .finish()
+    }
 }
 
 /// How a sending ended.
@@ -226,7 +259,7 @@ pub async fn send_files<S: AsyncRead + AsyncWrite + Unpin>(
     }
 
     let entries = manifest(files);
-    let total: u64 = files.iter().map(|f| f.data.len() as u64).sum();
+    let total: u64 = files.iter().map(|f| f.bytes().len() as u64).sum();
     let offer = Offer {
         transfer_id: transfer_id(),
         entries: entries.len() as u64,
@@ -268,7 +301,7 @@ pub async fn send_files<S: AsyncRead + AsyncWrite + Unpin>(
                 let file = files
                     .get(index as usize)
                     .ok_or_else(|| WebError::Protocol(format!("no file {index}")))?;
-                let data = &file.data;
+                let data = file.bytes();
                 let mut pos = (offset as usize).min(data.len());
                 write_msg(
                     s,
@@ -352,7 +385,7 @@ fn manifest(files: &[OutFile]) -> Vec<WireEntry> {
             WireEntry {
                 path: name,
                 kind: EntryKind::File,
-                size: f.data.len() as u64,
+                size: f.bytes().len() as u64,
                 mtime: f.mtime,
             }
         })
@@ -408,11 +441,7 @@ mod tests {
     use super::*;
 
     fn file(name: &str) -> OutFile {
-        OutFile {
-            name: name.into(),
-            data: vec![1, 2, 3],
-            mtime: None,
-        }
+        OutFile::new(name, vec![1u8, 2, 3], None)
     }
 
     /// Picked files' names become safe, unique manifest paths.

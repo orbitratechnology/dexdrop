@@ -16,7 +16,7 @@ use crate::{
     bridge,
     pages::body,
     state::{
-        Category, Picked, Route, Selection, desktop_platform, picked, platform_label, pop, push,
+        Category, Picked, Route, Selection, desktop_platform, picked, platform_label, push,
         reset_to, selection, toast,
     },
     ui::{self, Icon, Variant, muted, space},
@@ -918,7 +918,7 @@ pub fn text_page() -> impl IntoElement {
                 match written.await {
                     Ok(Ok(path)) => {
                         select(vec![path]);
-                        pop();
+                        crate::state::pop();
                     }
                     Ok(Err(err)) => {
                         toast(NoticeKind::Error, format!("Could not keep the text: {err}"))

@@ -25,8 +25,19 @@ log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 env_logger = "0.11"
 
+# The browser's DexDrop (ADR-012): the page sends to a device through its
+# relay. Natively it builds too, for the web page's headless tests.
+dexdrop-web = { path = "../crates/dexdrop-web" }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dexdrop-net = { path = "../crates/dexdrop-net" }
+
+# Browser APIs from Rust (nsh.dev/docs/web, "Browser APIs from Rust"): the
+# browser's name for the device that receives, and Iroh's WebSocket. `nsh`
+# runs the wasm-bindgen CLI of the version NSH links, pinned here to match.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+web-sys = { version = "0.3", features = ["Window", "Navigator"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { version = "=0.7.1", default-features = false, features = ["svg"] }

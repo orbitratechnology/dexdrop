@@ -55,13 +55,20 @@ map_files() {
         out+=(apple engine) ;;
       scripts/ios-sim-check.sh | scripts/macos-ui-check.sh)
         out+=(apple) ;;
+      # The browser's DexDrop (ADR-012): its client, the devices' side of
+      # it, and its page.
+      crates/dexdrop-web/* | crates/dexdrop-net/src/remote.rs | \
+        crates/dexdrop-net/src/incoming.rs)
+        out+=(web engine app) ;;
+      app/src/web.rs | app/tests/web.rs)
+        out+=(web app) ;;
       # The device checks' test photo.
       scripts/fixtures/*)
         out+=(android apple) ;;
       scripts/desktop-check.py)
         out+=(linux windows apple) ;;
       # Shared code: its tests; platforms only for their own lines (below).
-      crates/dexdrop-core/* | crates/dexdrop-net/* | crates/dexdrop-web/* | crates/dexdrop-cli/* | crates/dexdrop-bench/*)
+      crates/dexdrop-core/* | crates/dexdrop-net/* | crates/dexdrop-cli/* | crates/dexdrop-bench/*)
         out+=(engine app) ;;
       app/src/* | app/tests/* | app/assets/* | app/theme.json | app/*.png)
         out+=(app) ;;
@@ -192,6 +199,8 @@ self_test() {
   expect "app/src/pages/send.rs" '+    #[cfg(target_os = "android")]' "app android"
   expect "app/src/files.rs" ' #[cfg(target_os = "ios")]' "app apple"
   expect "app/src/ui.rs" '-#[cfg(target_arch = "wasm32")]' "app web"
+  expect "app/src/web.rs" "" "app web"
+  expect "crates/dexdrop-web/src/lib.rs" "" "app engine web"
   expect "scripts/ios-sim-check.sh" "" "apple"
   expect "scripts/desktop-check.py" "" "linux windows apple"
   expect "scripts/fixtures/dexdrop-check.jpg" "" "android apple"

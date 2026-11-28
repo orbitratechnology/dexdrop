@@ -198,6 +198,15 @@ jobs:
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # The page calls browser APIs from Rust (Iroh's WebSocket, the
+      # browser's name): `nsh` runs the wasm-bindgen CLI of the version NSH
+      # links, which app/Cargo.toml pins (nsh.dev/docs/web, "Browser APIs
+      # from Rust"). Its release build, rather than `cargo install`.
+      - name: Install the wasm-bindgen CLI
+        run: |
+          v=0.2.129
+          curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/wasm-bindgen-$v-x86_64-unknown-linux-musl.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/wasm-bindgen-$v-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
       # The browser's DexDrop (crates/dexdrop-web, ADR-012) builds for
       # WebAssembly: Iroh through its relay, the session protocol.
       - run: cargo build -p dexdrop-web --target wasm32-unknown-unknown --release
@@ -206,6 +215,39 @@ jobs:
         with:
           name: dexdrop-web
           path: dist/web
+      # A real browser sends to a device over the internet: the CLI
+      # receives (accepting), its invitation goes to app/e2e/web.test.ts in
+      # headless Chrome, which writes text and sends it through the CLI's
+      # Iroh relay; then the file is checked where the CLI saved it.
+      - if: needs.plan.outputs.checks == 'true'
+        run: cargo build --release -p dexdrop-cli
+      - name: Browser sends to a device (nsh test, headless Chrome)
+        if: needs.plan.outputs.checks == 'true'
+        run: |
+          out=dist/web-check
+          mkdir -p "$out/in"
+          ./target/release/dexdrop --state "$out/state" receive --yes --invite \
+            --name "CI Desk" --dir "$out/in" > "$out/cli.log" 2>&1 &
+          cli=$!
+          # An invitation made before the CLI reached its relay is followed
+          # by one that has it.
+          timeout 120 bash -c "until grep -q 'A browser can use it too.' '$out/cli.log'; do sleep 1; done" \
+            || { cat "$out/cli.log"; exit 1; }
+          inv=$(grep -B1 'A browser can use it too.' "$out/cli.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
+          status=0
+          (cd app && DEXDROP_INVITATION="$inv" nsh test e2e/web.test.ts --target web \
+            --junit "../$out/e2e-web.xml") || status=$?
+          kill "$cli" 2>/dev/null || true
+          cat "$out/cli.log"
+          [ "$status" = 0 ] || exit "$status"
+          test "$(cat "$out/in/Hello from a browser.txt")" = "Hello from a browser"
+          echo "The CLI received the browser's text whole."
+      - if: always() && needs.plan.outputs.checks == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-check
+          path: dist/web-check
+          if-no-files-found: ignore
 
   package-android:
     name: Package Android

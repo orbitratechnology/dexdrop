@@ -276,7 +276,17 @@ async fn receive(
             Event::Code { code, .. } => {
                 println!("Pairing code: {}", invitation::display_code(&code))
             }
-            Event::Invitation(inv) => println!("Invitation (valid 10 minutes):\n  {}", inv.text),
+            Event::Invitation(inv) => {
+                println!("Invitation (valid 10 minutes):\n  {}", inv.text);
+                // With its relay, a browser can use it too (ADR-012); one
+                // made before the relay was known is followed by one that
+                // has it.
+                if invitation::Invitation::decode(&inv.text, 0)
+                    .is_ok_and(|i| i.remote.is_some_and(|r| r.relay.is_some()))
+                {
+                    println!("  A browser can use it too.");
+                }
+            }
             Event::Request(r) => {
                 println!(
                     "\n{} ({}) wants to send {} — {}{}",

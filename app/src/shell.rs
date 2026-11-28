@@ -856,7 +856,7 @@ fn diagnostics(report: String) -> impl IntoElement {
 /// inside the safe area: the top on phones (clear of the tab bar and of
 /// Send and Receive), the bottom right on computers. Escape and Android's
 /// back dismiss the newest while there are any.
-fn toast_stack() -> impl IntoElement {
+pub(crate) fn toast_stack() -> impl IntoElement {
     use nsh_base::{
         Anchor, SwipeDirection, ToastManager, ToastMotion, ToastOptions, ToastStackState,
         ToastTransitionStatus, toast, toast_stack,

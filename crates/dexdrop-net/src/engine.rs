@@ -356,6 +356,8 @@ pub async fn spawn(
         selected: Vec::new(),
         direct_state: DirectState::Unavailable,
         direct_stop: false,
+        invitation_lacks_relay: false,
+        waiting_for_relay: false,
     };
     if actor.ctx.direct.as_ref().is_some_and(|d| d.can_host()) {
         actor.direct_state = DirectState::Off;
@@ -527,6 +529,8 @@ pub(crate) enum Internal {
     DirectHosted(Result<crate::direct::Hosted, String>),
     /// The platform stopped hosting.
     DirectStopped,
+    /// The internet endpoint reached its home relay (or gave up waiting).
+    RelayKnown,
 }
 
 struct Transfer {
@@ -636,7 +640,17 @@ struct Actor {
     direct_state: DirectState,
     /// Hosting stops once no incoming transfer uses the network.
     direct_stop: bool,
+    /// The invitation showing was made before the internet endpoint knew
+    /// its home relay: a browser cannot use it (ADR-012), so a new one is
+    /// made once the relay is known.
+    invitation_lacks_relay: bool,
+    /// Waiting for the home relay (one wait at a time).
+    waiting_for_relay: bool,
 }
+
+/// How long an invitation waits for its home relay before it stays as it
+/// is (devices on the same network or with a direct path still use it).
+const RELAY_WAIT: Duration = Duration::from_secs(60);
 
 const MAX_PENDING_REQUESTS: usize = 8;
 /// Inbound connections at once, in total and from one address.
@@ -987,6 +1001,7 @@ impl Actor {
             }
             Command::CloseInvitations => {
                 lock(&self.ctx.invitations).clear();
+                self.invitation_lacks_relay = false;
                 self.readvertise();
                 self.emit(Event::InvitationsClosed);
                 // No one else can join without an invitation.
@@ -1414,6 +1429,18 @@ impl Actor {
             DEFAULT_TTL_SECS,
         );
         inv.direct = direct;
+        self.invitation_lacks_relay = inv.remote.as_ref().is_some_and(|r| r.relay.is_none());
+        if self.invitation_lacks_relay
+            && !self.waiting_for_relay
+            && let Some(endpoint) = self.ctx.remote.clone()
+        {
+            self.waiting_for_relay = true;
+            let internal = self.ctx.internal.clone();
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(RELAY_WAIT, endpoint.online()).await;
+                let _ = internal.send(Internal::RelayKnown);
+            });
+        }
         let text = inv.encode();
         let (qr_width, qr_modules) = invitation::qr_matrix(&text).unwrap_or((0, Vec::new()));
         self.emit(Event::Invitation(InvitationView {
@@ -1554,6 +1581,17 @@ impl Actor {
                 }
             }
             Internal::DirectHosted(result) => self.direct_hosted(result),
+            Internal::RelayKnown => {
+                self.waiting_for_relay = false;
+                let known = self
+                    .ctx
+                    .remote
+                    .as_ref()
+                    .is_some_and(|e| crate::remote::home_relay(e).is_some());
+                if self.invitation_lacks_relay && known {
+                    self.create_invitation();
+                }
+            }
             Internal::DirectStopped => {
                 if lock(&self.ctx.hosted).is_none()
                     && matches!(self.direct_state, DirectState::Hosting { .. })

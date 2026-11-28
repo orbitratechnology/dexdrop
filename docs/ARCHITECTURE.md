@@ -667,8 +667,8 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
 
 ## ADR-012: Browsers send and receive through Iroh's relay, without the inner TLS
 
-Status: accepted (phase 7a: devices accept browsers, and the browser's
-client sends to them; the web build's pages and receiving come next).
+Status: accepted (phases 7a and 7b: devices accept browsers, and the web
+build's page sends to them; receiving in the browser comes next).
 
 - **The route.** A browser cannot discover devices or open TCP
   connections, but Iroh 1.5 builds for `wasm32-unknown-unknown` and
@@ -695,6 +695,19 @@ client sends to them; the web build's pages and receiving come next).
   run it against the real engine through a local relay.
 - **A page's identity** is a random key the page keeps between visits;
   trusting a browser is trusting that key.
+- **The web build is one page** (`app/src/web.rs`), chosen where the app
+  runs on the web (`os()`), not by the build, so headless tests show it
+  natively with a link of their own (`web::use_link`). No tabs and no
+  engine: a device's invitation, files (NSH's picker hands whole files, up
+  to 512 MiB each, shared with the client rather than copied) or written
+  text, the verification number, progress. The browser's name for the
+  device comes from its user agent ("Firefox on Windows").
+- **An invitation a browser can use carries a relay.** One made before the
+  device reached its home relay has none; the engine waits for the relay
+  (up to a minute) and makes a new one, which the Receive page and the
+  CLI show in its place.
+- **wasm-bindgen is pinned** to the version NSH links (0.2.129), whose CLI
+  `nsh` runs on the page's Rust (Iroh's WebSocket, the user agent).
 - **Last words.** Dropping an Iroh connection's last handle closes it at
   once and loses what is still in flight (a refusal, `Complete`): devices
   keep an internet connection up to 3 s after its session for the other
