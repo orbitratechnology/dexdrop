@@ -718,7 +718,8 @@ build's page sends to them, and they send to it).
   downloads. A browser's transfer is not kept to resume, nor the browser
   as a device to reach later. Older apps read the flag's invitations
   without it (an `InvitationV2` fallback reads theirs).
-- **getrandom 0.4.3 is patched** (`third_party/`, `[patch.crates-io]`):
+- **getrandom 0.4.3 is patched** (`third_party/`, `[patch.crates-io]` in
+  `.cargo/config.toml`, which NSH's generated web workspace reads too):
   NSH's web builds use getrandom's custom backend (NSH supplies the
   browser's entropy) while Iroh turns on its `wasm_js` feature, and 0.4.3
   then fails to compile; one `cfg` guard fixes it (third_party/README.md).

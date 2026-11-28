@@ -1,6 +1,9 @@
 # Third-party crates, patched
 
-`Cargo.toml`'s `[patch.crates-io]` uses these instead of crates.io's.
+`.cargo/config.toml`'s `[patch.crates-io]` uses these instead of crates.io's.
+The patch is there, not in `Cargo.toml`, so that it also reaches the
+workspace NSH generates under `app/.nsh/` for the web runtime (CI run 132
+built the unpatched crate there while the workspace used the copy).
 
 ## getrandom 0.4.3
 

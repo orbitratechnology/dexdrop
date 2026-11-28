@@ -1,0 +1,11 @@
+# getrandom 0.4.3 fails to build for the browser with a custom backend (NSH's
+# web builds set `getrandom_backend = "custom"`) while a dependency turns on
+# `wasm_js` (Iroh does): its error text names a constant only the wasm_js
+# backend defines. One line differs; see third_party/README.md.
+#
+# Here rather than in Cargo.toml's [patch]: NSH builds the web runtime in a
+# workspace it generates under app/.nsh/, which reads this file (Cargo looks
+# for .cargo/config.toml from where it runs upward) but not our manifest.
+# Drop this once a getrandom release fixes it.
+[patch.crates-io]
+getrandom = { path = "third_party/getrandom-0.4.3" }
