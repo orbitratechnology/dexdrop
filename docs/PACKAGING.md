@@ -73,7 +73,7 @@ first).
 | macOS | `nsh package app --target macos --build N` | `DexDrop.app`, ad hoc signed |
 | iOS simulator | `nsh package app --target ios-simulator --build N` | `DexDrop.app` |
 | Android | `nsh package app --target android --abi arm64-v8a,armeabi-v7a,x86_64 --build N [--keystore … --key-alias …]` | `DexDrop.apk` |
-| Web | `nsh package app --target web --build N` | `DexDrop/` |
+| Web | `nsh package app --target web --build N` | `DexDrop/`, a static site; CI's `dexdrop-web` artifact adds `deploy/vercel/vercel.json` and drops the `.br`/`.gz` copies, ready to deploy on Vercel (`deploy/vercel/README.md`) |
 
 ## Signing
 

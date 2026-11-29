@@ -211,10 +211,15 @@ jobs:
       # WebAssembly: Iroh through its relay, the session protocol.
       - run: cargo build -p dexdrop-web --target wasm32-unknown-unknown --release
       - run: nsh package app --target web --build ${{ github.run_number }} -o dist/web
+      # Ready for Vercel (deploy/vercel/README.md): its config beside
+      # index.html, without the precompressed copies Vercel does not use.
+      - run: |
+          cp deploy/vercel/vercel.json dist/web/DexDrop/
+          find dist/web/DexDrop -name '*.br' -delete -o -name '*.gz' -delete
       - uses: actions/upload-artifact@v4
         with:
           name: dexdrop-web
-          path: dist/web
+          path: dist/web/DexDrop
       # A real browser sends to a device over the internet: the CLI
       # receives (accepting), its invitation goes to app/e2e/web.test.ts in
       # headless Chrome, which writes text and sends it through the CLI's
