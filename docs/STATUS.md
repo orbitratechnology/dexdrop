@@ -184,7 +184,7 @@ names the test or check; "Gap" is what is still missing.
 | FR-055 Retry | P0 | Done | Retry with a plain reason; permanent failures not retried | |
 | FR-056 Integrity | P0 | Done | Per-chunk and whole-file BLAKE3 (corruption tests) | |
 | FR-057 Many files | P0 | Done | 250k cap, paged manifest; 20,000 files at 40 MB peak | |
-| FR-058 Concurrency | P1 | Done (adapted) | 64 pipelined requests on one stream | |
+| FR-058 Concurrency | P1 | Done (adapted) | 64 to 512 pipelined requests on one stream, as the link calls for | |
 | FR-059 Duplicates | P1 | Done | Name and size, then hash, receiver side | |
 | FR-060 History | P1 | Done | Local, capped, Clear, Keep-history switch; hold or right-click one to remove it, after asking (`tests/keys.rs`) | |
 | FR-070 Device name | P0 | Done | | |
@@ -237,9 +237,9 @@ Audited 2026-11-23 against the PRD's technology stack.
 | Transport (other networks) | Iroh, NAT traversal, relay fallback | Iroh 1.5 with the same key; LAN first, then direct (hole punching), then relay; the route is shown | Done; production relay of our own still to deploy |
 | Manifest | before transfer | paginated, bounded, digest-pinned | Done |
 | Chunked streaming, bounded memory | yes | 4 MiB chunks streamed from disk; frames ≤ 256 KiB; 17–40 MB peak for 2,000–20,000 files | Done |
-| Backpressure | yes | ≤ 64 requests outstanding (semaphore), TCP/QUIC flow control, ≤ 8 commits in flight | Done |
+| Backpressure | yes | 64 to 512 requests outstanding (semaphore, below), TCP/QUIC flow control, ≤ 8 commits in flight | Done |
 | Concurrent / multiplexed | multiple streams in one QUIC connection | one connection per transfer with pipelined requests; disk, BLAKE3 and TLS run on separate threads (≈2×: 0.93–1.19 GB/s, 5.37 GB at 51 MB peak); several transfers run at once on separate connections | Partial: no parallel connections per file yet (see \"Large files\" in ARCHITECTURE.md: to be measured on real Wi-Fi first) |
-| Adaptive concurrency | yes | fixed limits | Open |
+| Adaptive concurrency | yes | the receiver's request window grows with the link: twice the files the link carries in the shortest request-to-file time it saw (rate × latency ÷ the average file's size), from 64 to 512, never shrinking (`session::window_for`): many small files through a relay's round trip keep the link busy, a local network keeps 64 | Done (unit tests; not yet measured on a real relay with many small files) |
 | Zero-copy / reduced-copy | where supported | reads into reused buffers; no `sendfile` (TLS is in user space) | Partial |
 | Resume | chunk-level | verified, chunk-aligned prefix per file, journaled every 2 s; the sender sends only what is missing | Done (files are received in order, so a prefix is the chunk set) |
 | Integrity | BLAKE3 | per chunk and per file; a failed file is requested again once | Done |

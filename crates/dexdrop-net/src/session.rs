@@ -858,8 +858,102 @@ fn unchanged(now: std::io::Result<dexdrop_core::asset::Stat>, expected: &WireEnt
 
 // ---------------------------------------------------------------- receiver
 
-/// The most file requests outstanding at once.
-const MAX_OUTSTANDING: usize = 64;
+/// File requests outstanding at first, and the fewest: enough to hide a
+/// local network's latency between files.
+const MIN_OUTSTANDING: usize = 64;
+/// The most file requests outstanding: a request is a few bytes and the
+/// sender answers them one at a time, so this bounds what it queues.
+const MAX_OUTSTANDING: usize = 512;
+
+/// How many file requests keep the link busy (PRD "adaptive concurrency"):
+/// the files the link carries while a request travels to the sender and its
+/// file starts back, twice over, between [`MIN_OUTSTANDING`] and
+/// [`MAX_OUTSTANDING`]. Many small files over a relay's round trip need
+/// more than a local network's 64; large files need none beyond it.
+pub(crate) fn window_for(rate: f64, latency: Duration, average_size: u64) -> usize {
+    if !rate.is_finite() || rate <= 0.0 || average_size == 0 {
+        return MIN_OUTSTANDING;
+    }
+    let in_flight = rate * latency.as_secs_f64() / average_size as f64;
+    ((in_flight * 2.0).ceil() as usize).clamp(MIN_OUTSTANDING, MAX_OUTSTANDING)
+}
+
+/// The receiver's request window: it grows (never shrinks) to
+/// [`window_for`] the rate and the shortest request-to-file latency seen.
+struct Window {
+    size: std::sync::atomic::AtomicUsize,
+    /// When each outstanding request went out.
+    sent: Mutex<HashMap<u32, Instant>>,
+    /// The shortest time from a request to its file's start: the round trip
+    /// plus the sender opening a file, without queueing.
+    latency: Mutex<Option<Duration>>,
+    started: Instant,
+    average_size: u64,
+}
+
+impl Window {
+    fn new(total_bytes: u64, files: u64) -> Window {
+        Window {
+            size: std::sync::atomic::AtomicUsize::new(MIN_OUTSTANDING),
+            sent: Mutex::new(HashMap::new()),
+            latency: Mutex::new(None),
+            started: Instant::now(),
+            average_size: total_bytes / files.max(1),
+        }
+    }
+
+    fn sent(&self, index: u32) {
+        self.sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(index, Instant::now());
+    }
+
+    fn file_started(&self, index: u32) {
+        let Some(at) = self
+            .sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&index)
+        else {
+            return;
+        };
+        let took = at.elapsed();
+        let mut latency = self.latency.lock().unwrap_or_else(|e| e.into_inner());
+        if latency.is_none_or(|l| took < l) {
+            *latency = Some(took);
+        }
+    }
+
+    /// Adds permits to `permits` when the link calls for more requests.
+    fn grow(&self, permits: &Semaphore, bytes_done: u64) {
+        self.grow_after(permits, bytes_done, self.started.elapsed());
+    }
+
+    /// [`Self::grow`], `elapsed` into the session.
+    fn grow_after(&self, permits: &Semaphore, bytes_done: u64, elapsed: Duration) {
+        let Some(latency) = *self.latency.lock().unwrap_or_else(|e| e.into_inner()) else {
+            return;
+        };
+        if elapsed < Duration::from_millis(200) || bytes_done == 0 {
+            return;
+        }
+        let target = window_for(
+            bytes_done as f64 / elapsed.as_secs_f64(),
+            latency,
+            self.average_size,
+        );
+        let size = self.size.load(Ordering::SeqCst);
+        if target > size
+            && self
+                .size
+                .compare_exchange(size, target, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        {
+            permits.add_permits(target - size);
+        }
+    }
+}
 /// How often verified progress is flushed and journaled.
 const JOURNAL_EVERY: Duration = Duration::from_secs(2);
 
@@ -891,6 +985,7 @@ struct Shared {
     completed: AtomicBool,
     failed: Mutex<Option<String>>,
     permits: Semaphore,
+    window: Window,
     writer: mpsc::UnboundedSender<Message>,
 }
 
@@ -1018,7 +1113,8 @@ where
         total_files,
         completed: AtomicBool::new(false),
         failed: Mutex::new(None),
-        permits: Semaphore::new(MAX_OUTSTANDING),
+        permits: Semaphore::new(MIN_OUTSTANDING),
+        window: Window::new(offer.offer.total_bytes, total_files),
         writer: writer_tx,
     });
 
@@ -1198,6 +1294,7 @@ async fn plan_requests(
                     }
                     None => {
                         shared.requested().insert(index, planned);
+                        shared.window.sent(index);
                         Message::Want { index, offset }
                     }
                 };
@@ -1456,6 +1553,8 @@ impl Finisher {
             }
         }
         self.shared.permits.add_permits(1);
+        let done = lock(&self.live).bytes_done;
+        self.shared.window.grow(&self.shared.permits, done);
         self.shared.resolve_one();
     }
 }
@@ -1610,6 +1709,8 @@ impl Receiver<'_> {
             },
         );
         self.shared.permits.add_permits(1);
+        let done = lock(self.live).bytes_done;
+        self.shared.window.grow(&self.shared.permits, done);
         self.shared.resolve_one();
         Ok(())
     }
@@ -1636,6 +1737,7 @@ impl Receiver<'_> {
         if planned.offset != offset {
             return Err(protocol_err("data from an offset not requested"));
         }
+        self.shared.window.file_started(index);
         if offset == 0 && size <= u64::from(self.offer.offer.chunk_size) {
             self.fin.journal().set_file(
                 index,
@@ -2000,6 +2102,64 @@ impl<T> Drop for AbortOnDrop<T> {
 #[cfg(test)]
 mod tests {
     use tokio::io::AsyncReadExt;
+
+    use super::{MAX_OUTSTANDING, MIN_OUTSTANDING, Semaphore, Window, window_for};
+    use std::time::Duration;
+
+    /// A local network needs no more than the first window; a relay's
+    /// round trip with small files needs more, up to the most allowed.
+    #[test]
+    fn the_request_window_follows_the_link() {
+        let ms = Duration::from_millis;
+        // 100 MB/s, 1 ms, 100 KB files: 1 file in flight.
+        assert_eq!(window_for(100e6, ms(1), 100_000), MIN_OUTSTANDING);
+        // 5 MB/s through a relay, 150 ms, 4 KB files: 188 in flight.
+        assert_eq!(window_for(5e6, ms(150), 4_000), 375);
+        // 50 MB/s, 300 ms, 1 KB files: far more than allowed.
+        assert_eq!(window_for(50e6, ms(300), 1_000), MAX_OUTSTANDING);
+        // Nothing measured yet.
+        assert_eq!(window_for(0.0, ms(150), 4_000), MIN_OUTSTANDING);
+        assert_eq!(window_for(f64::NAN, ms(150), 4_000), MIN_OUTSTANDING);
+        assert_eq!(window_for(5e6, ms(150), 0), MIN_OUTSTANDING);
+    }
+
+    /// The window grows by permits when the link calls for it, once a
+    /// latency is known, and never shrinks.
+    #[test]
+    fn the_window_grows_its_permits() {
+        let permits = Semaphore::new(MIN_OUTSTANDING);
+        // 4,000 files of 4 KB.
+        let window = Window::new(16_000_000, 4_000);
+        // No latency yet: nothing changes.
+        window.grow_after(&permits, 5_000_000, Duration::from_secs(1));
+        assert_eq!(permits.available_permits(), MIN_OUTSTANDING);
+        *window.latency.lock().unwrap() = Some(Duration::from_millis(150));
+        // Too early to tell.
+        window.grow_after(&permits, 5_000_000, Duration::from_millis(100));
+        assert_eq!(permits.available_permits(), MIN_OUTSTANDING);
+        // 5 MB/s over 150 ms of 4 KB files.
+        window.grow_after(&permits, 5_000_000, Duration::from_secs(1));
+        assert_eq!(permits.available_permits(), 375);
+        // A slower second: no shrinking.
+        window.grow_after(&permits, 5_000_000, Duration::from_secs(10));
+        assert_eq!(permits.available_permits(), 375);
+    }
+
+    /// The shortest request-to-file time is kept, a file not requested
+    /// changes nothing.
+    #[test]
+    fn the_window_keeps_the_shortest_latency() {
+        let window = Window::new(1, 1);
+        window.file_started(7);
+        assert_eq!(*window.latency.lock().unwrap(), None);
+        window.sent(1);
+        window.file_started(1);
+        let first = window.latency.lock().unwrap().expect("measured");
+        *window.latency.lock().unwrap() = Some(first + Duration::from_secs(1));
+        window.sent(2);
+        window.file_started(2);
+        assert!(window.latency.lock().unwrap().unwrap() < first + Duration::from_secs(1));
+    }
 
     use super::*;
 
