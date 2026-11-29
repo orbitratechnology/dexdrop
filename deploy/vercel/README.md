@@ -12,9 +12,11 @@ build time).
   `package-web` built, after its real-browser test passed: `main` to
   production, other branches to a preview, the address in the run's
   summary. It needs one repository secret, `VERCEL_TOKEN` (Vercel ›
-  Account Settings › Tokens); it makes the project `dexdrop` on its first
-  run. Optional repository variables: `VERCEL_PROJECT` (another name),
-  `VERCEL_SCOPE` (a team other than the token's own).
+  Account Settings › Tokens), and deploys to the project that serves the
+  live page, `dexdrop-web` in the team `orbitratechnology-6983s-projects`.
+  Repository variables `VERCEL_PROJECT` and `VERCEL_SCOPE` (the team's
+  slug) point it elsewhere. The project must exist: CI links to it and
+  does not create one.
   Do not import the repository into Vercel: Vercel would try to build it
   on every push, and the site needs Rust, NSH and the wasm-bindgen CLI to
   build (CI's "Package web preview" job is the recipe).

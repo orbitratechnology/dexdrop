@@ -319,8 +319,10 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_PROJECT: ${{ vars.VERCEL_PROJECT || 'dexdrop' }}
-      VERCEL_SCOPE: ${{ vars.VERCEL_SCOPE }}
+      # The project that serves dexdrop.vercel.app, in its team (run 146:
+      # the token is the team's, so without a scope it finds no account).
+      VERCEL_PROJECT: ${{ vars.VERCEL_PROJECT || 'dexdrop-web' }}
+      VERCEL_SCOPE: ${{ vars.VERCEL_SCOPE || 'orbitratechnology-6983s-projects' }}
       VERCEL_TELEMETRY_DISABLED: "1"
     steps:
       - if: env.VERCEL_TOKEN == ''
@@ -339,8 +341,7 @@ jobs:
         working-directory: site
         run: |
           vercel() { npx --yes vercel@65.16.0 "$@" --token "$VERCEL_TOKEN" ${VERCEL_SCOPE:+--scope "$VERCEL_SCOPE"}; }
-          # The project, made on the first deploy (then it says it exists).
-          vercel project add "$VERCEL_PROJECT" || true
+          # The project exists (it serves the live page); CI only links to it.
           vercel link --yes --project "$VERCEL_PROJECT"
           if [ "$GITHUB_REF" = refs/heads/main ]; then prod=--prod; else prod=; fi
           url=$(vercel deploy $prod --yes)
