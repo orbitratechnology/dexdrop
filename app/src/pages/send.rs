@@ -134,10 +134,16 @@ pub fn take_launch_arguments() {
     }
 }
 
-/// The files among a launch's arguments: absolute paths that exist (what
-/// a file manager passes), options and anything else left out.
+/// The files among a launch's arguments: absolute paths that exist, what
+/// Explorer's Send to and file managers pass. A command line with options
+/// is not theirs (NSH's test host starts the app with options whose
+/// values are paths, its data folder among them): nothing is taken.
 pub fn launch_paths(args: impl Iterator<Item = String>) -> Vec<PathBuf> {
-    args.filter(|a| !a.starts_with('-'))
+    let args: Vec<String> = args.collect();
+    if args.iter().any(|a| a.starts_with('-')) {
+        return Vec::new();
+    }
+    args.into_iter()
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.exists())
         .collect()
@@ -1983,20 +1989,25 @@ fn apply_qr(
 mod launch_tests {
     use super::launch_paths;
 
-    /// Explorer's Send to passes absolute paths: they are taken; options,
-    /// relative names and missing files are not.
+    /// Explorer's Send to passes absolute paths: they are taken; relative
+    /// names and missing files are not. A command line with options (NSH's
+    /// test host: `--data-dir <folder>`) hands over nothing, not even the
+    /// folder after the option (CI run 145).
     #[test]
     fn a_launch_hands_over_its_files() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("Talk.pdf");
         std::fs::write(&file, b"x").unwrap();
         let args = [
-            "--minimized".to_owned(),
             file.display().to_string(),
             "relative.txt".to_owned(),
             dir.path().join("gone.txt").display().to_string(),
         ];
-        assert_eq!(launch_paths(args.into_iter()), vec![file]);
+        assert_eq!(launch_paths(args.into_iter()), vec![file.clone()]);
+        let host = ["--data-dir".to_owned(), dir.path().display().to_string()];
+        assert!(launch_paths(host.into_iter()).is_empty());
+        let mixed = ["--minimized".to_owned(), file.display().to_string()];
+        assert!(launch_paths(mixed.into_iter()).is_empty());
     }
 }
 

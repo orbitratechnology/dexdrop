@@ -40,9 +40,11 @@ test("a browser sends text to a device over the internet", async () => {
   await app.press("id:web-add-text");
   await app.waitFor("text:Hello from a browser.txt");
   await app.press("id:web-send");
-  // The number both screens show, then the device's answer.
-  await app.waitFor("id:web-sas", { timeout: 60_000 });
-  await app.waitFor("id:web-done", { timeout: 60_000 });
+  // The device's answer. The number both screens show (`id:web-sas`) is
+  // up only while the device asks: the CLI accepts at once, so it can be
+  // gone before a wait sees it (run 145), and CI reads the CLI's log for
+  // it instead.
+  await app.waitFor("id:web-done", { timeout: 120_000 });
   expect(app.count(`text:Sent 1 file to ${device}`)).toBe(1);
 }, internet);
 
@@ -59,8 +61,7 @@ test("a browser receives a file from a device over the internet", async () => {
   // The sending CLI goes by this machine's name.
   await app.waitFor("text:/^From /");
   await app.press("id:web-receive");
-  await app.waitFor("id:web-sas", { timeout: 60_000 });
-  await app.waitFor("id:web-received", { timeout: 60_000 });
+  await app.waitFor("id:web-received", { timeout: 120_000 });
   expect(app.count("text:/^Received 1 file from /")).toBe(1);
   expect(app.count("text:from-the-cli.txt")).toBe(1);
 }, internet);

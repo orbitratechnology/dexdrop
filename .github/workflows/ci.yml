@@ -295,6 +295,12 @@ jobs:
           echo "The CLI received the browser's text whole."
           [ "$sent" = 0 ] || { echo "The CLI's send to the browser did not end well."; exit 1; }
           echo "The browser took the CLI's file."
+          # Both connections showed a verification number (the page shows it
+          # only while the device asks, too briefly for the test to see).
+          grep -q 'verification number: [0-9]' "$out/receive.log" \
+            && grep -q 'verification number [0-9]' "$out/send.log" \
+            || { echo "A connection showed no verification number."; exit 1; }
+          echo "Both devices showed a verification number."
       - if: always() && needs.plan.outputs.checks == 'true'
         uses: actions/upload-artifact@v4
         with:
