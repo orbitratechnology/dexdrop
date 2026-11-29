@@ -362,6 +362,8 @@ jobs:
         if: env.VERCEL_TOKEN != ''
         working-directory: site
         run: |
+          # A token pasted with a space or line break is otherwise "not valid".
+          VERCEL_TOKEN=$(printf '%s' "$VERCEL_TOKEN" | tr -d '[:space:]')
           vercel() { npx --yes vercel@65.16.0 "$@" --token "$VERCEL_TOKEN" ${VERCEL_SCOPE:+--scope "$VERCEL_SCOPE"}; }
           # The project exists (it serves the live page); CI only links to it.
           vercel link --yes --project "$VERCEL_PROJECT"

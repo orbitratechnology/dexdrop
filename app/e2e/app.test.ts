@@ -55,12 +55,16 @@ async function home(options: { colorScheme?: "light" | "dark" } = {}): Promise<A
 // simulator that alone takes about 20 s.
 const PICTURE_TIMEOUT = 90_000;
 
+// The first open on a simulator just booted installs and starts the app
+// cold: more than the 30 s a hook has by default (runs 135 and 149).
+const LAUNCH_TIMEOUT = 90_000;
+
 describe("DexDrop", () => {
   let app: App;
 
   beforeEach(async () => {
     app = await home();
-  });
+  }, LAUNCH_TIMEOUT);
 
   test("home offers Send and Receive", async () => {
     await app.waitFor("id:send");
