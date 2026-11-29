@@ -4,13 +4,18 @@
 `dexdrop-web` artifact holds it with this `vercel.json` beside
 `index.html`, ready to deploy as it is:
 
-- **Upload:** in Vercel, add a project, choose "Deploy without Git"
-  (or `npx vercel deploy --prod` in the folder), framework preset
-  **Other**, no build command, output directory the folder itself.
-- **From the repository:** set the project's root directory to the
-  folder CI produces, or build with NSH in Vercel's build step (it needs
-  Rust, the `wasm32-unknown-unknown` target, clang, llvm and the
-  wasm-bindgen CLI 0.2.129; CI's "Package web preview" job is the recipe).
+- **Continuous deployment (CI):** the `deploy-web` job uploads the site
+  `package-web` built, after its real-browser test passed: `main` to
+  production, other branches to a preview, the address in the run's
+  summary. It needs one repository secret, `VERCEL_TOKEN` (Vercel ›
+  Account Settings › Tokens); it makes the project `dexdrop` on its first
+  run. Optional repository variables: `VERCEL_PROJECT` (another name),
+  `VERCEL_SCOPE` (a team other than the token's own).
+  Do not import the repository into Vercel: Vercel would try to build it
+  on every push, and the site needs Rust, NSH and the wasm-bindgen CLI to
+  build (CI's "Package web preview" job is the recipe).
+- **By hand:** unzip the artifact and run `npx vercel deploy --prod` in
+  the folder (framework preset **Other**, no build command).
 
 What `vercel.json` sets:
 

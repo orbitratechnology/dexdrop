@@ -271,6 +271,45 @@ jobs:
           path: dist/web-check
           if-no-files-found: ignore
 
+  # Continuous deployment of the web page (deploy/vercel/README.md): the
+  # site package-web built and checked in a real browser, uploaded to
+  # Vercel as it is (Vercel builds nothing). main goes to production, other
+  # branches to a preview. Without the VERCEL_TOKEN secret it does nothing.
+  deploy-web:
+    name: Deploy web page (Vercel)
+    needs: package-web
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_PROJECT: ${{ vars.VERCEL_PROJECT || 'dexdrop' }}
+      VERCEL_SCOPE: ${{ vars.VERCEL_SCOPE }}
+      VERCEL_TELEMETRY_DISABLED: "1"
+    steps:
+      - if: env.VERCEL_TOKEN == ''
+        run: echo "::notice::No VERCEL_TOKEN secret, so the web page was not deployed (deploy/vercel/README.md)."
+      - if: env.VERCEL_TOKEN != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: dexdrop-web
+          path: site
+      - if: env.VERCEL_TOKEN != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy to Vercel
+        if: env.VERCEL_TOKEN != ''
+        working-directory: site
+        run: |
+          vercel() { npx --yes vercel@65.16.0 "$@" --token "$VERCEL_TOKEN" ${VERCEL_SCOPE:+--scope "$VERCEL_SCOPE"}; }
+          # The project, made on the first deploy (then it says it exists).
+          vercel project add "$VERCEL_PROJECT" || true
+          vercel link --yes --project "$VERCEL_PROJECT"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then prod=--prod; else prod=; fi
+          url=$(vercel deploy $prod --yes)
+          echo "Deployed: $url"
+          echo "### Web page deployed: $url" >> "$GITHUB_STEP_SUMMARY"
+
   package-android:
     name: Package Android
     needs: plan
