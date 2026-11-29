@@ -33,7 +33,10 @@ current whenever tests, selectors, CI jobs or timings change.
 | A real browser, CI | `cd app && nsh test e2e/web.test.ts --target web`, the invitations written into `e2e/invitations.ts` first (the test runner passes no environment to tests) | under a minute once built | the page's Rust in headless Chrome (the runner's), live network, two CLIs over n0's relays: one receives (`dexdrop receive --yes --invite`, which says "A browser can use it too." once its invitation carries its relay) and the test pastes its invitation, writes text and sends it; the other sends (`dexdrop send browser <file>`, printing the invitation for a browser) and the test receives its file; CI then checks `Hello from a browser.txt` in the first CLI's folder and that the second ended well (`web-check` artifact: the CLIs' logs, the JUnit report) |
 | Cross-app, CI | `scripts/{android-emu,ios-sim,macos-ui}-check.sh` (agent-device) | 5–30 min | system pickers, the CLI as the other device, discovery over the network, the share sheet; Pause from the app (the chunk in flight lands, up to 4 MiB, then the received size must hold for 4 s) |
 
-The iOS provider (`crates/dexdrop-photos`) type-checks on Linux too,
+The iOS provider (`crates/dexdrop-photos`) and the engine's Apple code
+(`-p dexdrop-net`, the direct link's joiners; `--target
+aarch64-apple-darwin` with `CC_aarch64_apple_darwin` for the Mac's)
+type-check on Linux too,
 with a stand-in SDK for the C builds of `ring` and `blake3` (a
 `TargetConditionals.h`, `assert.h` and `string.h` of a few lines in
 `$SDK/usr/include`):
@@ -217,7 +220,7 @@ Artifacts are per platform (`dexdrop-android`, `dexdrop-windows-x86_64`,
 
 | Job | NSH | Then |
 |---|---|---|
-| Engine tests (Linux, Windows, macOS) | `cargo test` of the engine crates | the transfer benchmark |
+| Engine tests (Linux, Windows, macOS) | `cargo test` of the engine crates; on macOS also `cargo clippy -p dexdrop-net --target aarch64-apple-ios -- -D warnings` (the iPhone's direct link joiner) | the transfer benchmark |
 | App UI tests (Linux) | `cargo fmt --all --check`, `cargo clippy -p dexdrop-app -p dexdrop-photos --all-targets -- -D warnings` (NSH's loop for a Rust app), `cargo test -p dexdrop-app` (iPhone, Android, performance) | — |
 | Package Linux | `nsh check` (cargo check --all-targets, then the e2e test's TypeScript), `nsh test e2e/app.test.ts --target linux` under Xvfb (X11), then again on Wayland (a headless Weston, `GDK_BACKEND=wayland`, `DISPLAY` unset; `e2e-linux-wayland.xml`, `shots-linux-wayland/`, `weston.log`) | desktop check |
 | Package Windows | `nsh test … --target windows` | the installer's Send to shortcut (installed silently, checked, uninstalled), desktop check |

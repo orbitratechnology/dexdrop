@@ -32,11 +32,18 @@ pub use linux::NetworkManagerLink;
 mod win;
 #[cfg(windows)]
 pub use win::WindowsLink;
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
+mod apple;
+#[cfg(target_os = "ios")]
+pub use apple::IosLink;
+#[cfg(target_os = "macos")]
+pub use apple::MacLink;
 
 /// This platform's direct link, if it has one yet (docs/CONNECTIVITY.md
 /// 4.3, phases): Android's from the app's Java VM on; NetworkManager's on
 /// Linux and the Wi-Fi Direct publisher and WLAN API on Windows (each
-/// offered only where it finds a Wi-Fi device).
+/// offered only where it finds a Wi-Fi device); on a Mac and an iPhone,
+/// joining only.
 pub fn platform() -> Option<std::sync::Arc<dyn DirectLink>> {
     #[cfg(target_os = "android")]
     if crate::jvm::has_context() {
@@ -46,6 +53,10 @@ pub fn platform() -> Option<std::sync::Arc<dyn DirectLink>> {
     return Some(std::sync::Arc::new(NetworkManagerLink::default()));
     #[cfg(windows)]
     return Some(std::sync::Arc::new(WindowsLink::default()));
+    #[cfg(target_os = "macos")]
+    return Some(std::sync::Arc::new(MacLink::new()));
+    #[cfg(target_os = "ios")]
+    return Some(std::sync::Arc::new(IosLink));
     #[allow(unreachable_code)]
     None
 }
@@ -104,6 +115,19 @@ pub trait Joined: Send + Sync {
     fn prepare(&self, socket: &socket2::Socket) -> io::Result<()> {
         let _ = socket;
         Ok(())
+    }
+}
+
+/// Whether `ip` is on the same /24 as `host`: this device has an address
+/// on the network it joined (the host's DHCP answered).
+#[cfg_attr(
+    not(any(windows, target_os = "macos", target_os = "ios", test)),
+    allow(dead_code)
+)]
+pub(crate) fn same_network(ip: Ipv4Addr, host: IpAddr) -> bool {
+    match host {
+        IpAddr::V4(host) => ip.octets()[..3] == host.octets()[..3],
+        IpAddr::V6(_) => false,
     }
 }
 
@@ -202,6 +226,17 @@ mod tests {
 
     /// A Wi-Fi Direct group's devices (192.168.49.0/24) are on it; others,
     /// and the other address family, are not.
+    #[test]
+    fn an_address_on_the_hosts_network() {
+        let host: IpAddr = "192.168.49.1".parse().unwrap();
+        assert!(same_network("192.168.49.23".parse().unwrap(), host));
+        assert!(!same_network("192.168.1.23".parse().unwrap(), host));
+        assert!(!same_network(
+            "192.168.49.23".parse().unwrap(),
+            "fe80::1".parse().unwrap()
+        ));
+    }
+
     #[test]
     fn a_hosted_network_holds_its_subnet() {
         let group = Hosted {

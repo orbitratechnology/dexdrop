@@ -222,7 +222,8 @@ section).
     invitation dialog; confirm on devices.
   - Every other platform joins as an ordinary Wi-Fi client:
     - iPhone: `NEHotspotConfiguration`, with one system prompt;
-    - Mac: CoreWLAN;
+    - Mac: the system's `networksetup` (CoreWLAN would need Location to
+      read networks' names);
     - Windows: WLAN API;
     - Linux: NetworkManager;
     - Android: `WifiNetworkSpecifier`, with one system prompt.
@@ -241,8 +242,9 @@ section).
 - **Permissions, asked only when the user first uses a direct link:**
   - Android: `NEARBY_WIFI_DEVICES` (13+, `neverForLocation`), or location
     up to Android 12 with Location turned on.
-  - iOS: the Hotspot Configuration entitlement.
-  - macOS: location permission may be needed for Wi-Fi scanning.
+  - iOS: the Hotspot Configuration entitlement, and the system's prompt
+    to join.
+  - macOS: none: `networksetup` joins by name without scanning.
   - Windows and Linux: none for the user, though Linux may need polkit
     rules.
 - **Cost:**
@@ -316,8 +318,26 @@ section).
      allow it. CI's Windows runners have no Wi-Fi: it compiles and lints
      this code there, and the profile and address logic is tested on
      every host.
-  4. Joining on Apple devices: `NEHotspotConfiguration` on iOS (its
-     entitlement and one system prompt), CoreWLAN on a Mac.
+  4. **Apple joiners built; owed: a run on a Mac and an iPhone with
+     Wi-Fi** (`direct/apple.rs`). Macs and iPhones join; they do not
+     host.
+     - Mac: `networksetup -setairportnetwork` with the network's name and
+       passphrase on the Wi-Fi device `-listallhardwareports` names (found
+       once; a Mac without Wi-Fi, like CI's runners, does not offer to
+       join). It exits 0 either way, so its words say whether it failed.
+       Then the Mac waits for an address on the host's /24. Leaving
+       forgets the network and turns Wi-Fi off and on, so the Mac joins
+       its usual network again. CoreWLAN is not used: since macOS 14 it
+       needs Location to see networks' names.
+     - iPhone: `NEHotspotConfiguration` (WPA2, join once) applied through
+       `NEHotspotConfigurationManager`; iOS asks the user to join (a
+       refusal says so; "already associated" counts as joined), then the
+       iPhone waits for an address on the host's /24. Leaving removes the
+       configuration. The app is signed with the Hotspot Configuration
+       entitlement (`dexdrop-net`'s `[package.metadata.nsh.ios]`), which
+       its App ID must have too.
+     - CI compiles both in the macOS and iOS simulator jobs, and the
+       answers of `networksetup` are read by tests on every host.
   5. Hosting from the sender's side too, for pairs where only the sender
      can host (an iPhone receiving from an Android phone): with BLE (4.4)
      or a QR code the sender shows.
@@ -414,7 +434,7 @@ planner.
 | 1 | **Done:** address racing + LAN/Iroh race (4.1.1), Android WifiLock (4.1.2) | All, Android | Days | Setup from seconds to under one when a device has several addresses; steadier and often faster Android transfers |
 | 2 | **Done:** the CLI's measurement line and the slow-Wi-Fi hint. Owed: the benchmark matrix on real devices (4.1.3) and the isolation hint (4.1.5) | All | Days | Numbers for every later decision; users told why a transfer is slow |
 | 3 | **Built:** AWDL (4.2). Owed: a run on two Apple devices with no shared network | iOS, macOS | 1–2 weeks | Apple devices transfer with no shared network, at AirDrop-like speeds |
-| 4 | Direct link through QR or invitation (4.3). **Phases 1 to 3 built:** the engine, the invitation, Receive, tests; Android hosting (5 GHz, then 2.4 GHz) and joining (owed: two phones); Linux through NetworkManager and Windows through Wi-Fi Direct and the WLAN API (owed: computers with Wi-Fi). Next: the Apple joiners | All | 3–5 weeks | Every pair in section 3 works with no shared network or internet, typically 20–60 MB/s at 5 GHz; no mobile data spent between nearby devices |
+| 4 | Direct link through QR or invitation (4.3). **Phases 1 to 3 built:** the engine, the invitation, Receive, tests; Android hosting (5 GHz, then 2.4 GHz) and joining (owed: two phones); Linux through NetworkManager and Windows through Wi-Fi Direct and the WLAN API (owed: computers with Wi-Fi); phase 4, the Apple joiners (owed: a Mac and an iPhone with Wi-Fi). Next: the sender hosting (phase 5) | All | 3–5 weeks | Every pair in section 3 works with no shared network or internet, typically 20–60 MB/s at 5 GHz; no mobile data spent between nearby devices |
 | 5 | BLE discovery + credential exchange (4.4) | All with Bluetooth | 3–4 weeks | Nearby devices appear and connect with no network and no QR code |
 | 6 | Link manager with upgrades in the middle of a transfer (4.5), parallel streams if measured (4.6) | All | 2–3 weeks | The best measured link, chosen and switched automatically; up to about 2× over a router for two wireless devices |
 

@@ -32,6 +32,11 @@ keeps transfers going (`application`: `TransferService`, type `dataSync`,
 with `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC`). Likewise
 `nsh-extra`'s `camera` adds the camera apps' `<queries>`.
 
+On iOS the engine also signs the app with the Hotspot Configuration
+entitlement (`com.apple.developer.networking.HotspotConfiguration`,
+`[package.metadata.nsh.ios.entitlements]`), which the direct link's
+joiner needs (ADR-011).
+
 Phones browse their media in the app and send it in place (ADR-009):
 Android declares the granular `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`,
 `READ_MEDIA_AUDIO` and `READ_MEDIA_VISUAL_USER_SELECTED` (and
@@ -103,7 +108,8 @@ Signing) and `nsh publish android`.
 provisioning profile for `dev.dexdrop.app`: `nsh package app --target ios
 --sign "Apple Distribution: …" --profile AppStore.mobileprovision`, then
 `nsh publish ios` (App Store Connect API key, kept out of the repository).
-Not set up yet.
+The App ID needs the Hotspot Configuration capability, so the profile
+carries the entitlement above. Not set up yet.
 
 **macOS** builds are ad hoc signed: fine on the Mac that built them;
 distribution needs a Developer ID signature and notarization. Not set up

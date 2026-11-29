@@ -55,14 +55,7 @@ fn profile_xml(ssid: &str, passphrase: &str) -> String {
     )
 }
 
-/// Whether `ip` is on the same /24 as `host`: this computer has an
-/// address on the joined network (its DHCP answered).
-fn same_network(ip: Ipv4Addr, host: IpAddr) -> bool {
-    match host {
-        IpAddr::V4(host) => ip.octets()[..3] == host.octets()[..3],
-        IpAddr::V6(_) => false,
-    }
-}
+use super::same_network;
 
 /// The IPv4 address that appeared: the soft access point's, where this
 /// computer hosts.

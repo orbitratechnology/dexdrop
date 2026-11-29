@@ -667,6 +667,14 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
   legacy mode, a soft access point any device joins, rather than Mobile
   Hotspot (which shares the internet connection and needs one); the WLAN
   API with a profile made for the transfer to join, deleted after.
+- **Apple** (phase 4): Macs and iPhones join and do not host (Apple gives
+  apps no way to host a network, and AWDL already links Apple devices).
+  A Mac joins with the system's `networksetup` rather than CoreWLAN,
+  which since macOS 14 needs the Location permission to see networks'
+  names; leaving forgets the network and turns Wi-Fi off and on, so the
+  Mac rejoins its own. An iPhone joins with `NEHotspotConfiguration`
+  (join once, removed after), which asks the user and needs the Hotspot
+  Configuration entitlement (`dexdrop-net`'s NSH metadata).
 
 ## ADR-012: Browsers send and receive through Iroh's relay, without the inner TLS
 

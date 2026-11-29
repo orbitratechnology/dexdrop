@@ -1380,7 +1380,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1552,6 +1552,7 @@ name = "dexdrop-net"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "block2",
  "dexdrop-core",
  "futures-util",
  "getrandom 0.4.3",
@@ -1561,6 +1562,9 @@ dependencies = [
  "libc",
  "mdns-sd",
  "ndk-context",
+ "objc2",
+ "objc2-foundation",
+ "objc2-network-extension",
  "rustls",
  "serde",
  "serde_json",
@@ -4828,6 +4832,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-network-extension"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9126ecdaea052ce2a6b7a894303d0806368b92c77165052da1c3eb52d9e5f9b1"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-photos"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7078,7 +7093,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
