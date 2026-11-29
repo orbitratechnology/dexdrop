@@ -16,7 +16,7 @@ is or where it comes from.
 
 | Family | Platforms | Fit |
 |---|---|---|
-| Mobile | iOS, Android | The system's tab bar on iOS. On Android, a drawn bar above the navigation. Sheets come up from the bottom. Back goes back. Hit targets are 44 pt on iOS and 48 dp on Android (`ui::hit`). The system's switch and segmented control. |
+| Mobile | iOS, Android | The system's tab bar on iOS. On Android, a drawn bar above the navigation. Sheets come up from the bottom. Back goes back. Hit targets are 44 pt on iOS and 48 dp on Android (`ui::hit`); chips are drawn 40 pt tall and reach it above and below. Lists run the screen's full width (`ui::bleed`): the media grid (bigger tiles), the media, History and Apps rows (pressable edge to edge, their content inset 16 pt), and rows that scroll sideways (album chips, Home's devices: `ui::side_scroll`, the first item at the margin). Headings, fields and buttons keep the page's 16 pt margin. The system's switch and segmented control. |
 | Desktop | macOS, Windows, Linux | The app's own title bar (`ui::window_bar`), a sidebar when wide, a drawn tab bar when narrow. Compact pointer controls (36 pt), tooltips on icon-only buttons. Hover washes. Keyboard shortcuts (`mod+1..3`, `mod+o`, Escape, Shift+F10 for context menus). The window is declared `main`, 1040 × 720 at first, at least 360 × 560. |
 | Web | Any browser | One page, Send to a device (`web.rs`, ADR-012): no tabs and no engine, as a browser finds no devices. It is the apps' Home: the icon and name centered, the browser's name on Home's status capsule, the device in a card with the radar, the files in a card, and Send as Home's gradient hero button floating at the bottom. One column at most 560 pt wide, centered; from 960 pt the device and the files side by side. A phone or tablet gets mobile targets (44 pt, `ui::hit` unless NSH's desktop idiom, a mouse and a wide window), the safe areas pad the page. The head (`deploy/web/finish.py`) gives the browser the page's colors and a loading screen with the icon, as the launch screens. |
 
@@ -69,7 +69,7 @@ selection, shows the radar's still circles, and pulses instead of spinning.
 | `icons` | `Icon` (one stroke SVG family, `assets/icons`), `icon`, `glyph`, `file_badge`, `kind_glyph`, `soft_glyph`, `os_badge`, `source_badge` |
 | `text` | `title`, `body`, `strong`, `muted`, `section` |
 | `controls` | `pressable` (ring and eased states), `btn`, `icon_btn`, `btn_then`, `hero_btn`, `round_btn`, `captioned_btn`, `link_btn`, `chip`, `field`, `search_field` + `search_bar`, `progress`, `tick`, `toggle`, `switch_row`, `segmented`, `sliding_selection`, `ring` |
-| `surfaces` | `group`, `flat_group`, `tile`, `row`, `nav_row`, `separator`, `pill`, `dot`, `art`, `empty` |
+| `surfaces` | `group`, `flat_group`, `bleed` (a list edge to edge on phones), `side_scroll` (a sideways row to the screen's edges on phones), `tile`, `row`, `nav_row`, `separator`, `pill`, `dot`, `art`, `empty` |
 | `people` | `face`, `avatar`, `far_avatar`, `badge_disc`, `route_label` |
 | `indicators` | `progress_ring`, `radar`, `spinner`, `skeleton`, `skeleton_rows`, `qr` |
 | `dialogs` | `ask`, `confirm` (the system's alerts), `sheet` (`nsh_base::sheet`), `dialog` and `cover` (`nsh_base::dialog`), `context_menu` + `Action` (`nsh_base::context_menu`), `tooltip` (`nsh_base::tooltip`) |

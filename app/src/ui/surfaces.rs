@@ -24,6 +24,35 @@ pub fn group() -> View {
     )
 }
 
+/// The page's side margin on phones ([`crate::pages::body`]), which lists
+/// run past to reach the screen's edges.
+pub const PHONE_GUTTER: f32 = space::L;
+
+/// A list's group, edge to edge on phones: the rows run the full width of
+/// the screen, past the page's margins, as a flat band (no corners, no
+/// shadow), so every row is pressable from edge to edge and within a
+/// thumb's reach. The rows keep their own 16 pt inset, lined up with the
+/// page's headings. On computers and tablets' wide windows the group stays
+/// the rounded card it was.
+pub fn bleed(v: View) -> View {
+    if mobile() {
+        v.mx(px(-PHONE_GUTTER)).rounded(px(0.0)).shadow_none()
+    } else {
+        v
+    }
+}
+
+/// A row that scrolls sideways (chips, devices): on phones it reaches the
+/// screen's edges, its first item lined up with the page's margin and the
+/// last one able to scroll to the edge.
+pub fn side_scroll(row: View) -> impl IntoElement {
+    let phone = mobile();
+    scroll()
+        .horizontal()
+        .style_when(move || phone, |s| s.mx(px(-PHONE_GUTTER)))
+        .child(row.style_when(move || phone, |s| s.px(px(PHONE_GUTTER))))
+}
+
 /// A soft shadow under a card: in light, cards and the page are both
 /// white; no borders anywhere.
 pub fn edged(v: View) -> View {

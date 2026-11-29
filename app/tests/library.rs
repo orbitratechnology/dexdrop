@@ -412,3 +412,51 @@ fn shoot_the_browser(out: &std::path::Path, dark: bool) {
         assert!(out.join(format!("{name}.png")).is_file());
     }
 }
+
+/// Where `selector` is: left, top, width, height.
+fn frame(app: &Headless, selector: &str) -> (f32, f32, f32, f32) {
+    let b = app
+        .screen()
+        .layout(selector)
+        .unwrap()
+        .unwrap_or_else(|| panic!("{selector} is not on screen"))
+        .bounds;
+    (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
+}
+
+/// On a phone the grid runs the screen's full width: the first column
+/// starts at its left edge and the fourth ends at its right, so the tiles
+/// are as big as they can be. The search and the order keep the page's
+/// margin; the album chips scroll to the screen's edges, the first lined
+/// up with the margin.
+#[test]
+fn the_grid_and_the_chips_run_the_screens_full_width() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _dir, _asked) = start(40, None);
+    app.press("id:send").unwrap();
+    app.wait_for_within("id:pick-photos", WAIT).unwrap();
+    app.press("id:pick-photos").unwrap();
+    app.wait_for_within("label:IMG_0040.jpg", WAIT).unwrap();
+    let first = frame(&app, "label:IMG_0040.jpg");
+    let fourth = frame(&app, "label:IMG_0037.jpg");
+    assert!(
+        first.0.abs() < 0.5,
+        "the grid starts at the edge: {first:?}"
+    );
+    assert!(
+        (fourth.0 + fourth.2 - 390.0).abs() <= 2.0,
+        "the fourth column ends at the edge: {fourth:?}"
+    );
+    assert!(first.2 >= 95.0, "tiles take the full width: {first:?}");
+    let search = frame(&app, "id:library-search");
+    assert!(
+        search.0 >= 16.0 - 0.5,
+        "the search keeps the margin: {search:?}"
+    );
+    app.wait_for_within("label:All", WAIT).unwrap();
+    let all = frame(&app, "label:All");
+    assert!(
+        (all.0 - 16.0).abs() < 0.5,
+        "the first chip at the margin: {all:?}"
+    );
+}

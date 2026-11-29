@@ -454,12 +454,24 @@ fn columns() -> u32 {
     }
 }
 
+/// The list's side margin: none on phones, where the grid and the rows
+/// run the screen's full width (bigger tiles, rows pressable edge to edge);
+/// the page's margin on computers.
+fn gutter() -> f32 {
+    if ui::mobile() { 0.0 } else { space::L }
+}
+
 /// The page's width for its content.
 fn inner_width() -> f32 {
-    window().width.0.min(ui::content_width() + 2.0 * space::L) - 2.0 * space::L
+    window().width.0.min(ui::content_width() + 2.0 * gutter()) - 2.0 * gutter()
 }
 
 const GAP: f32 = 3.0;
+
+/// A row's inset: the page's margin where the row runs the screen's width.
+fn row_inset() -> f32 {
+    ui::PHONE_GUTTER - gutter()
+}
 
 fn grid(b: Browser) -> impl IntoElement {
     dynamic(move || {
@@ -485,7 +497,7 @@ fn grid(b: Browser) -> impl IntoElement {
         .estimated_item_size(px(if category.grid() { side } else { 64.0 }))
         .row_gap(px(if category.grid() { GAP } else { 0.0 }))
         .column_gap(px(GAP))
-        .content_padding_x(px(space::L))
+        .content_padding_x(px(gutter()))
         .on_load_more(move || b.load(false))
         .load_more_threshold(1.5)
         .header(controls(b))
@@ -494,7 +506,8 @@ fn grid(b: Browser) -> impl IntoElement {
         let list = if category.grid() {
             list
         } else {
-            list.separator(|| ui::separator(72.0))
+            // Past the picture, under the words.
+            list.separator(|| ui::separator(row_inset() + 56.0))
         };
         list.flex_1().into_element()
     })
@@ -504,6 +517,8 @@ fn grid(b: Browser) -> impl IntoElement {
 /// "Select all".
 fn controls(b: Browser) -> impl IntoElement {
     view()
+        // On phones the list has no margin: its controls keep the page's.
+        .px(px(ui::PHONE_GUTTER - gutter()))
         .gap(px(space::M))
         .pt(px(space::S))
         .pb(px(space::M))
@@ -605,7 +620,7 @@ fn sort_button(sort: Signal<Sort>) -> impl IntoElement {
 
 /// The albums as chips, "All" first.
 fn albums(b: Browser) -> impl IntoElement {
-    scroll().horizontal().child(
+    ui::side_scroll(
         view()
             .flex_row()
             .gap(px(space::S))
@@ -637,7 +652,7 @@ fn chip(
 
 /// Android 14's and iOS's limited access: only what the user chose shows.
 fn limited(b: Browser) -> impl IntoElement {
-    ui::flat_group().child(ui::nav_row(
+    ui::bleed(ui::flat_group()).child(ui::nav_row(
         ui::source_badge(Icon::Photo, ui::Source::Photos, 30.0),
         "Showing the items you chose",
         "Choose more, or allow all",
@@ -840,6 +855,8 @@ fn item_row(b: Browser, item: impl Fn() -> Option<MediaItem> + Copy + 'static) -
         .flex_row()
         .items_center()
         .gap(px(space::M))
+        // Edge to edge on phones, the picture and words inset.
+        .px(px(row_inset()))
         .min_h(px(ui::hit() + 20.0))
         .hover(move |s| s.bg(move || theme().muted.opacity(0.5)))
         .active(move |s| s.bg(move || theme().muted))

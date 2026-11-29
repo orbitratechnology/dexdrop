@@ -321,10 +321,20 @@ pub fn chip(
     on: impl Fn() -> bool + Clone + 'static,
 ) -> ButtonElement {
     let (on2, on3) = (on.clone(), on.clone());
+    // Drawn 40 pt tall; on phones its hit area reaches a finger's (44 pt,
+    // 48 dp) above and below, not sideways into the next chip.
+    let drawn = hit().min(40.0);
+    let slop = px(((hit() - drawn) / 2.0).max(0.0));
     pressable()
         .accessibility_label(move || Some(SharedString::from(label())))
         .selected(on3)
-        .min_h(px(hit().min(40.0)))
+        .min_h(px(drawn))
+        .hit_slop(EdgeInsets {
+            top: slop,
+            bottom: slop,
+            left: px(0.0),
+            right: px(0.0),
+        })
         .px(px(space::M))
         .items_center()
         .justify_center()

@@ -101,7 +101,11 @@ pub fn body(content: impl IntoElement) -> impl IntoElement {
                 .w_full()
                 .max_w(px(ui::content_width()))
                 .self_center()
-                .px(px(if ui::mobile() { space::L } else { space::XL }))
+                .px(px(if ui::mobile() {
+                    ui::PHONE_GUTTER
+                } else {
+                    space::XL
+                }))
                 .pt(px(space::S))
                 // The tab bar floats over the bottom of the page (phones,
                 // narrow windows).

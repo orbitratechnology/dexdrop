@@ -248,7 +248,7 @@ fn nearby() -> impl IntoElement {
                 )),
         )
         .child(when(empty, looking).otherwise(move || {
-            scroll().horizontal().child(
+            ui::side_scroll(
                 view()
                     .flex_row()
                     .gap(px(space::L))
@@ -276,15 +276,13 @@ fn far_devices() -> impl IntoElement {
             view()
                 .gap(px(space::M))
                 .child(ui::section("Your devices"))
-                .child(
-                    scroll().horizontal().child(
-                        view()
-                            .flex_row()
-                            .gap(px(space::L))
-                            .py(px(space::XS))
-                            .child(each(far, |p: &PeerInfo| p.peer_id, |p, _| known_bubble(p))),
-                    ),
-                )
+                .child(ui::side_scroll(
+                    view()
+                        .flex_row()
+                        .gap(px(space::L))
+                        .py(px(space::XS))
+                        .child(each(far, |p: &PeerInfo| p.peer_id, |p, _| known_bubble(p))),
+                ))
         },
     )
 }

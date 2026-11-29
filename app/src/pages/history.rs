@@ -85,7 +85,7 @@ pub fn page() -> impl IntoElement {
                         .gap(px(space::M))
                         .child(ui::section("This session"))
                         .child(
-                            ui::group().child(
+                            ui::bleed(ui::group()).child(
                                 // Virtualized (NSH lists): only the rows near the
                                 // screen exist, in the page's scroll view.
                                 virtual_list(
@@ -134,7 +134,7 @@ pub fn page() -> impl IntoElement {
                                 ),
                         )
                         .child(
-                            ui::group().child(
+                            ui::bleed(ui::group()).test_id("history-list").child(
                                 virtual_list(
                                     move || past.with(Vec::len),
                                     move |at| {

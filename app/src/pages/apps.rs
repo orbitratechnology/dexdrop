@@ -83,7 +83,7 @@ pub fn page() -> impl IntoElement {
                     Apps::Ready(_) => view()
                         .gap(px(space::L))
                         .child(section("Your apps", move || shown(false), chosen))
-                        .child(ui::flat_group().child(ui::switch_row(
+                        .child(ui::bleed(ui::flat_group()).child(ui::switch_row(
                             ui::source_badge(Icon::Android, ui::Source::Apps, 30.0),
                             "Show system apps",
                             move || show_system.get(),
@@ -126,7 +126,7 @@ fn load(apps: Signal<Apps>) {
 
 /// APK files already on the phone, from the system's files.
 fn apk_files() -> impl IntoElement {
-    ui::flat_group().child(ui::nav_row(
+    ui::bleed(ui::flat_group()).child(ui::nav_row(
         ui::source_badge(Icon::File, ui::Source::Files, 30.0),
         "APK files",
         "From your files",
@@ -174,7 +174,7 @@ fn section(
                 let rows = computed(list);
                 // Virtualized (NSH lists): phones have hundreds of apps; only
                 // the rows near the screen exist.
-                ui::flat_group().child(
+                ui::bleed(ui::flat_group()).child(
                     virtual_list(
                         move || rows.with(Vec::len),
                         move |at| {

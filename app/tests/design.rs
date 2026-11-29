@@ -383,3 +383,72 @@ fn desktops_draw_their_own_title_bar() {
         "a phone has no window bar"
     );
 }
+
+/// History on `env` with `n` past transfers, open.
+fn start_on_history(env: fn(&mut EngineConfig)) -> (Headless, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let entries: Vec<String> = (0..3)
+        .map(|i| {
+            format!(
+                r#"{{"transfer_id":"{i:032x}","direction":"Incoming","peer_name":"Desk","peer_platform":"linux","label":"Report {i}.pdf","files":1,"bytes":1000,"outcome":"Completed","finished":{f},"saved_to":null,"items":[{{"path":"Report {i}.pdf","size":1000,"local":null}}]}}"#,
+                f = 1_700_000_000 + i,
+            )
+        })
+        .collect();
+    for state in [dir.path().to_path_buf(), dir.path().join("state")] {
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("history.json"),
+            format!(r#"{{"entries":[{}]}}"#, entries.join(",")),
+        )
+        .unwrap();
+        std::fs::write(
+            state.join("settings.json"),
+            r#"{"local_network_explained":true,"device_name":"Test"}"#,
+        )
+        .unwrap();
+    }
+    // SAFETY: every test sets the same values before starting the app.
+    unsafe {
+        std::env::set_var("DEXDROP_NO_DISCOVERY", "1");
+        std::env::set_var("DEXDROP_KEY_STORE", "file");
+    }
+    let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+    config.data_dir = Some(dir.path().to_path_buf());
+    env(&mut config);
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("Nearby").unwrap();
+    app.press_key("mod+2").unwrap();
+    app.wait_for_within("id:history-list", Duration::from_secs(5))
+        .unwrap();
+    (app, dir)
+}
+
+/// On phones a list runs the screen's full width (`ui::bleed`): History's
+/// rows are pressable edge to edge, while the page's headings keep their
+/// margin. On a Mac the list stays a card inside the page's margins.
+#[test]
+fn lists_run_edge_to_edge_on_phones() {
+    type Setup = (&'static str, fn(&mut EngineConfig), f32);
+    let phones: [Setup; 2] = [("iPhone", |_| {}, 390.0), ("Android", as_android, 360.0)];
+    for (name, env, width) in phones {
+        let (mut app, _dir) = start_on_history(env);
+        let list = frame(&mut app, "id:history-list");
+        assert!(
+            list.0.abs() < 0.5 && (list.2 - width).abs() < 0.5,
+            "{name}: History's list spans {list:?}, not the screen's {width} pt"
+        );
+        let heading = frame(&mut app, "text:Earlier");
+        assert!(
+            (heading.0 - 16.0).abs() < 0.5,
+            "{name}: the heading keeps the page's margin: {heading:?}"
+        );
+    }
+    let (mut app, _dir) = start_on_history(as_mac);
+    let list = frame(&mut app, "id:history-list");
+    let heading = frame(&mut app, "text:Earlier");
+    assert!(
+        (list.0 - heading.0).abs() < 0.5 && list.2 < 1100.0 - 200.0,
+        "a Mac keeps the card inside the page: {list:?}"
+    );
+}
