@@ -211,17 +211,19 @@ tap Pause || fail "could not tap Pause"
 ad wait text "Paused" 15000 >/dev/null 2>&1 || { step 08-not-paused; fail "the transfer did not pause"; }
 step 08-paused
 held() { cat "$work"/inbox/.dexdrop-out.bin.*dexdrop-part "$work/inbox/dexdrop-out.bin" 2>/dev/null | wc -c | tr -d ' '; }
-# The chunk already on its way when Pause went (4 MiB, about 4 s at the
-# receiver's 1 MB/s cap) still lands: wait for the size to settle (up to
-# 16 s), then check that nothing more comes.
+# What was already on its way when Pause went still lands, a whole 4 MiB
+# chunk at a time (about 4 s each at the receiver's 1 MB/s cap): settled
+# means no change over 6 s, longer than one chunk takes (a 2 s look could
+# fall inside one: run 147), waited for up to 48 s. Then nothing more may
+# come for another 6 s.
 before=$(held)
 for _ in $(seq 1 8); do
-  sleep 2
+  sleep 6
   now=$(held)
   [ "$now" = "$before" ] && break
   before=$now
 done
-sleep 4
+sleep 6
 after=$(held)
 [ "$before" = "$after" ] || fail "the receiver kept getting data while paused ($before -> $after bytes)"
 note "- Paused from the app: the receiver held at $after of 24000000 bytes"
