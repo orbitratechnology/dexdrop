@@ -23,6 +23,11 @@ build time).
 - **By hand:** unzip the artifact and run `npx vercel deploy --prod` in
   the folder (framework preset **Other**, no build command).
 
+CI finishes the site before it is uploaded (`deploy/web/finish.py`,
+`deploy/web/README.md`): the description, social cards and structured
+data, the app's colors and loading screen, a maskable icon, `robots.txt`
+and a sitemap.
+
 What `vercel.json` sets:
 
 - `index.html` and the manifest are revalidated on every visit, so a new

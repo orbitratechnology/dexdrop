@@ -5,11 +5,14 @@ use nsh_core::prelude::*;
 use crate::state::desktop_platform;
 
 /// The smallest hit target: 44 pt on iOS, 48 dp on Android, compact on
-/// pointer-driven desktops (PRD 7.7).
+/// pointer-driven desktops (PRD 7.7). A browser follows its device: 44 on
+/// a phone or tablet (touch, or a narrow viewport), compact only in NSH's
+/// desktop idiom (a mouse and a wide viewport).
 pub fn hit() -> f32 {
     match os().name() {
         "android" => 48.0,
         "ios" => 44.0,
+        "web" if !nsh_core::element::is_desktop() => 44.0,
         _ => 36.0,
     }
 }

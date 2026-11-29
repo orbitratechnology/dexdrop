@@ -18,7 +18,7 @@ is or where it comes from.
 |---|---|---|
 | Mobile | iOS, Android | The system's tab bar on iOS. On Android, a drawn bar above the navigation. Sheets come up from the bottom. Back goes back. Hit targets are 44 pt on iOS and 48 dp on Android (`ui::hit`). The system's switch and segmented control. |
 | Desktop | macOS, Windows, Linux | The app's own title bar (`ui::window_bar`), a sidebar when wide, a drawn tab bar when narrow. Compact pointer controls (36 pt), tooltips on icon-only buttons. Hover washes. Keyboard shortcuts (`mod+1..3`, `mod+o`, Escape, Shift+F10 for context menus). The window is declared `main`, 1040 × 720 at first, at least 360 × 560. |
-| Web | Any browser | One page, Send to a device (`web.rs`, ADR-012): no tabs and no engine, as a browser finds no devices. The desktop's compact controls at any width, the content at most 560 pt wide. |
+| Web | Any browser | One page, Send to a device (`web.rs`, ADR-012): no tabs and no engine, as a browser finds no devices. It is the apps' Home: the icon and name centered, the browser's name on Home's status capsule, the device in a card with the radar, the files in a card, and Send as Home's gradient hero button floating at the bottom. One column at most 560 pt wide, centered; from 960 pt the device and the files side by side. A phone or tablet gets mobile targets (44 pt, `ui::hit` unless NSH's desktop idiom, a mouse and a wide window), the safe areas pad the page. The head (`deploy/web/finish.py`) gives the browser the page's colors and a loading screen with the icon, as the launch screens. |
 
 ## Tokens
 
@@ -138,12 +138,20 @@ remaining check.
 
 | Change | Motion | Reduced |
 |---|---|---|
-| An invitation pasted | The device's name appears under the field with its check | Instant |
-| A file chosen or removed | Its row appears or leaves with the list | Instant |
-| Send | The form gives way to the card: reaching, the number, the progress, the outcome | Instant |
-| Progress | `ui::progress` fill eases `base` | Instant |
-| A device's invitation to receive | The heading and the button become Receive's; the files section leaves | Instant |
-| Received | The card lists the files, each with Save | Instant |
+| Send / Receive / Save all: hover and press | Home's hero button: gradient deepens `instant`; scale 0.97 `fast`, soft settle | Deepens only |
+| Other buttons: hover and press | `ui` washes `instant`; scale 0.97 `fast` | Washes only |
+| No invitation yet | The radar pings round the link mark every `ping` | Three still circles |
+| An invitation pasted | The radar gives way to the device's face, popping in (ZoomIn) with its check; the field stays | Appears at once |
+| Unusable text | The words under the radar turn into the reason, with the alert mark | Instant |
+| Field focus | Border becomes `ring` in `instant` | Instant |
+| Write text | The field rises in (FadeInUp); the picture leaves | Appears at once |
+| A file chosen or removed | Its row appears or leaves with the list; the count beside Files changes | Instant |
+| Send or Receive | The cards give way to one card for the step, rising in (FadeInUp): reaching (the radar round the device's face), the number (popping in), the progress, the outcome | Appears at once |
+| Progress | `ui::progress_ring` draws round to the percentage in its middle, each update | Same (a value) |
+| Waiting for the other side | A small spinner beside the words | Pulses |
+| Done, failed or received | The apps' illustration pops in (ZoomIn) | Appears at once |
+| A device's invitation to receive | The heading and the button become Receive's; the files card leaves, the column narrows | Instant |
+| Page loading (before the app runs) | NSH's spinner in the primary color under the icon | Still |
 
 ### Sending to a browser (the apps)
 
@@ -220,6 +228,14 @@ Every control is a button, toggle, switch, input or tab. Each has a name,
 and live values are part of its label (the status line and the device
 chip say whether the device is visible). Tab reaches every control, and
 the ring shows where the focus is.
+
+On the web the page is one column read top to bottom: the brand is the
+page's header, the heading names the task, the field is labelled
+Invitation, every icon button has its name (Remove, Save with the file's
+name), the verification number reads as "Verification number" and the
+digits, and the progress ring says its percentage. Status never rests on
+color alone: the unusable invitation has the alert mark and words, the
+chosen device its name and "Encrypted end to end".
 
 Escape has one owner. The request's sheet declines, a dialog closes, the
 toasts dismiss the newest, and only when nothing is over the page does

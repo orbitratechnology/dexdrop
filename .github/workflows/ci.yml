@@ -267,6 +267,10 @@ jobs:
       - run: |
           cp deploy/vercel/vercel.json dist/web/DexDrop/
           find dist/web/DexDrop -name '*.br' -delete -o -name '*.gz' -delete
+      # What crawlers and link previews read without running the page:
+      # description, social cards, structured data, the app's colors, a
+      # maskable icon, robots.txt and a sitemap (deploy/web/README.md).
+      - run: python3 deploy/web/finish.py dist/web/DexDrop https://dexdrop.vercel.app/
       - uses: actions/upload-artifact@v4
         with:
           name: dexdrop-web

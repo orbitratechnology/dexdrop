@@ -273,6 +273,8 @@ fn the_page_shows_the_number_to_compare_and_can_cancel() {
         .unwrap();
     app.wait_for_within("To Slow", WAIT).unwrap();
     app.on_pick(|_| vec![picked("a.bin", 10)]);
+    // On a phone the files are under the device, as a person scrolls to.
+    app.scroll("id:web-choose", px(400.0)).unwrap();
     app.press("id:web-choose").unwrap();
     app.wait_for_within("a.bin", WAIT).unwrap();
     camera.shoot(&mut app, &out, "phone-ready");
@@ -397,4 +399,115 @@ fn too_much_for_a_browser_says_so() {
     app.press("id:web-receive").unwrap();
     app.wait_for_within("Too much to take from Huge", WAIT)
         .unwrap();
+}
+
+/// The page in a configuration of the test's: a viewport, NSH's idiom
+/// (a phone's, or the desktop's: a mouse and a wide window) and light or
+/// dark.
+fn start_as(
+    w: f32,
+    h: f32,
+    desktop: bool,
+    dark: bool,
+) -> (Headless, tempfile::TempDir, shot::Camera) {
+    fake();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+    config.data_dir = Some(dir.path().to_path_buf());
+    config.viewport = size(px(w), px(h));
+    config.environment.window = config.viewport;
+    config.environment.os = Os::Web;
+    config.environment.platform = Some("web");
+    if desktop {
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    }
+    if dark {
+        config.environment.color_scheme = nsh_core::platform::ColorScheme::Dark;
+    }
+    let mut app = Headless::start(config).unwrap();
+    let camera = shot::Camera::attach(&mut app);
+    app.wait_for("Send to a device").unwrap();
+    (app, dir, camera)
+}
+
+/// Where `selector` is: left, top, width, height.
+fn frame(app: &Headless, selector: &str) -> (f32, f32, f32, f32) {
+    let b = app
+        .screen()
+        .layout(selector)
+        .unwrap()
+        .unwrap_or_else(|| panic!("{selector} is not on screen"))
+        .bounds;
+    (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
+}
+
+/// The page is the apps' Home on every screen: the icon and name, the
+/// browser's capsule, the device and the files in cards, Send at the
+/// bottom. On a phone its targets are a finger's (44 pt) and nothing is cut
+/// at 320 pt; a desktop's mouse gets compact controls, and a wide window
+/// puts the device and the files side by side. Pictures in light and dark
+/// (`phone-home`, `dark/phone-home`, `wide-home`).
+#[test]
+fn the_page_is_the_apps_home_on_every_screen() {
+    let out = shots();
+    let (mut app, _dir, camera) = start_as(390.0, 844.0, false, false);
+    assert!(app.screen().matches("id:brand").unwrap());
+    assert!(app.shows("This browser: Web browser"));
+    let paste = frame(&app, "id:web-paste");
+    assert!(paste.3 >= 44.0, "Paste is a finger's target: {paste:?}");
+    let field = frame(&app, "id:web-invitation");
+    assert!(field.3 >= 44.0, "the field is a finger's target: {field:?}");
+    // Send floats at the bottom, as wide as the column, clear of the edge.
+    let send = frame(&app, "id:web-send");
+    assert!(send.1 + send.3 <= 844.0 - 16.0 + 0.5, "{send:?}");
+    assert!(send.2 >= 390.0 - 2.0 * 16.0 - 0.5, "{send:?}");
+    // Stacked: the files under the device.
+    app.scroll("id:web-choose", px(400.0)).unwrap();
+    assert!(frame(&app, "id:web-choose").1 > frame(&app, "id:web-paste").1);
+    app.scroll("id:web-choose", px(-400.0)).unwrap();
+    camera.shoot(&mut app, &out, "phone-home");
+    drop(app);
+
+    let (mut app, _dir, camera) = start_as(390.0, 844.0, false, true);
+    camera.shoot(&mut app, &out.join("dark"), "phone-home");
+    drop(app);
+
+    // The narrowest phone: nothing past either edge.
+    let (app, _dir, _camera) = start_as(320.0, 640.0, false, false);
+    for id in [
+        "id:web-invitation",
+        "id:web-paste",
+        "id:web-browser",
+        "id:web-send",
+    ] {
+        let (x, _, w, _) = frame(&app, id);
+        assert!(
+            x >= 0.0 && x + w <= 320.0 + 0.5,
+            "{id} is cut at 320 pt: {x} + {w}"
+        );
+    }
+    drop(app);
+
+    // A computer with a mouse: compact controls, the cards side by side
+    // in a centered column.
+    let (mut app, _dir, camera) = start_as(1280.0, 800.0, true, false);
+    let paste = frame(&app, "id:web-paste");
+    assert!(
+        paste.3 < 44.0 && paste.3 >= 24.0,
+        "compact with a mouse: {paste:?}"
+    );
+    let device = frame(&app, "id:web-invitation");
+    let files = frame(&app, "id:web-choose");
+    assert!(
+        files.0 > device.0 + device.2,
+        "side by side: {device:?} {files:?}"
+    );
+    let brand = frame(&app, "id:brand");
+    assert!(
+        ((brand.0 + brand.2 / 2.0) - 640.0).abs() < 1.0,
+        "centered: {brand:?}"
+    );
+    camera.shoot(&mut app, &out, "wide-home");
+    let (mut app, _dir, camera) = start_as(1280.0, 800.0, true, true);
+    camera.shoot(&mut app, &out.join("dark"), "wide-home");
 }

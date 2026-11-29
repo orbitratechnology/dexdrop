@@ -63,7 +63,12 @@ first place), gradients, native controls' own drawing; text is shaped by
 resvg, not the platform. The media browser is drawn in light and in dark
 (`EngineConfig::environment.color_scheme`), for the Design Guides'
 finishing checklist: `docs/screenshots/headless/` and its `dark/`
-(`cargo test -p dexdrop-app --test library screenshots`).
+(`cargo test -p dexdrop-app --test library screenshots`). The browser's
+page is drawn on a phone and on a wide desktop, light and dark, with its
+steps (`cargo test -p dexdrop-app --test web`, into `target/shots/web`;
+`the_page_is_the_apps_home_on_every_screen` also checks 44 pt targets on a
+phone, nothing cut at 320 pt, compact controls with a mouse and the cards
+side by side from 960 pt): `docs/screenshots/web/` and its `dark/`.
 
 Run the headless layers before every push (about 25 s together):
 
@@ -122,8 +127,9 @@ kebab-case:
 | `direct-link-stop` | Receive: stop the direct link |
 | `clear-history` | History's Clear (asks first) |
 | `menu-bar` | Settings › This computer: Keep in the menu bar (notification area, panel); its switch is pressed by its label |
+| `brand`, `web-browser` | the browser's page: the app's icon and name, the capsule naming this browser |
 | `web-title`, `web-invitation`, `web-invitation-error`, `web-device`, `web-paste` | the browser's page: its heading, the invitation field, what is wrong with it, the device it names, Paste |
-| `web-choose`, `web-remove-<n>`, `web-text`, `web-text-entry`, `web-add-text`, `web-send` | the browser's page: Choose files, a file's remove button, Write text, its field and Add the text, Send |
+| `web-choose`, `web-remove-<n>`, `web-text`, `web-text-entry`, `web-add-text`, `web-send` | the browser's page: Add files, a file's remove button, Write text, its field and Add the text, Send |
 | `web-receive`, `web-receiving`, `web-received`, `web-save-<n>`, `web-save-all` | the browser's page receiving: Receive, the progress, what arrived, a file's Save, Save all |
 | `send-to-browser`, `browser-invitation`, `copy-browser-link`, `copy-browser-invitation`, `browser-waiting`, `cancel-browser` | Send's devices: "Show an invitation"; the transfer page while no one opened it: its heading, Copy link (only once a browser can open it), Copy invitation, waiting, Cancel; its direct link uses Receive's ids |
 | `take-scan`, `take-paste`, `take-picture` | Receive's "Is the other device showing an invitation to take its files?": Scan QR (with a camera), Paste, QR picture |
