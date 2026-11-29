@@ -244,8 +244,11 @@ jobs:
           inv=$(grep -B1 'A browser can use it too.' "$out/receive.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
           browser_inv=$(grep -o 'DEXDROP1:[A-Z0-9]*' "$out/send.log" | head -1)
           status=0
-          (cd app && DEXDROP_INVITATION="$inv" DEXDROP_BROWSER_INVITATION="$browser_inv" \
-            nsh test e2e/web.test.ts --target web --junit "../$out/e2e-web.xml") || status=$?
+          # The test runner does not pass on its environment: the
+          # invitations go into the module the tests import.
+          printf 'export const invitation = "%s";\nexport const fromDevice = "%s";\n' \
+            "$inv" "$browser_inv" > app/e2e/invitations.ts
+          (cd app && nsh test e2e/web.test.ts --target web --junit "../$out/e2e-web.xml") || status=$?
           kill "$receiver" 2>/dev/null || true
           sent=0
           timeout 30 bash -c "while kill -0 $sender 2>/dev/null; do sleep 1; done" || { kill "$sender"; sent=1; }

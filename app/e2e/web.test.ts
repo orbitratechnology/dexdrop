@@ -3,22 +3,20 @@
 // device's Iroh relay, from headless Chrome with NSH's test runner:
 //
 //   cd app
-//   DEXDROP_INVITATION=DEXDROP1:… DEXDROP_BROWSER_INVITATION=DEXDROP1:… \
-//     nsh test e2e/web.test.ts --target web
+//   nsh test e2e/web.test.ts --target web
 //
 // The devices are the CLI: `dexdrop receive --yes --invite` accepts and
 // prints its invitation; `dexdrop send browser <file>` prints one for a
-// browser to take the file. CI starts both, hands their invitations to
-// these tests, then checks what the first received and that the second
-// sent. A browser's file picker cannot be answered on a real platform,
+// browser to take the file. CI starts both, writes their invitations into
+// e2e/invitations.ts (the test runner does not pass on its environment),
+// then checks what the first received and that the second sent. A browser's file picker cannot be answered on a real platform,
 // so the first test sends written text, which goes as a text file all the
 // same.
 import { expect, open, test } from "nsh/test";
-import process from "process";
+import { fromDevice, invitation } from "./invitations";
 
-const invitation = process.env.DEXDROP_INVITATION ?? "";
-const fromDevice = process.env.DEXDROP_BROWSER_INVITATION ?? "";
-const device = process.env.DEXDROP_DEVICE ?? "CI Desk";
+// The receiving CLI's name (`--name`).
+const device = "CI Desk";
 
 test("a browser sends text to a device over the internet", async () => {
   expect(invitation.startsWith("DEXDROP1:")).toBe(true);
