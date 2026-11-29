@@ -216,7 +216,7 @@ names the test or check; "Gap" is what is still missing.
 | 10.1 iOS files | Done | Photos and Files pickers, app storage, share sheet export |
 | 10.3 macOS | Done | Open panels, Finder drop, menus, Show in folder; the menu-bar extra (Settings › This computer › Keep in the menu bar, also the notification area on Windows and the panel on Linux): DexDrop's mark with the progress of what moves beside it, a menu (Open DexDrop, Send Files…, Receive, Quit), and the app kept running, receiving, when its window closes; a request reopens the window (`tests/tray.rs`). Not yet seen in a real menu bar |
 | 10.4 Windows | Partial | Dialogs, Explorer drop, notifications, per-user installer, taskbar progress (NSH `WindowProgress`; the Dock on macOS), icon badge for waiting requests |
-| 10.5 Linux | Partial | GTK 4.14+ documented, dialogs; tested under X11 (Xvfb) only, not GNOME/KDE on Wayland |
+| 10.5 Linux | Partial | GTK 4.14+ documented, dialogs; CI runs the e2e tests under X11 (Xvfb) and on Wayland (a headless Weston compositor, GTK's Wayland backend, no X server); not yet seen in GNOME or KDE themselves |
 
 ## Against the recommended architecture (Discovery → Connection → Transfer → Verification)
 
@@ -306,6 +306,6 @@ receive journal is a snapshot plus an append-only log of changed files: for
    done; try it on a phone.
 4. **On a phone**: the camera scan (FR-024), the foreground service in
    real background use, the Keystore migration from an older install.
-5. **Desktop polish**: GNOME/KDE Wayland checks, a 20 GB transfer.
+5. **Desktop polish**: GNOME/KDE themselves (CI covers Wayland with Weston), a 20 GB transfer.
 6. **Identity keys**: macOS Keychain with signed builds.
 7. **Internet transfers in production:** run the project's own `iroh-relay` and point the apps at it; measure real NATs. Then host the web page (Phase 7).

@@ -165,6 +165,32 @@ jobs:
           cd app && xvfb-run -a -s "-screen 0 1280x800x24" nsh test e2e/app.test.ts --target linux --junit ../dist/desktop-check/e2e-linux.xml && status=0 || status=$?
           mkdir -p ../dist/desktop-check/shots-linux && mv e2e-shots/* ../dist/desktop-check/shots-linux/ 2>/dev/null || true
           exit $status
+      # The same tests on Wayland, which GNOME and KDE use by default: a
+      # headless Weston compositor, GTK on its Wayland backend, no X server
+      # (DISPLAY unset).
+      - name: App e2e (nsh test, Linux on Wayland)
+        if: needs.plan.outputs.checks == 'true'
+        env:
+          GSK_RENDERER: cairo
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          sudo apt-get install -y weston
+          mkdir -p dist/desktop-check
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless --socket=wayland-dexdrop --width=1280 --height=800 --idle-time=0 \
+            > dist/desktop-check/weston.log 2>&1 &
+          compositor=$!
+          timeout 30 bash -c 'until [ -S "$XDG_RUNTIME_DIR/wayland-dexdrop" ]; do sleep 1; done' \
+            || { cat dist/desktop-check/weston.log; exit 1; }
+          rm -rf app/e2e-shots && mkdir -p app/e2e-shots
+          (cd app && env -u DISPLAY WAYLAND_DISPLAY=wayland-dexdrop GDK_BACKEND=wayland \
+            nsh test e2e/app.test.ts --target linux --junit ../dist/desktop-check/e2e-linux-wayland.xml) \
+            && status=0 || status=$?
+          mkdir -p dist/desktop-check/shots-linux-wayland
+          mv app/e2e-shots/* dist/desktop-check/shots-linux-wayland/ 2>/dev/null || true
+          kill "$compositor" 2>/dev/null || true
+          exit $status
       - name: Desktop app check
         if: needs.plan.outputs.checks == 'true'
         env:
