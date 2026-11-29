@@ -674,7 +674,8 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
   names; leaving forgets the network and turns Wi-Fi off and on, so the
   Mac rejoins its own. An iPhone joins with `NEHotspotConfiguration`
   (join once, removed after), which asks the user and needs the Hotspot
-  Configuration entitlement (`dexdrop-net`'s NSH metadata).
+  Configuration entitlement, added to device packages only (the simulator
+  refuses an ad hoc app with it; docs/PACKAGING.md).
 
 ## ADR-012: Browsers send and receive through Iroh's relay, without the inner TLS
 

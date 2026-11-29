@@ -333,9 +333,10 @@ section).
        `NEHotspotConfigurationManager`; iOS asks the user to join (a
        refusal says so; "already associated" counts as joined), then the
        iPhone waits for an address on the host's /24. Leaving removes the
-       configuration. The app is signed with the Hotspot Configuration
-       entitlement (`dexdrop-net`'s `[package.metadata.nsh.ios]`), which
-       its App ID must have too.
+       configuration. Device packages are signed with the Hotspot
+       Configuration entitlement, which the App ID must have too; the
+       simulator's are not (it refuses an ad hoc app with it), so there
+       the join fails and says why (docs/PACKAGING.md).
      - CI compiles both in the macOS and iOS simulator jobs, and the
        answers of `networksetup` are read by tests on every host.
   5. Hosting from the sender's side too, for pairs where only the sender

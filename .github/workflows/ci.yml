@@ -497,12 +497,23 @@ jobs:
         run: |
           $iss = Get-ChildItem dist/windows -Filter *.iss | Select-Object -First 1
           if (-not $iss) { throw "nsh package wrote no Inno Setup script" }
-          Add-Content $iss.FullName "`r`n[Icons]`r`nName: `"{usersendto}\DexDrop`"; Filename: `"{app}\DexDrop.exe`"; Comment: `"Send with DexDrop`"`r`n"
+          $setup = Get-ChildItem dist/windows -Filter *-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "nsh package wrote no installer" }
+          Select-String -Path $iss.FullName -Pattern '^(OutputDir|OutputBaseFilename|PrivilegesRequired|DefaultDirName)' | ForEach-Object { Write-Host $_.Line }
+          # The script's own encoding, so the section is read as written.
+          $text = Get-Content $iss.FullName -Raw
+          $text += "`r`n[Icons]`r`nName: `"{usersendto}\DexDrop`"; Filename: `"{app}\DexDrop.exe`"; Comment: `"Send with DexDrop`"`r`n"
+          Set-Content $iss.FullName $text -NoNewline -Encoding utf8BOM
           $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") |
             Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) { throw "Inno Setup's ISCC.exe was not found" }
-          & $iscc /Q $iss.FullName
+          # Written over NSH's installer, wherever the script's OutputDir points
+          # (run 144 installed NSH's own: ISCC had written elsewhere).
+          $before = $setup.LastWriteTimeUtc
+          & $iscc /Q "/O$($setup.DirectoryName)" "/F$($setup.BaseName)" $iss.FullName
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          if ((Get-Item $setup.FullName).LastWriteTimeUtc -le $before) { throw "ISCC did not replace $($setup.Name)" }
+          Write-Host "Rebuilt $($setup.Name) with DexDrop in Send to"
       # The installer installs for this user with the shortcut in Send to,
       # and its uninstaller removes both.
       - name: Check the installer's Send to shortcut
@@ -510,13 +521,21 @@ jobs:
         shell: pwsh
         run: |
           $setup = Get-ChildItem dist/windows -Filter *-setup.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $log = Join-Path $env:RUNNER_TEMP 'dexdrop-setup.log'
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log" -Wait
           $link = Join-Path $env:APPDATA 'Microsoft\Windows\SendTo\DexDrop.lnk'
-          if (-not (Test-Path $link)) { throw "no DexDrop in Send to after installing" }
+          if (-not (Test-Path $link)) {
+            Get-ChildItem (Split-Path $link) | ForEach-Object { Write-Host "SendTo: $($_.Name)" }
+            if (Test-Path $log) { Get-Content $log -Tail 60 }
+            throw "no DexDrop in Send to after installing"
+          }
           $target = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
           Write-Host "Send to: DexDrop -> $target"
           if ($target -notlike '*\DexDrop.exe') { throw "the shortcut runs $target" }
-          $uninstall = Get-ChildItem "$env:LOCALAPPDATA\Programs\DexDrop" -Filter 'unins*.exe' | Select-Object -First 1
+          # Per user (PrivilegesRequired=lowest) or for the machine.
+          $uninstall = @("$env:LOCALAPPDATA\Programs\DexDrop", "$env:ProgramFiles\DexDrop") | Where-Object { Test-Path $_ } |
+            ForEach-Object { Get-ChildItem $_ -Filter 'unins*.exe' } | Select-Object -First 1
+          if (-not $uninstall) { throw "no uninstaller where DexDrop was installed" }
           Start-Process $uninstall.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           if (Test-Path $link) { throw "the uninstaller left DexDrop in Send to" }
           Write-Host "Installed with DexDrop in Send to; uninstalled without it."

@@ -118,8 +118,8 @@ application = [
 # `--cfg dexdrop_check_bonjour` type-checks the Bonjour adapter elsewhere.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(dexdrop_check_bonjour)"] }
 
-# iOS's direct link joiner (src/direct/apple.rs) applies a Wi-Fi
-# configuration: the Hotspot Configuration capability, which the app's App
-# ID needs too.
-[package.metadata.nsh.ios.entitlements]
-"com.apple.developer.networking.HotspotConfiguration" = true
+# iOS's direct link joiner (src/direct/apple.rs) needs the Hotspot
+# Configuration entitlement on devices. It is not declared here: NSH signs
+# simulator packages with an app's entitlements as they are, and the
+# simulator does not launch an ad hoc app with this one (CI run 144). The
+# device release adds it (docs/PACKAGING.md, Signing).

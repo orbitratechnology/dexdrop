@@ -95,7 +95,10 @@ fn wait_for_address(host: IpAddr) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::process::Command;
+    use std::{
+        process::Command,
+        sync::{Arc, OnceLock},
+    };
 
     use super::{join_failure, wait_for_address, wifi_device};
     use crate::direct::{DirectHint, DirectLink, Hosted, Joined};
@@ -123,15 +126,29 @@ mod macos {
     }
 
     /// The Mac's direct link: it joins, it does not host. Its Wi-Fi device
-    /// is found once, when it is made (`can_join` is asked often).
+    /// is looked up once, on a thread of its own, so the engine's start
+    /// never waits for `networksetup` (`can_join` is asked often, and says
+    /// no until the answer is in).
     #[derive(Debug)]
     pub struct MacLink {
-        device: Option<String>,
+        device: Arc<OnceLock<Option<String>>>,
     }
 
     impl MacLink {
         pub fn new() -> Self {
-            MacLink { device: device() }
+            let found = Arc::new(OnceLock::new());
+            let filling = found.clone();
+            let _ = std::thread::Builder::new()
+                .name("dexdrop-wifi-device".into())
+                .spawn(move || {
+                    let _ = filling.set(device());
+                });
+            MacLink { device: found }
+        }
+
+        /// The Wi-Fi device, looked up now if the thread has not answered.
+        fn wifi(&self) -> Option<String> {
+            self.device.get_or_init(device).clone()
         }
     }
 
@@ -147,7 +164,7 @@ mod macos {
         }
 
         fn can_join(&self) -> bool {
-            self.device.is_some()
+            self.device.get().is_some_and(Option::is_some)
         }
 
         fn host(&self) -> Result<Hosted, String> {
@@ -157,7 +174,7 @@ mod macos {
         fn stop(&self) {}
 
         fn join(&self, hint: &DirectHint) -> Result<Box<dyn Joined>, String> {
-            let device = self.device.clone().ok_or("This Mac has no Wi-Fi.")?;
+            let device = self.wifi().ok_or("This Mac has no Wi-Fi.")?;
             let answer = run(&["-setairportnetwork", &device, &hint.ssid, &hint.passphrase])?;
             if let Some(why) = join_failure(&answer, &hint.ssid) {
                 return Err(why);

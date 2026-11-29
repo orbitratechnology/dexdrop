@@ -32,10 +32,12 @@ keeps transfers going (`application`: `TransferService`, type `dataSync`,
 with `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC`). Likewise
 `nsh-extra`'s `camera` adds the camera apps' `<queries>`.
 
-On iOS the engine also signs the app with the Hotspot Configuration
-entitlement (`com.apple.developer.networking.HotspotConfiguration`,
-`[package.metadata.nsh.ios.entitlements]`), which the direct link's
-joiner needs (ADR-011).
+iOS devices need one entitlement more, the Hotspot Configuration
+entitlement (`com.apple.developer.networking.HotspotConfiguration`), for
+the direct link's joiner (ADR-011). It is added only for device packages
+(Signing below): NSH signs simulator packages with an app's entitlements
+as they are, and the simulator does not launch an ad hoc app with this
+one (CI run 144: `simctl launch` refused it).
 
 Phones browse their media in the app and send it in place (ADR-009):
 Android declares the granular `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`,
@@ -109,7 +111,12 @@ provisioning profile for `dev.dexdrop.app`: `nsh package app --target ios
 --sign "Apple Distribution: …" --profile AppStore.mobileprovision`, then
 `nsh publish ios` (App Store Connect API key, kept out of the repository).
 The App ID needs the Hotspot Configuration capability, so the profile
-carries the entitlement above. Not set up yet.
+grants it, and the device package declares it: before `nsh package app
+--target ios`, add `"entitlements": {
+"com.apple.developer.networking.HotspotConfiguration": true }` under
+`ios` in `app/nsh.json` (not committed, as the simulator package would
+carry it too). Without it the iPhone cannot join a direct link and says
+why. Not set up yet.
 
 **macOS** builds are ad hoc signed: fine on the Mac that built them;
 distribution needs a Developer ID signature and notarization. Not set up

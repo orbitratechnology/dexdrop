@@ -18,6 +18,11 @@ import { fromDevice, invitation } from "./invitations";
 // The receiving CLI's name (`--name`).
 const device = "CI Desk";
 
+// Each test crosses the internet twice (relay, then the device's answer):
+// longer than the runner's 30 s default (run 144: 1m 12s with both
+// transfers done).
+const internet = 180_000;
+
 test("a browser sends text to a device over the internet", async () => {
   expect(invitation.startsWith("DEXDROP1:")).toBe(true);
   const app = await open("../nsh.json", {
@@ -39,7 +44,7 @@ test("a browser sends text to a device over the internet", async () => {
   await app.waitFor("id:web-sas", { timeout: 60_000 });
   await app.waitFor("id:web-done", { timeout: 60_000 });
   expect(app.count(`text:Sent 1 file to ${device}`)).toBe(1);
-});
+}, internet);
 
 test("a browser receives a file from a device over the internet", async () => {
   expect(fromDevice.startsWith("DEXDROP1:")).toBe(true);
@@ -58,4 +63,4 @@ test("a browser receives a file from a device over the internet", async () => {
   await app.waitFor("id:web-received", { timeout: 60_000 });
   expect(app.count("text:/^Received 1 file from /")).toBe(1);
   expect(app.count("text:from-the-cli.txt")).toBe(1);
-});
+}, internet);

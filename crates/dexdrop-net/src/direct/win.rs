@@ -11,7 +11,7 @@
 //! The profile's XML and the address checks are written everywhere (and
 //! tested on every CI host); the calls exist only on Windows.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 
 #[cfg(windows)]
 pub use device::WindowsLink;
@@ -379,6 +379,8 @@ mod device {
 
 #[cfg(test)]
 mod tests {
+    use std::net::IpAddr;
+
     use super::*;
 
     /// The profile joins a WPA2 (AES) network by hand, with the name and
