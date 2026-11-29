@@ -17,6 +17,7 @@ mod files;
 mod pages;
 mod shell;
 mod state;
+mod tray;
 mod ui;
 pub mod web;
 
@@ -77,6 +78,8 @@ pub fn App() -> impl IntoElement {
     let browser = os() == nsh_core::platform::Os::Web;
     if !browser {
         bridge::start();
+        // The menu-bar extra, when Settings keep it: it outlives the window.
+        tray::watch();
     }
     // Its size at first launch (the packaged runners' own default is a
     // phone's on Linux), then where the user left it.
@@ -85,7 +88,12 @@ pub fn App() -> impl IntoElement {
         .default_size(nsh_core::geometry::size(px(1040.0), px(720.0)))
         .restore_bounds(true)
         .attributes(window_attributes())
+        // Closed with the menu-bar extra on, the app stays; the icon opens
+        // it again (`tray`). Phones and the web never close it.
+        .open(tray::window_open)
+        .on_open_change(|change| tray::set_window_open(change.open))
         .content(move || {
+            tray::remember(nsh_core::element::desktop::current_window());
             view()
                 .flex_1()
                 .bg(move || theme().background)

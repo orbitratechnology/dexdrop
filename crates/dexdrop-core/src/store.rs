@@ -87,6 +87,10 @@ pub struct Settings {
     pub internet: bool,
     /// This device's avatar ([`crate::avatar`]); `None`: its initial.
     pub avatar: Option<String>,
+    /// Computers: an icon in the menu bar (macOS), the notification area
+    /// (Windows) or the panel (Linux), and closing the window leaves the
+    /// app running there, receiving.
+    pub menu_bar: bool,
 }
 
 impl Default for Settings {
@@ -102,6 +106,7 @@ impl Default for Settings {
             local_network_explained: false,
             internet: true,
             avatar: None,
+            menu_bar: false,
         }
     }
 }

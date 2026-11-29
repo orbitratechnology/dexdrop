@@ -403,9 +403,12 @@ covers them.
   progress go to `current_window()`. `application.quitMode` is
   `lastWindowClosed`: closing the window quits on every platform, as with
   0.6.1. NSH's default keeps a macOS app in the Dock with no window; that
-  would leave incoming requests with nowhere to show (nothing reopens the
-  window yet), so it waits for a window-less receive flow (`on_reopen`,
-  a notification that opens the request).
+  would leave incoming requests with nowhere to show. The menu-bar extra
+  (Settings › This computer, `app/src/tray.rs`) is that receive flow:
+  while it is on, the quit mode is `Explicit` at run time, the window is
+  declared with `open(..)` so it can close and open again, and the tray's
+  icon and menu, the system's reopen (`on_reopen`) and an incoming request
+  open it. Off, `LastWindowClosed` again.
 - **Files other apps hand over** (FR-035): `fileTypes` declares one type
   of any file (`mimeTypes: ["*/*"]`, `contentTypes: ["public.data"]`).
   Android lists DexDrop in the share sheet (`SEND`/`SEND_MULTIPLE`; NSH

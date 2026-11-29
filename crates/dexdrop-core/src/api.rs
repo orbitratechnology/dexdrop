@@ -78,6 +78,8 @@ pub enum Command {
     SetDownloadDir(Option<PathBuf>),
     SetAutoAcceptTrusted(bool),
     SetKeepHistory(bool),
+    /// Computers: keep an icon in the menu bar or tray (Settings).
+    SetMenuBar(bool),
     SetAllowMetered(bool),
     SetPeerAutoAccept {
         peer_id: PeerId,

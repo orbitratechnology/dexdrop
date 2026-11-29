@@ -39,6 +39,7 @@ pub fn page() -> impl IntoElement {
             .child(receiving())
             .child(internet())
             .child(trust())
+            .child(when(desktop_platform, menu_bar))
             .child(privacy())
             .child(
                 muted(format!("DexDrop {}", env!("CARGO_PKG_VERSION")))
@@ -310,6 +311,39 @@ fn internet() -> impl IntoElement {
                 "Devices you exchanged files with, and links you share, work from any network. \
                  Without a direct path, encrypted data passes through a relay that cannot read it.",
             )
+            .px(px(space::L))
+            .text_size(px(ui::size::CAPTION)),
+        )
+}
+
+/// Computers: DexDrop's icon in the menu bar (macOS), the notification
+/// area (Windows) or the panel (Linux); closing the window then leaves it
+/// running there, receiving (`tray`).
+fn menu_bar() -> impl IntoElement {
+    let (label, place) = match os().name() {
+        "macos" => ("Keep in the menu bar", "menu bar"),
+        "windows" => ("Keep in the notification area", "notification area"),
+        _ => ("Keep in the panel", "panel"),
+    };
+    view()
+        .gap(px(space::S))
+        .child(ui::section("This computer"))
+        .child(
+            ui::group().child(
+                ui::switch_row(
+                    g(Icon::Paperplane),
+                    label,
+                    move || settings().menu_bar,
+                    |on| set(|s| s.menu_bar = on, Command::SetMenuBar(on)),
+                )
+                .test_id("menu-bar"),
+            ),
+        )
+        .child(
+            muted(format!(
+                "Closing the window leaves DexDrop receiving. Its icon in the {place} opens it again \
+                 and shows what moves."
+            ))
             .px(px(space::L))
             .text_size(px(ui::size::CAPTION)),
         )

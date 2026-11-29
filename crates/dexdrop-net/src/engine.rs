@@ -1050,6 +1050,7 @@ impl Actor {
                 }
             }
             Command::SetAllowMetered(on) => self.update_settings(|s| s.allow_metered = on),
+            Command::SetMenuBar(on) => self.update_settings(|s| s.menu_bar = on),
             Command::SetPeerAutoAccept {
                 peer_id,
                 auto_accept,
