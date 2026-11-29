@@ -159,6 +159,7 @@ pub fn shell() -> impl IntoElement {
     crate::device::watch();
     pages::send::take_opened_files();
     pages::send::take_second_launches();
+    pages::send::take_launch_arguments();
     view()
         .flex_1()
         .bg(move || theme().background)

@@ -115,6 +115,34 @@ pub fn take_second_launches() {
     });
 }
 
+/// Files named on the command line that launched DexDrop (Windows and
+/// Linux): Explorer's "Send to" menu runs `DexDrop.exe <files>`, and a file
+/// manager's "Open with" likewise. They become the selection, as on a
+/// second launch.
+pub fn take_launch_arguments() {
+    // Once: the shell is built again each time the window reopens.
+    static TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(os().name(), "windows" | "linux")
+        && !TAKEN.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        let paths = launch_paths(std::env::args().skip(1));
+        if !paths.is_empty() {
+            select(paths);
+            crate::state::open(crate::state::Tab::Share, Route::Send);
+        }
+    }
+}
+
+/// The files among a launch's arguments: absolute paths that exist (what
+/// a file manager passes), options and anything else left out.
+pub fn launch_paths(args: impl Iterator<Item = String>) -> Vec<PathBuf> {
+    args.filter(|a| !a.starts_with('-'))
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.exists())
+        .collect()
+}
+
 /// Counts the selection and reads each new path's size, off the engine
 /// thread (a selection of thousands is thousands of disk reads), then
 /// updates it if it has not changed meanwhile.
@@ -1951,6 +1979,27 @@ fn apply_qr(
         }
         Some(Err(err)) => toast(NoticeKind::Error, err.to_string()),
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::launch_paths;
+
+    /// Explorer's Send to passes absolute paths: they are taken; options,
+    /// relative names and missing files are not.
+    #[test]
+    fn a_launch_hands_over_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Talk.pdf");
+        std::fs::write(&file, b"x").unwrap();
+        let args = [
+            "--minimized".to_owned(),
+            file.display().to_string(),
+            "relative.txt".to_owned(),
+            dir.path().join("gone.txt").display().to_string(),
+        ];
+        assert_eq!(launch_paths(args.into_iter()), vec![file]);
     }
 }
 
