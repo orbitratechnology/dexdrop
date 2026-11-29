@@ -122,17 +122,24 @@ where
     let mut via_invitation = false;
     // A code attempt in progress: the code and the SPAKE2 key.
     let mut attempt: Option<(String, [u8; 32])> = None;
-    // A browser that opened the invitation of a transfer to a browser:
-    // that transfer offers it its files on this stream (ADR-012).
-    if let (Some(Pairing::Token(token)), Via::Web(conn)) = (&hello.pairing, &via)
+    // A browser or device that opened the invitation of a transfer waiting
+    // to be dialed: that transfer offers it its files on this stream
+    // (ADR-012, ADR-011 phase 5).
+    if let Some(Pairing::Token(token)) = &hello.pairing
         && let Some(waiting) = ctx.browsers.take(token)
     {
         wire::send(&mut stream, &Message::Hello(ours)).await?;
+        let (conn, addr) = match &via {
+            Via::Internet(conn) | Via::Web(conn) => (Some(conn.clone()), None),
+            Via::Nearby(addr) => (None, Some(*addr)),
+        };
         let _ = waiting.send(crate::browser::Arrived {
             stream: Box::new(stream),
             session: peer,
             hello,
-            conn: conn.clone(),
+            conn,
+            addr,
+            direct: route == Route::PeerToPeer,
         });
         return Ok(());
     }
@@ -215,6 +222,28 @@ where
         });
     }
 
+    let internet = match &via {
+        Via::Internet(conn) => Some(conn.clone()),
+        _ => None,
+    };
+    receive(ctx, stream, peer, hello, route, via_invitation, internet).await
+}
+
+/// Receives from a device that sent `hello` (its offer, the user's answer,
+/// the files), whichever side dialed: a device that dialed a sender's
+/// invitation ([`take`]) receives the same way.
+async fn receive<S>(
+    ctx: Arc<Ctx>,
+    mut stream: S,
+    peer: tls::PeerSession,
+    hello: Hello,
+    route: Route,
+    via_invitation: bool,
+    internet: Option<iroh::endpoint::Connection>,
+) -> Result<(), SessionError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let offer = match session::read_offer(&mut stream).await? {
         Ok(offer) => offer,
         Err(reason) => {
@@ -243,7 +272,7 @@ where
     {
         return Ok(());
     }
-    if let Via::Internet(conn) = &via {
+    if let Some(conn) = &internet {
         crate::remote::follow_route(ctx.clone(), id, conn.clone());
     }
 
@@ -313,6 +342,41 @@ where
             Ok(())
         }
     }
+}
+
+/// Receives from the device whose invitation this is, one that waits to
+/// be dialed (`for_browser`: whoever opens it receives; ADR-011 phase 5):
+/// dials it as a sender would (its addresses, the network it hosts, which
+/// this device joins, or the internet), with the invitation's token, then
+/// receives as from any device. Returns once the transfer is over, or why
+/// the device could not be reached.
+pub(crate) async fn take(ctx: Arc<Ctx>, text: String) -> Result<(), String> {
+    let inv = dexdrop_core::invitation::Invitation::decode(&text, unix_now())
+        .map_err(|e| e.to_string())?;
+    if !inv.for_browser {
+        return Err(
+            "This invitation is for sending to that device: choose files and send to it.".into(),
+        );
+    }
+    // The network joined for it stays joined until the transfer is over.
+    let (connected, _route) = crate::outgoing::dial_invitation(&ctx, inv).await?;
+    let route = connected.route();
+    let internet = connected.internet.clone();
+    // Not "used your code": this device asked for it.
+    let result = receive(
+        ctx,
+        connected.stream,
+        connected.session,
+        connected.hello,
+        route,
+        false,
+        internet.clone(),
+    )
+    .await;
+    if let Some(conn) = internet {
+        let _ = tokio::time::timeout(LAST_WORDS, conn.closed()).await;
+    }
+    result.map_err(|e| e.to_string())
 }
 
 /// Whether the sender went away while the user was deciding: the stream

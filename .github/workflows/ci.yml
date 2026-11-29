@@ -96,6 +96,26 @@ jobs:
         env:
           # Windows' Credential Manager works on CI: the key must go there.
           DEXDROP_EXPECT_SYSTEM_KEYSTORE: ${{ runner.os == 'Windows' && '1' || '' }}
+      # A device takes what another's invitation offers (ADR-011 phase 5):
+      # one CLI shows an invitation (`send browser`), the other dials it
+      # (`receive --from`) and receives the file whole.
+      - name: A device takes a sender's invitation (CLI)
+        if: runner.os == 'Linux'
+        run: |
+          set -e
+          out=$(mktemp -d)
+          cargo build -q -p dexdrop-cli
+          cli=./target/debug/dexdrop
+          head -c 300000 /dev/urandom > "$out/photo.jpg"
+          $cli --local-only --state "$out/a" send browser "$out/photo.jpg" > "$out/send.log" 2>&1 &
+          sender=$!
+          timeout 60 bash -c "until grep -q 'DEXDROP1:' '$out/send.log'; do sleep 1; done"
+          inv=$(grep -o 'DEXDROP1:[A-Z0-9]*' "$out/send.log" | head -1)
+          timeout 120 $cli --local-only --state "$out/b" receive --yes --dir "$out/in" --from "$inv" \
+            || { cat "$out/send.log"; exit 1; }
+          wait "$sender"
+          cmp "$out/photo.jpg" "$out/in/photo.jpg"
+          echo "The second CLI took the first one's file whole."
       - run: cargo run --release -p dexdrop-cli -- bench --mb 512
       # One send to three receivers at once (ADR-003).
       - run: cargo run --release -p dexdrop-cli -- bench --mb 256 --to 3
@@ -275,10 +295,12 @@ jobs:
           # by one that has it; the browser's comes once the relay is known.
           timeout 120 bash -c "until grep -q 'A browser can use it too.' '$out/receive.log'; do sleep 1; done" \
             || { cat "$out/receive.log"; exit 1; }
-          timeout 120 bash -c "until grep -q 'DEXDROP1:' '$out/send.log'; do sleep 1; done" \
+          # The sender's invitation comes at once for devices, then again
+          # with its relay, which a browser needs.
+          timeout 120 bash -c "until grep -q 'A browser can open it too' '$out/send.log'; do sleep 1; done" \
             || { cat "$out/send.log"; exit 1; }
           inv=$(grep -B1 'A browser can use it too.' "$out/receive.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
-          browser_inv=$(grep -o 'DEXDROP1:[A-Z0-9]*' "$out/send.log" | head -1)
+          browser_inv=$(grep -B1 'A browser can open it too' "$out/send.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
           status=0
           # The test runner does not pass on its environment: the
           # invitations go into the module the tests import.

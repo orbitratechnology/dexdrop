@@ -536,10 +536,14 @@ pub(crate) enum Internal {
     RelayKnown,
     /// A transfer to a browser: the invitation to open there, or none once
     /// a browser came or the wait ended.
-    BrowserInvitation {
+    /// A transfer waits to be dialed with this token (`None`: no longer):
+    /// the engine shows the invitation that carries it.
+    Waiting {
         id: TransferId,
-        text: Option<String>,
+        token: Option<[u8; 16]>,
     },
+    /// A sender's invitation could not be taken: why.
+    TakeFailed(String),
 }
 
 struct Transfer {
@@ -553,6 +557,8 @@ struct Transfer {
     rate: RateMeter,
     /// The other device's raw Ed25519 key, once connected.
     peer_key: Option<[u8; 32]>,
+    /// Waiting to be dialed: its invitation's token and expiry.
+    waiting: Option<([u8; 16], u64)>,
 }
 
 struct OutgoingPlan {
@@ -900,6 +906,7 @@ impl Actor {
                 running: false,
                 rate: RateMeter::default(),
                 peer_key: None,
+                waiting: None,
             },
         );
     }
@@ -1017,6 +1024,15 @@ impl Actor {
                 self.stop_hosting_when_idle();
             }
             Command::HostDirectLink => self.host_direct_link(),
+            Command::Take(text) => {
+                let ctx = self.ctx.clone();
+                let internal = self.ctx.internal.clone();
+                tokio::spawn(async move {
+                    if let Err(why) = crate::incoming::take(ctx, text).await {
+                        let _ = internal.send(Internal::TakeFailed(why));
+                    }
+                });
+            }
             Command::StopDirectLink => self.stop_hosting_when_idle(),
             Command::SetDeviceName(name) => {
                 let name: String = name.trim().chars().take(48).collect();
@@ -1214,15 +1230,10 @@ impl Actor {
                 snap.peer_id = *peer_id;
                 snap.peer_name = addr.to_string();
             }
+            // Whoever opens its invitation: a browser (over the internet),
+            // or a device nearby or on the direct link this one hosts.
             Target::Browser => {
-                if self.ctx.remote.is_none() {
-                    self.notice(
-                        NoticeKind::Error,
-                        "Turn on transfers over the internet to send to a browser.",
-                    );
-                    return None;
-                }
-                snap.peer_name = "A browser".into();
+                snap.peer_name = "Whoever opens the invitation".into();
                 snap.peer_platform = "web".into();
             }
         }
@@ -1451,16 +1462,8 @@ impl Actor {
         );
         inv.direct = direct;
         self.invitation_lacks_relay = inv.remote.as_ref().is_some_and(|r| r.relay.is_none());
-        if self.invitation_lacks_relay
-            && !self.waiting_for_relay
-            && let Some(endpoint) = self.ctx.remote.clone()
-        {
-            self.waiting_for_relay = true;
-            let internal = self.ctx.internal.clone();
-            tokio::spawn(async move {
-                let _ = tokio::time::timeout(RELAY_WAIT, endpoint.online()).await;
-                let _ = internal.send(Internal::RelayKnown);
-            });
+        if self.invitation_lacks_relay {
+            self.wait_for_relay();
         }
         let text = inv.encode();
         // The QR code is the web page's link to it: the apps read the
@@ -1476,6 +1479,93 @@ impl Actor {
         }));
     }
 
+    /// Says `Internal::RelayKnown` once this device reaches its relay, or
+    /// after `RELAY_WAIT` if it does not.
+    fn wait_for_relay(&mut self) {
+        if self.waiting_for_relay {
+            return;
+        }
+        let Some(endpoint) = self.ctx.remote.clone() else {
+            return;
+        };
+        self.waiting_for_relay = true;
+        let internal = self.ctx.internal.clone();
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(RELAY_WAIT, endpoint.online()).await;
+            let _ = internal.send(Internal::RelayKnown);
+        });
+    }
+
+    /// The invitation of a transfer that waits to be dialed (ADR-011
+    /// phase 5, ADR-012): whoever opens it receives. It carries what this
+    /// device can be reached by now: its addresses, the network it hosts,
+    /// and its internet address (which a browser needs).
+    fn waiting_invitation(&self, token: [u8; 16], expires: u64) -> String {
+        let addrs: Vec<SocketAddr> = self
+            .addrs
+            .iter()
+            .take(4)
+            .map(|ip| SocketAddr::new(*ip, self.port))
+            .collect();
+        let direct =
+            lock(&self.ctx.hosted)
+                .as_ref()
+                .map(|h| dexdrop_core::invitation::DirectHint {
+                    ssid: h.ssid.clone(),
+                    passphrase: h.passphrase.clone(),
+                    band: h.band,
+                    host: SocketAddr::new(h.ip, self.port),
+                });
+        let remote = self.ctx.remote.as_ref().and_then(|endpoint| {
+            Some(dexdrop_core::invitation::RemoteHint {
+                key: self.ctx.identity.ed25519_key()?,
+                relay: crate::remote::home_relay(endpoint),
+            })
+        });
+        invitation::Invitation {
+            peer_id: self.ctx.identity.peer_id(),
+            name: self.ctx.device_name(),
+            addrs,
+            token,
+            expires,
+            remote,
+            direct,
+            for_browser: true,
+        }
+        .encode()
+    }
+
+    /// Shows each waiting transfer the invitation that reaches this device
+    /// now (after the relay, the addresses or the direct link changed).
+    fn refresh_waiting(&mut self) {
+        let waiting: Vec<(TransferId, [u8; 16], u64)> = self
+            .transfers
+            .iter()
+            .filter_map(|(id, t)| t.waiting.map(|(token, expires)| (*id, token, expires)))
+            .collect();
+        let gone: Vec<TransferId> = self
+            .transfers
+            .iter()
+            .filter(|(_, t)| t.waiting.is_none() && t.snap.browser_invitation.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        for (id, token, expires) in waiting {
+            let text = Some(self.waiting_invitation(token, expires));
+            if let Some(t) = self.transfers.get_mut(&id)
+                && t.snap.browser_invitation != text
+            {
+                t.snap.browser_invitation = text;
+                let _ = self.events.send(Event::Transfer(t.snap.clone()));
+            }
+        }
+        for id in gone {
+            if let Some(t) = self.transfers.get_mut(&id) {
+                t.snap.browser_invitation = None;
+                let _ = self.events.send(Event::Transfer(t.snap.clone()));
+            }
+        }
+    }
+
     // ------------------------------------------------------------ direct link
 
     /// Starts hosting a network for one transfer (off the engine's thread:
@@ -1488,9 +1578,10 @@ impl Actor {
         self.direct_stop = false;
         match self.direct_state {
             DirectState::Starting => return,
-            // Up (not on its way down): a new invitation is all it takes.
+            // Up (not on its way down): new invitations are all it takes.
             DirectState::Hosting { .. } if lock(&self.ctx.hosted).is_some() => {
                 self.create_invitation();
+                self.refresh_waiting();
                 return;
             }
             _ => {}
@@ -1517,9 +1608,10 @@ impl Actor {
                     band: hosted.band,
                 };
                 *lock(&self.ctx.hosted) = Some(hosted);
-                // Said before the new invitation that carries it.
+                // Said before the new invitations that carry it.
                 self.emit_status();
                 self.create_invitation();
+                self.refresh_waiting();
                 return;
             }
             Err(why) => self.direct_state = DirectState::Failed(why),
@@ -1543,11 +1635,12 @@ impl Actor {
             }
             DirectState::Off | DirectState::Unavailable => return,
         }
-        let in_use = self.transfers.values().any(|t| {
-            t.snap.direction == dexdrop_core::store::Direction::Incoming
-                && t.running
-                && t.snap.route == Some(Route::PeerToPeer)
-        });
+        // Received, or sent to a device that joined it to take a waiting
+        // transfer (phase 5).
+        let in_use = self
+            .transfers
+            .values()
+            .any(|t| t.running && t.snap.route == Some(Route::PeerToPeer));
         if in_use {
             self.direct_stop = true;
             return;
@@ -1556,6 +1649,7 @@ impl Actor {
         // No new invitation carries it from now on; the state says Off once
         // the platform has stopped it (`Internal::DirectStopped`).
         lock(&self.ctx.hosted).take();
+        self.refresh_waiting();
         self.stop_link();
     }
 
@@ -1616,6 +1710,7 @@ impl Actor {
                 if self.invitation_lacks_relay && known {
                     self.create_invitation();
                 }
+                self.refresh_waiting();
             }
             Internal::DirectStopped => {
                 if lock(&self.ctx.hosted).is_none()
@@ -1698,12 +1793,22 @@ impl Actor {
                     self.remember(peer_id, name, platform, avatar, key);
                 }
             }
-            Internal::BrowserInvitation { id, text } => {
-                if let Some(t) = self.transfers.get_mut(&id)
-                    && t.snap.browser_invitation != text
-                {
-                    t.snap.browser_invitation = text;
-                    let _ = self.events.send(Event::Transfer(t.snap.clone()));
+            Internal::TakeFailed(why) => self.notice(NoticeKind::Error, why),
+            Internal::Waiting { id, token } => {
+                let Some(t) = self.transfers.get_mut(&id) else {
+                    return;
+                };
+                t.waiting = token.map(|token| (token, unix_now() + DEFAULT_TTL_SECS));
+                let relay_unknown = self
+                    .ctx
+                    .remote
+                    .as_ref()
+                    .is_some_and(|e| crate::remote::home_relay(e).is_none());
+                // Shown at once for devices nearby; a browser needs the
+                // relay, which a later one carries (`RelayKnown`).
+                self.refresh_waiting();
+                if token.is_some() && relay_unknown {
+                    self.wait_for_relay();
                 }
             }
             Internal::Route { id, route } => {
@@ -1732,6 +1837,11 @@ impl Actor {
                 }
                 let snap = t.snap.clone();
                 self.emit(Event::Transfer(snap.clone()));
+                // A transfer sent over the network this device hosts kept
+                // it up (phase 5).
+                if self.direct_stop {
+                    self.stop_hosting_when_idle();
+                }
                 if snap.state.is_finished() {
                     self.record_history(&snap);
                     if snap.state == TransferState::Completed {

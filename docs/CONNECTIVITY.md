@@ -339,9 +339,32 @@ section).
        the join fails and says why (docs/PACKAGING.md).
      - CI compiles both in the macOS and iOS simulator jobs, and the
        answers of `networksetup` are read by tests on every host.
-  5. Hosting from the sender's side too, for pairs where only the sender
-     can host (an iPhone receiving from an Android phone): with BLE (4.4)
-     or a QR code the sender shows.
+  5. **Built: the sender hosts; owed: an iPhone taking from an Android
+     phone.** For pairs where only the sender can host (an iPhone or a Mac
+     receiving from an Android phone), the receiver dials the sender:
+     - Send › "Show an invitation" (`Target::Browser`, the transfer that
+       waits to be dialed, which browsers already used) shows an
+       invitation for whoever takes the files. The engine composes it and
+       shows a new one as things change: this device's addresses at once,
+       its relay once known (a browser needs it), and the network it hosts
+       when the user starts a direct link on that page.
+     - The receiving device takes it on Receive (scanned, pasted or read
+       from a picture; on Send's code page too; `dexdrop receive --from`):
+       `Command::Take` dials it as a sender would (`outgoing::connect`:
+       the network in common, then joining the network it carries, then
+       the internet) with the invitation's token in its Hello, verifying
+       the sender's identity as pinned there.
+     - The sender's incoming side sees the token is a waiting transfer's
+       and hands it the TLS stream, whatever the way in (it was only
+       browsers' Iroh streams before); the transfer then offers its files
+       and the receiver answers as to any offer (`incoming::receive`). The
+       route says "Directly over Wi-Fi" on both ends over the hosted
+       network, and hosting stays up while any transfer, sent or received,
+       runs over it.
+     - Tests: two engines with the loopback link (`tests/direct.rs`), the
+       app headless (`tests/take.rs`, `tests/direct.rs`), and two CLIs on
+       CI's Linux runner. BLE (4.4) could later carry the invitation with
+       no QR code.
 
 ### 4.4 BLE: finding each other and handing over credentials
 
@@ -435,7 +458,7 @@ planner.
 | 1 | **Done:** address racing + LAN/Iroh race (4.1.1), Android WifiLock (4.1.2) | All, Android | Days | Setup from seconds to under one when a device has several addresses; steadier and often faster Android transfers |
 | 2 | **Done:** the CLI's measurement line and the slow-Wi-Fi hint. Owed: the benchmark matrix on real devices (4.1.3) and the isolation hint (4.1.5) | All | Days | Numbers for every later decision; users told why a transfer is slow |
 | 3 | **Built:** AWDL (4.2). Owed: a run on two Apple devices with no shared network | iOS, macOS | 1–2 weeks | Apple devices transfer with no shared network, at AirDrop-like speeds |
-| 4 | Direct link through QR or invitation (4.3). **Phases 1 to 3 built:** the engine, the invitation, Receive, tests; Android hosting (5 GHz, then 2.4 GHz) and joining (owed: two phones); Linux through NetworkManager and Windows through Wi-Fi Direct and the WLAN API (owed: computers with Wi-Fi); phase 4, the Apple joiners (owed: a Mac and an iPhone with Wi-Fi). Next: the sender hosting (phase 5) | All | 3–5 weeks | Every pair in section 3 works with no shared network or internet, typically 20–60 MB/s at 5 GHz; no mobile data spent between nearby devices |
+| 4 | Direct link through QR or invitation (4.3). **Phases 1 to 3 built:** the engine, the invitation, Receive, tests; Android hosting (5 GHz, then 2.4 GHz) and joining (owed: two phones); Linux through NetworkManager and Windows through Wi-Fi Direct and the WLAN API (owed: computers with Wi-Fi); phase 4, the Apple joiners (owed: a Mac and an iPhone with Wi-Fi); phase 5, the sender hosting with the receiver taking its invitation (owed: an iPhone taking from an Android phone) | All | 3–5 weeks | Every pair in section 3 works with no shared network or internet, typically 20–60 MB/s at 5 GHz; no mobile data spent between nearby devices |
 | 5 | BLE discovery + credential exchange (4.4) | All with Bluetooth | 3–4 weeks | Nearby devices appear and connect with no network and no QR code |
 | 6 | Link manager with upgrades in the middle of a transfer (4.5), parallel streams if measured (4.6) | All | 2–3 weeks | The best measured link, chosen and switched automatically; up to about 2× over a router for two wireless devices |
 

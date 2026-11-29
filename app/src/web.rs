@@ -308,7 +308,7 @@ fn read_invitation(text: &str, now: u64) -> Pasted {
         )),
         Err(InviteError::Malformed) => Pasted::Unusable(
             "This is not a DexDrop invitation. Copy one on the device: in Receive to send it \
-             files, or in Send, A browser, to get files from it."
+             files, or in Send, Show an invitation, to get files from it."
                 .into(),
         ),
         Err(err) => Pasted::Unusable(err.to_string()),
@@ -674,7 +674,7 @@ fn choose(
                 .child(dynamic(move || match pasted.get() {
                     Pasted::Empty => muted(
                         "Copy an invitation on the device and paste it here: in Receive to send \
-                         it files, or in Send, A browser, to get files from it.",
+                         it files, or in Send, Show an invitation, to get files from it.",
                     )
                     .w_full()
                     .into_element(),

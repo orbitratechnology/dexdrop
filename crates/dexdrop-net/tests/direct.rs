@@ -184,3 +184,135 @@ async fn without_a_direct_link_nothing_is_hosted() {
     })
     .await;
 }
+
+/// The invitation a waiting transfer shows (`Target::Browser`: whoever
+/// opens it receives), once it carries what `want` asks.
+async fn waiting_invitation(node: &mut Node, want: impl Fn(&Invitation) -> bool) -> Invitation {
+    node.wait("the sender's invitation", |e| match e {
+        Event::Transfer(t) => t
+            .browser_invitation
+            .as_deref()
+            .and_then(|text| Invitation::decode(text, 0).ok())
+            .filter(|inv| want(inv)),
+        _ => None,
+    })
+    .await
+}
+
+/// A device takes what a sender's invitation offers (phase 5's way in):
+/// it dials the sender, the offer arrives as a request, and the files come
+/// once accepted. Sending to such an invitation is refused, as is taking a
+/// receiver's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_takes_what_a_senders_invitation_offers() {
+    let mut alice = Node::start("Alice").await;
+    let mut bob = Node::start("Bob").await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("notes.pdf"), 300_000, 5);
+    alice.send(Command::SendFiles {
+        target: Target::Browser,
+        paths: vec![src.path().join("notes.pdf")],
+    });
+    let mut inv = waiting_invitation(&mut alice, |inv| inv.for_browser).await;
+    assert_eq!(inv.peer_id, alice.status.peer_id);
+    // The engines listen on loopback only: that is the network in common.
+    inv.addrs = vec![alice.addr()];
+
+    // Sending to it (both sending) is refused with what to do instead.
+    let other = tempfile::tempdir().unwrap();
+    write_file(&other.path().join("x.bin"), 10, 1);
+    bob.send(Command::SendFiles {
+        target: Target::Invitation(inv.encode()),
+        paths: vec![other.path().join("x.bin")],
+    });
+    let refused = bob
+        .wait_state("refused", |s| matches!(s, TransferState::Failed(_)))
+        .await;
+    assert!(
+        matches!(&refused.state, TransferState::Failed(why) if why.contains("Receive")),
+        "{:?}",
+        refused.state
+    );
+
+    bob.send(Command::Take(inv.encode()));
+    let request = bob.wait_request().await;
+    // Bob asked for it: no code or invitation of his was used.
+    assert!(!request.via_invitation);
+    assert_eq!(request.peer_name, "Alice");
+    bob.send(accept(request.id));
+    let received = bob
+        .wait_state("received", |s| *s == TransferState::Completed)
+        .await;
+    let sent = alice
+        .wait_state("sent", |s| *s == TransferState::Completed)
+        .await;
+    assert_eq!(sent.peer_name, "Bob");
+    assert_ne!(received.route, Some(Route::PeerToPeer));
+    assert_eq!(
+        std::fs::read(bob.downloads().join("notes.pdf")).unwrap(),
+        std::fs::read(src.path().join("notes.pdf")).unwrap()
+    );
+
+    // A receiver's invitation is for sending to it, not taking from it.
+    alice.send(Command::CreateInvitation);
+    let theirs = alice
+        .wait("a receiver's invitation", |e| match e {
+            Event::Invitation(view) => Some(view.text.clone()),
+            _ => None,
+        })
+        .await;
+    bob.send(Command::Take(theirs));
+    bob.wait("refused", |e| match e {
+        Event::Notice { text, .. } if text.contains("choose files") => Some(()),
+        _ => None,
+    })
+    .await;
+}
+
+/// Phase 5: the sender hosts (a receiver that cannot host, such as an
+/// iPhone, takes from an Android phone): the sender's invitation carries
+/// its network, the receiver joins it to take the files, both say "directly
+/// over Wi-Fi", and hosting stops once asked after the transfer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sender_hosts_and_the_receiver_joins_to_take() {
+    let (alice_link, bob_link) = (Arc::new(Loopback::default()), Arc::new(Loopback::default()));
+    let mut alice = node("Alice", &alice_link, |_| {}).await;
+    let mut bob = node("Bob", &bob_link, |_| {}).await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("clip.mov"), 400_000, 9);
+    alice.send(Command::SendFiles {
+        target: Target::Browser,
+        paths: vec![src.path().join("clip.mov")],
+    });
+    waiting_invitation(&mut alice, |inv| inv.direct.is_none()).await;
+    alice.send(Command::HostDirectLink);
+    direct_state(&mut alice, "hosting", |d| {
+        matches!(d, DirectState::Hosting { .. })
+    })
+    .await;
+    // The waiting transfer's invitation now carries the network.
+    let mut inv = waiting_invitation(&mut alice, |inv| inv.direct.is_some()).await;
+    let hint = inv.direct.clone().unwrap();
+    assert!(hint.is_valid());
+    assert_eq!(hint.host.port(), alice.status.port);
+    inv.addrs.clear();
+    inv.remote = None;
+
+    bob.send(Command::Take(inv.encode()));
+    let request = bob.wait_request().await;
+    bob.send(accept(request.id));
+    let received = bob
+        .wait_state("received", |s| *s == TransferState::Completed)
+        .await;
+    let sent = alice
+        .wait_state("sent", |s| *s == TransferState::Completed)
+        .await;
+    assert_eq!(received.route, Some(Route::PeerToPeer));
+    assert_eq!(sent.route, Some(Route::PeerToPeer));
+    assert_eq!(bob_link.joins.load(Ordering::SeqCst), 1);
+    assert_eq!(alice_link.hosts.load(Ordering::SeqCst), 1);
+
+    alice.send(Command::StopDirectLink);
+    direct_state(&mut alice, "stopped", |d| *d == DirectState::Off).await;
+    assert_eq!(alice_link.stops.load(Ordering::SeqCst), 1);
+}

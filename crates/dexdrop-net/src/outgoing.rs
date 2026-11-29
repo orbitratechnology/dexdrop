@@ -64,20 +64,21 @@ enum ConnectError {
     Cancelled,
 }
 
-struct Connected {
-    stream: crate::browser::BoxIo,
-    session: PeerSession,
-    hello: Hello,
+pub(crate) struct Connected {
+    pub(crate) stream: crate::browser::BoxIo,
+    pub(crate) session: PeerSession,
+    pub(crate) hello: Hello,
     /// The local address that answered; `None` over the internet.
     addr: Option<SocketAddr>,
     /// The internet connection, to follow its route.
-    internet: Option<iroh::endpoint::Connection>,
-    /// It goes over a network the other device hosts (the direct link).
+    pub(crate) internet: Option<iroh::endpoint::Connection>,
+    /// It goes over a network one of the two devices hosts (the direct
+    /// link).
     direct: bool,
 }
 
 impl Connected {
-    fn route(&self) -> dexdrop_core::api::Route {
+    pub(crate) fn route(&self) -> dexdrop_core::api::Route {
         match (&self.internet, self.addr) {
             _ if self.direct => dexdrop_core::api::Route::PeerToPeer,
             (Some(conn), _) => crate::remote::route(conn),
@@ -95,7 +96,7 @@ enum Proof {
     Code(String),
 }
 
-struct Route {
+pub(crate) struct Route {
     /// The peer ID the other side must have.
     pinned: Option<PeerId>,
     /// Addresses to try when discovery has none.
@@ -132,16 +133,14 @@ fn route_of(target: &Target) -> Result<Route, String> {
         },
         Target::Invitation(text) => {
             let inv = Invitation::decode(text, unix_now()).map_err(|e| e.to_string())?;
-            Route {
-                pinned: Some(inv.peer_id),
-                known: inv.addrs,
-                pairing: Some(Proof::Token(inv.token)),
-                code: None,
-                remote: inv.remote.map(|r| (r.key, r.relay)),
-                direct: inv.direct,
-                joined: None,
-                browser: None,
+            if inv.for_browser {
+                return Err(
+                    "That device is sending, not receiving: open its invitation on \
+                     Receive to take what it sends."
+                        .into(),
+                );
             }
+            invitation_route(inv)
         }
         Target::Code(code) => Route {
             pinned: None,
@@ -176,46 +175,57 @@ fn route_of(target: &Target) -> Result<Route, String> {
     })
 }
 
-/// To a browser: once this device knows its relay, the invitation the
-/// browser opens (sent to the UI), and the wait for it registered.
-async fn invite_browser(ctx: &Ctx, id: TransferId, route: &mut Route) -> Result<(), String> {
-    let Some((token, wait)) = route.browser.as_mut() else {
-        return Ok(());
-    };
-    let endpoint = ctx
-        .remote
-        .clone()
-        .ok_or("Turn on transfers over the internet to send to a browser.")?;
-    let _ = tokio::time::timeout(Duration::from_secs(60), endpoint.online()).await;
-    let relay = crate::remote::home_relay(&endpoint)
-        .ok_or("This device could not reach the internet to meet a browser. Try again.")?;
-    let key = ctx
-        .identity
-        .ed25519_key()
-        .ok_or("This device's identity cannot be used over the internet.")?;
-    let invitation = Invitation {
-        peer_id: ctx.identity.peer_id(),
-        name: ctx.device_name(),
-        addrs: Vec::new(),
-        token: *token,
-        expires: unix_now() + dexdrop_core::invitation::DEFAULT_TTL_SECS,
-        remote: Some(dexdrop_core::invitation::RemoteHint {
-            key,
-            relay: Some(relay),
-        }),
-        direct: None,
-        for_browser: true,
-    };
-    *wait = Some(ctx.browsers.wait(*token));
-    let _ = ctx.internal.send(Internal::BrowserInvitation {
-        id,
-        text: Some(invitation.encode()),
-    });
-    Ok(())
+/// The way to the device of an invitation: its addresses, the network it
+/// hosts, its internet address, and its token as the proof.
+fn invitation_route(inv: Invitation) -> Route {
+    Route {
+        pinned: Some(inv.peer_id),
+        known: inv.addrs,
+        pairing: Some(Proof::Token(inv.token)),
+        code: None,
+        remote: inv.remote.map(|r| (r.key, r.relay)),
+        direct: inv.direct,
+        joined: None,
+        browser: None,
+    }
 }
 
-/// Waits for the browser that opens the invitation, until it expires or
-/// the user cancels.
+/// Dials the device of an invitation as a sender would (its network in
+/// common, the network it hosts, then the internet), with its token: how a
+/// device takes what a sender's invitation offers (`incoming::take`). The
+/// route holds the network joined for it: keep it until the transfer ends.
+pub(crate) async fn dial_invitation(
+    ctx: &Ctx,
+    inv: Invitation,
+) -> Result<(Connected, Route), String> {
+    let mut route = invitation_route(inv);
+    match connect(ctx, &mut route).await {
+        Ok(c) => Ok((c, route)),
+        Err(ConnectError::Rejected(reason)) => Err(reason.explain().into()),
+        Err(ConnectError::Unreachable(why) | ConnectError::Gone(why)) => Err(why),
+        Err(ConnectError::WrongPeer) => {
+            Err("The device that answered is not the one expected.".into())
+        }
+        Err(ConnectError::Cancelled) => Err("Cancelled.".into()),
+    }
+}
+
+/// A transfer that waits to be dialed: its wait registered by its token,
+/// which the engine puts in the invitation it shows (with this device's
+/// addresses, its relay and the network it hosts, as they change).
+fn wait_to_be_dialed(ctx: &Ctx, id: TransferId, route: &mut Route) {
+    let Some((token, wait)) = route.browser.as_mut() else {
+        return;
+    };
+    *wait = Some(ctx.browsers.wait(*token));
+    let _ = ctx.internal.send(Internal::Waiting {
+        id,
+        token: Some(*token),
+    });
+}
+
+/// Waits for the browser or device that opens the invitation, until it
+/// expires or the user cancels.
 async fn browser_arrives(
     ctx: &Ctx,
     id: TransferId,
@@ -227,7 +237,7 @@ async fn browser_arrives(
     };
     let Some(wait) = wait.take() else {
         return Err(ConnectError::Gone(
-            "The browser left. Send again for a new invitation.".into(),
+            "The other side left. Send again for a new invitation.".into(),
         ));
     };
     let ttl = Duration::from_secs(dexdrop_core::invitation::DEFAULT_TTL_SECS);
@@ -244,20 +254,18 @@ async fn browser_arrives(
                 stream: a.stream,
                 session: a.session,
                 hello: a.hello,
-                addr: None,
-                internet: Some(a.conn),
-                direct: false,
+                addr: a.addr,
+                internet: a.conn,
+                direct: a.direct,
             }),
             _ => Err(ConnectError::Gone(
-                "No browser opened the invitation in time. Send again for a new one.".into(),
+                "No one opened the invitation in time. Send again for a new one.".into(),
             )),
         },
         _ = cancelled => Err(ConnectError::Cancelled),
     };
     ctx.browsers.forget(token);
-    let _ = ctx
-        .internal
-        .send(Internal::BrowserInvitation { id, text: None });
+    let _ = ctx.internal.send(Internal::Waiting { id, token: None });
     ended
 }
 
@@ -272,9 +280,7 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
     };
     let entries: Vec<WireEntry> = job.manifest.wire_entries();
     let mut failures = 0u32;
-    if let Err(why) = invite_browser(ctx, job.id, &mut route).await {
-        return TransferState::Failed(why);
-    }
+    wait_to_be_dialed(ctx, job.id, &mut route);
     loop {
         if *job.control.borrow_and_update() == Control::Pause {
             report(ctx, job.id, TransferState::Paused { by_peer: false });
@@ -346,8 +352,8 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
             sas: c.session.sas.clone(),
             route: c.route(),
             // A browser cannot be dialed: it is not kept as a device to
-            // reach later.
-            key: c.session.key.filter(|_| route.browser.is_none()),
+            // reach later (a device that dialed a waiting transfer is).
+            key: c.session.key.filter(|_| c.hello.platform != "web"),
             avatar: dexdrop_core::avatar::Avatar::clean(c.hello.avatar.as_deref()),
         });
         if let Some(conn) = c.internet.clone() {

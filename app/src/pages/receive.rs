@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 use crate::state::engine;
 use crate::{
     bridge,
-    pages::body,
+    pages::{body, send},
     ui::{self, Icon, Variant, muted, space},
 };
 
@@ -96,8 +96,67 @@ pub fn page() -> impl IntoElement {
                         .text_center(),
                     ),
             )
-            .child(code_card()),
+            .child(code_card())
+            .child(take_card()),
     )
+}
+
+/// The other way round (ADR-011 phase 5): the other device shows an
+/// invitation (Send › Show an invitation) and this one takes its files,
+/// scanned, pasted or read from a picture. It is how a device that cannot
+/// host a direct link receives with no network in common: the sender
+/// hosts, and its invitation carries the network.
+fn take_card() -> impl IntoElement {
+    let camera = signal(false);
+    spawn(async move { camera.set(nsh_extra::camera::available().await) });
+    ui::tile()
+        .self_stretch()
+        .items_center()
+        .gap(px(space::M))
+        .py(px(space::L))
+        .child(
+            muted("Is the other device showing an invitation to take its files?")
+                .w_full()
+                .text_center(),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(space::S))
+                .child(when(
+                    move || camera.get(),
+                    || {
+                        ui::icon_btn(Icon::Camera, "Scan QR", Variant::Secondary)
+                            .test_id("take-scan")
+                            .on_press(|| send::scan_qr(|text| send::take(&text)))
+                    },
+                ))
+                .child(
+                    ui::icon_btn(Icon::Copy, "Paste", Variant::Secondary)
+                        .test_id("take-paste")
+                        .on_press(|| {
+                            let pasted = clipboard_string();
+                            spawn(async move {
+                                let text = pasted.await;
+                                if text.trim().is_empty() {
+                                    crate::state::toast(
+                                        dexdrop_core::api::NoticeKind::Info,
+                                        "The clipboard is empty.",
+                                    );
+                                } else {
+                                    send::take(&text);
+                                }
+                            });
+                        }),
+                )
+                .child(
+                    ui::icon_btn(Icon::Qr, "QR picture", Variant::Secondary)
+                        .test_id("take-picture")
+                        .on_press(|| send::read_qr_picture(|text| send::take(&text))),
+                ),
+        )
 }
 
 /// The code to type and the QR to scan.
@@ -213,7 +272,7 @@ fn band_words(band: Band) -> &'static str {
 /// 4.3), for a device with no network in common: its QR code then carries
 /// the network, and the other device joins it when it scans the code. Only
 /// where this device can host one; nothing changes elsewhere.
-fn direct_link() -> impl IntoElement {
+pub fn direct_link() -> impl IntoElement {
     let state = computed(move || {
         engine::status().with(|engine::EngineStatus(status)| {
             status

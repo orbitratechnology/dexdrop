@@ -57,15 +57,23 @@ enum Cmd {
         /// Also show a pairing code and an invitation.
         #[arg(long)]
         invite: bool,
+        /// Take what a sending device offers: its invitation (DEXDROP1:…,
+        /// its link, or a picture of its QR code), shown by `send browser`
+        /// or the app's "Show an invitation". This device dials it (joining
+        /// the network it hosts, if need be) and exits once that transfer
+        /// is over.
+        #[arg(long, value_name = "INVITATION")]
+        from: Option<String>,
     },
     /// Send files or folders.
     Send {
         /// A nearby device's name or ID prefix, an invitation (DEXDROP1:…) or
         /// a picture of its QR code (.png/.jpg/.webp), a pairing code
         /// (K7P2-QX9M) or an address (host:port[#peer-id]); `browser`
-        /// prints an invitation for DexDrop's web page, which then takes
-        /// the files. Several, separated by commas ("Desk,Laptop"), are
-        /// sent to at once.
+        /// prints an invitation that DexDrop's web page, or another device
+        /// (`receive --from`, the app's Receive), opens to take the files.
+        /// Several, separated by commas ("Desk,Laptop"), are sent to at
+        /// once.
         to: String,
         #[arg(required = true)]
         paths: Vec<PathBuf>,
@@ -155,7 +163,8 @@ async fn main() -> Result<()> {
             port,
             name,
             invite,
-        } => receive(state, dir, yes, port, name, invite).await,
+            from,
+        } => receive(state, dir, yes, port, name, invite, from).await,
         Cmd::Send { to, paths } => send(state, to, paths).await,
         Cmd::Peers { wait } => peers(state, wait).await,
         Cmd::Id => id(state).await,
@@ -231,7 +240,13 @@ async fn receive(
     port: Option<u16>,
     name: Option<String>,
     invite: bool,
+    from: Option<String>,
 ) -> Result<()> {
+    // A sender's invitation, as text, a link or a picture of its QR code.
+    let from = match from {
+        Some(from) => Some(invitation_text(&from)?),
+        None => None,
+    };
     let mut cfg = config(state, dir.unwrap_or_else(default_downloads));
     cfg.port = port;
     if let Some(name) = name {
@@ -241,6 +256,10 @@ async fn receive(
     if invite {
         engine.send(Command::CreateCode);
         engine.send(Command::CreateInvitation);
+    }
+    let taking = from.is_some();
+    if let Some(text) = from {
+        engine.send(Command::Take(text));
     }
     let (answers_tx, mut answers) = tokio::sync::mpsc::unbounded_channel::<String>();
     std::thread::spawn(move || {
@@ -335,9 +354,20 @@ async fn receive(
                     for (path, why) in &t.failures {
                         println!("  {path}: {why}");
                     }
+                    // Taking one sender's offer: done once it is over.
+                    if taking && t.direction == dexdrop_core::store::Direction::Incoming {
+                        if *s == TransferState::Completed {
+                            return Ok(());
+                        }
+                        anyhow::bail!("{}", s.label());
+                    }
                 }
                 _ => {}
             },
+            Event::Notice {
+                kind: NoticeKind::Error,
+                text,
+            } if taking => anyhow::bail!(text),
             Event::Notice {
                 kind: NoticeKind::Error,
                 text,
@@ -348,12 +378,10 @@ async fn receive(
     Ok(())
 }
 
-async fn resolve_target(
-    to: &str,
-    events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
-) -> Result<Target> {
-    // A picture of a QR invitation (a screenshot or a photo).
-    let as_path = std::path::Path::new(to);
+/// The invitation in a picture of a QR code (a screenshot or a photo), if
+/// `arg` names one.
+fn qr_picture(arg: &str) -> Result<Option<String>> {
+    let as_path = std::path::Path::new(arg);
     if as_path.is_file()
         && let Some(ext) = as_path.extension().and_then(|e| e.to_str())
         && matches!(
@@ -361,8 +389,30 @@ async fn resolve_target(
             "png" | "jpg" | "jpeg" | "webp"
         )
     {
-        let bytes = std::fs::read(as_path).with_context(|| format!("reading {to}"))?;
+        let bytes = std::fs::read(as_path).with_context(|| format!("reading {arg}"))?;
         let text = invitation::read_qr_image(&bytes).map_err(|e| anyhow::anyhow!(e))?;
+        return Ok(Some(text));
+    }
+    Ok(None)
+}
+
+/// An invitation given as text, a link or a picture of its QR code.
+fn invitation_text(arg: &str) -> Result<String> {
+    if let Some(text) = qr_picture(arg)? {
+        return Ok(text);
+    }
+    anyhow::ensure!(
+        invitation::is_invitation(arg),
+        "not an invitation (DEXDROP1:…), its link or a picture of its QR code: {arg}"
+    );
+    Ok(arg.trim().to_owned())
+}
+
+async fn resolve_target(
+    to: &str,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+) -> Result<Target> {
+    if let Some(text) = qr_picture(to)? {
         return Ok(Target::Invitation(text));
     }
     if invitation::is_invitation(to) {
@@ -440,7 +490,9 @@ async fn send(state: PathBuf, to: String, paths: Vec<PathBuf>) -> Result<()> {
         group: Some(group),
     });
     let mut announced = std::collections::HashSet::new();
-    let mut invited = std::collections::HashSet::new();
+    // The invitation each waiting transfer showed last: a new one when this
+    // device reached its relay or started a direct link.
+    let mut invited: std::collections::HashMap<_, String> = Default::default();
     let mut live: std::collections::HashMap<_, dexdrop_net::TransferSnapshot> = Default::default();
     let mut failed = false;
     while let Some(event) = events.recv().await {
@@ -449,12 +501,19 @@ async fn send(state: PathBuf, to: String, paths: Vec<PathBuf>) -> Result<()> {
             // only this command's.
             Event::Transfer(t) if t.group == Some(group) => {
                 if let Some(text) = &t.browser_invitation
-                    && invited.insert(t.id)
+                    && invited.get(&t.id) != Some(text)
                 {
+                    invited.insert(t.id, text.clone());
                     println!(
-                        "Open this invitation on DexDrop's web page (valid 10 minutes, once):\n  {text}"
+                        "Open this invitation on another device's Receive (valid 10 minutes, \
+                         once):\n  {text}"
                     );
-                    println!("  Or this link in any browser: {}", invitation::link(text));
+                    // With its relay, a browser can open it too.
+                    if invitation::Invitation::decode(text, 0)
+                        .is_ok_and(|i| i.remote.is_some_and(|r| r.relay.is_some()))
+                    {
+                        println!("  A browser can open it too: {}", invitation::link(text));
+                    }
                 }
                 if let Some(sas) = &t.sas
                     && announced.insert(t.id)

@@ -75,6 +75,12 @@ pub enum Command {
     HostDirectLink,
     /// Stops hosting once no transfer uses it.
     StopDirectLink,
+    /// Receives from the device whose invitation this is, one that waits
+    /// to be dialed (`Invitation::for_browser`: its user chose to show an
+    /// invitation rather than send to a device): dials it, joining the
+    /// network it hosts if need be (the direct link's phase 5, for a device
+    /// that cannot host one), and its offer arrives as a request.
+    Take(String),
     SetDownloadDir(Option<PathBuf>),
     SetAutoAcceptTrusted(bool),
     SetKeepHistory(bool),

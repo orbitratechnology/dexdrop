@@ -7,6 +7,7 @@ use dexdrop_core::{
     api::{Command, NoticeKind, PeerInfo, Target, TransferSnapshot, TransferState},
     format,
     protocol::TransferId,
+    unix_now,
 };
 use nsh_base::theme;
 use nsh_core::{file_dialog::OpenDialog, prelude::*};
@@ -1555,15 +1556,26 @@ pub fn devices_page() -> impl IntoElement {
                             "",
                             || push(Route::Code),
                         ))
-                        // A browser dials this device through its relay
-                        // (ADR-012): only with transfers over the internet.
-                        .child(when(internet_on, || ui::separator(56.0)))
-                        .child(when(internet_on, || {
-                            ui::nav_row(ui::glyph(Icon::Globe, 30.0), "A browser", "", || {
-                                send_to(Target::Browser)
-                            })
-                            .test_id("send-to-browser")
-                        })),
+                        // Whoever opens the invitation dials this device: a
+                        // browser through its relay (ADR-012), a device
+                        // nearby or on the direct link this one hosts
+                        // (ADR-011 phase 5, for one that cannot host).
+                        .child(ui::separator(56.0))
+                        .child(
+                            ui::nav_row(
+                                ui::glyph(Icon::Qr, 30.0),
+                                "Show an invitation",
+                                move || {
+                                    if internet_on() {
+                                        "For a browser, or a device not on this Wi\u{2011}Fi"
+                                    } else {
+                                        "For a device not on this Wi\u{2011}Fi"
+                                    }
+                                },
+                                || send_to(Target::Browser),
+                            )
+                            .test_id("send-to-browser"),
+                        ),
                 ),
         ))
         .child(when(sent_any, move || progress_bar(group)))
@@ -1830,6 +1842,12 @@ pub fn code_page() -> impl IntoElement {
         if value.is_empty() {
             return;
         }
+        // A sender's invitation (it shows one for whoever takes its
+        // files): this device takes them, nothing to choose.
+        if sender_invitation(value).is_some() {
+            take(value);
+            return;
+        }
         let target = if dexdrop_core::invitation::is_invitation(value) {
             Target::Invitation(value.to_owned())
         } else if dexdrop_core::invitation::normalize_code(value).is_some() {
@@ -1884,24 +1902,54 @@ pub fn code_page() -> impl IntoElement {
                         move || {
                             ui::icon_btn(Icon::Camera, "Scan QR", Variant::Secondary)
                                 .test_id("scan-qr")
-                                .on_press(move || scan_qr(entry))
+                                .on_press(move || scan_qr(move |text| entry.set(text)))
                         },
                     ))
                     .child(
                         ui::icon_btn(Icon::Qr, "QR picture", Variant::Secondary)
-                            .on_press(move || read_qr_picture(entry)),
+                            .on_press(move || read_qr_picture(move |text| entry.set(text))),
                     ),
             )
             .child(
                 ui::icon_btn(Icon::Paperplane, "Send", Variant::Primary)
+                    .test_id("code-send")
                     .self_stretch()
                     .disabled(move || {
-                        !selection().with(|s| !s.paths.is_empty())
-                            || entry.with(|e| e.trim().is_empty())
+                        entry.with(|e| e.trim().is_empty())
+                            || (!selection().with(|s| !s.paths.is_empty())
+                                && entry.with(|e| sender_invitation(e.trim()).is_none()))
                     })
                     .on_press(submit),
             ),
     )
+}
+
+/// The sending device's name, if `text` is a sender's invitation (one that
+/// waits for whoever takes its files: `for_browser`, ADR-011 phase 5).
+pub fn sender_invitation(text: &str) -> Option<String> {
+    let inv = dexdrop_core::invitation::Invitation::decode(text.trim(), unix_now()).ok()?;
+    inv.for_browser.then_some(inv.name)
+}
+
+/// Takes what a sender's invitation offers: this device dials it (joining
+/// the network it hosts if need be) and its offer arrives as a request.
+/// Anything else says what to do instead.
+pub fn take(text: &str) {
+    let text = text.trim();
+    match sender_invitation(text) {
+        Some(name) => {
+            bridge::send(Command::Take(text.to_owned()));
+            toast(NoticeKind::Info, format!("Connecting to {name}…"));
+        }
+        None if dexdrop_core::invitation::is_invitation(text) => toast(
+            NoticeKind::Error,
+            "That invitation is for sending to that device: choose files in Send.",
+        ),
+        None => toast(
+            NoticeKind::Error,
+            "That is not an invitation. Copy the one the sending device shows.",
+        ),
+    }
 }
 
 /// The invitation in a picture's QR code, read off the UI thread.
@@ -1915,12 +1963,12 @@ async fn decode_qr(
 /// `nsh-extra`'s `camera`): the user takes a photo of it, which is read as
 /// a picture is (FR-025) and not kept. The photo comes scaled to 2048 px,
 /// where QR modules stay several pixels wide.
-fn scan_qr(entry: Signal<String>) {
+pub fn scan_qr(then: impl FnOnce(String) + 'static) {
     let mut request = nsh_extra::camera::PhotoRequest::default();
     request.max_dimension = Some(nsh_core::geometry::DevicePixels(2048));
     spawn(async move {
         match nsh_extra::camera::take_photo(request).await {
-            Ok(Some(photo)) => apply_qr(entry, decode_qr(photo.data.bytes().to_vec()).await),
+            Ok(Some(photo)) => apply_qr(then, decode_qr(photo.data.bytes().to_vec()).await),
             Ok(None) => {}
             Err(err) if err.code.as_deref() == Some(nsh_extra::camera::DENIED) => toast(
                 NoticeKind::Error,
@@ -1935,7 +1983,7 @@ fn scan_qr(entry: Signal<String>) {
 }
 
 /// Reads a QR invitation from a screenshot or photo (FR-025).
-fn read_qr_picture(entry: Signal<String>) {
+pub fn read_qr_picture(then: impl FnOnce(String) + 'static) {
     if desktop_platform() {
         let picked = pick_paths(
             OpenDialog::files()
@@ -1957,7 +2005,7 @@ fn read_qr_picture(entry: Signal<String>) {
                 toast(NoticeKind::Error, "Could not open the picture.");
                 return;
             };
-            apply_qr(entry, decode_qr(bytes).await);
+            apply_qr(then, decode_qr(bytes).await);
         });
     } else {
         let picked = pick_images(nsh_core::picker::PickRequest::new(false, 1));
@@ -1966,19 +2014,19 @@ fn read_qr_picture(entry: Signal<String>) {
                 return;
             };
             let bytes = file.data.bytes().to_vec();
-            apply_qr(entry, decode_qr(bytes).await);
+            apply_qr(then, decode_qr(bytes).await);
         });
     }
 }
 
 fn apply_qr(
-    entry: Signal<String>,
+    then: impl FnOnce(String),
     read: Option<Result<String, dexdrop_core::invitation::InviteError>>,
 ) {
     match read {
         Some(Ok(text)) => {
-            entry.set(text);
             toast(NoticeKind::Success, "Invitation read.");
+            then(text);
         }
         Some(Err(err)) => toast(NoticeKind::Error, err.to_string()),
         None => {}

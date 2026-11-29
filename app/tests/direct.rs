@@ -46,8 +46,10 @@ fn shows(app: &mut Headless, part: &str) -> bool {
 }
 
 /// Receive offers a direct link where the device can host one: it starts,
-/// says it is on and on which band, and stops when asked. Pictures of it
-/// off and on go to `DEXDROP_SHOTS` (default `target/shots/direct`).
+/// says it is on and on which band, and stops when asked; so does the page
+/// of a transfer that shows an invitation (the sender hosts, phase 5), whose
+/// invitation then carries the network. Pictures go to `DEXDROP_SHOTS`
+/// (default `target/shots/direct`).
 #[test]
 fn receive_starts_and_stops_a_direct_link() {
     let out = std::env::var_os("DEXDROP_SHOTS")
@@ -77,4 +79,44 @@ fn receive_starts_and_stops_a_direct_link() {
     app.wait_for_within("id:direct-link", Duration::from_secs(10))
         .unwrap();
     assert!(app.screen().id("id:direct-link-on").is_err());
+
+    // Phase 5, the sender's side: a phone that shows an invitation (Send ›
+    // Show an invitation) hosts the direct link from that page, and its
+    // invitation then carries the network for the receiver to join.
+    app.press_key("escape").unwrap();
+    app.wait_for_within("id:send", Duration::from_secs(10))
+        .unwrap();
+    app.press("id:send").unwrap();
+    let file = _dir.path().join("trip.jpg");
+    std::fs::write(&file, b"a photo").unwrap();
+    app.on_pick_paths(vec![file]).unwrap();
+    app.press("id:pick-files").unwrap();
+    app.wait_for_within("id:next", Duration::from_secs(5))
+        .unwrap();
+    app.press("id:next").unwrap();
+    app.wait_for_within("id:send-to-browser", Duration::from_secs(10))
+        .unwrap();
+    app.press("id:send-to-browser").unwrap();
+    app.wait_for_within("id:browser-invitation", Duration::from_secs(10))
+        .unwrap();
+    let carried = |app: &mut Headless| {
+        app.press("id:copy-browser-invitation").unwrap();
+        let text = app.screen().clipboard().expect("copied").to_owned();
+        let inv = dexdrop_core::invitation::Invitation::decode(&text, 0).unwrap();
+        assert!(inv.for_browser);
+        inv.direct
+    };
+    assert!(carried(&mut app).is_none());
+    app.press("id:direct-link").unwrap();
+    app.wait_for_within("id:direct-link-on", Duration::from_secs(10))
+        .unwrap();
+    // The page shows the new invitation once the engine has it.
+    app.wait_for_within("id:browser-invitation", Duration::from_secs(10))
+        .unwrap();
+    let hint = carried(&mut app).expect("the invitation carries the network");
+    assert!(hint.is_valid());
+    camera.shoot(&mut app, &out, "send-direct-on");
+    app.press("id:cancel-browser").unwrap();
+    app.wait_for_gone("id:browser-invitation", Duration::from_secs(10))
+        .unwrap();
 }

@@ -209,8 +209,9 @@ async fn a_spent_invitation_is_refused() {
     assert_eq!(sent, Sent::Declined(RejectReason::InvitationInvalid));
 }
 
-/// The device's invitation for a browser to receive with: its transfer to
-/// a browser shows it once the device knows its relay.
+/// The device's invitation for a browser to receive with: its waiting
+/// transfer shows one at once (for devices nearby), then one with its relay
+/// once known, which a browser needs.
 async fn browser_invitation(
     desk: &mut Device,
     paths: Vec<std::path::PathBuf>,
@@ -222,7 +223,14 @@ async fn browser_invitation(
     });
     let (id, text) = desk
         .wait("the browser's invitation", |e| match e {
-            Event::Transfer(t) => t.browser_invitation.clone().map(|text| (t.id, text)),
+            Event::Transfer(t) => t
+                .browser_invitation
+                .clone()
+                .filter(|text| {
+                    Invitation::decode(text, 0)
+                        .is_ok_and(|inv| inv.remote.is_some_and(|r| r.relay.is_some()))
+                })
+                .map(|text| (t.id, text)),
             _ => None,
         })
         .await;

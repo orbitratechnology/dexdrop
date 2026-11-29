@@ -1,9 +1,12 @@
-//! Sending to a browser (ADR-012, phase 7c). A page cannot be dialed, so a
-//! transfer to a browser waits for one to dial this device: its invitation
-//! (`for_browser`) carries a token, and the browser that opens it connects
-//! on `remote::WEB_ALPN` with that token in its Hello. The device's
-//! incoming side sees the token is a waiting transfer's and hands it the
-//! stream; the transfer then offers its files as to any device.
+//! Transfers that wait to be dialed (ADR-012 phase 7c, ADR-011 phase 5).
+//! A page cannot be dialed, and a device that cannot host a network cannot
+//! be reached on one another device hosts: so a transfer can wait for the
+//! receiver to dial it. Its invitation (`for_browser`: whoever opens it
+//! receives) carries a token; a browser connects on `remote::WEB_ALPN`, a
+//! device as to any device (the local network, the direct link this device
+//! hosts, or the internet), with that token in its Hello. The incoming
+//! side sees the token is a waiting transfer's and hands it the stream; the
+//! transfer then offers its files as to any device.
 
 use std::{collections::HashMap, sync::Mutex};
 
@@ -21,20 +24,25 @@ pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 pub(crate) type BoxIo = Box<dyn Io>;
 
-/// A browser that opened a waiting transfer's invitation.
+/// A browser or device that opened a waiting transfer's invitation.
 pub(crate) struct Arrived {
     pub stream: BoxIo,
     pub session: PeerSession,
     pub hello: Hello,
-    pub conn: iroh::endpoint::Connection,
+    /// Over the internet: the connection, to follow its route.
+    pub conn: Option<iroh::endpoint::Connection>,
+    /// Nearby: the address it came from.
+    pub addr: Option<std::net::SocketAddr>,
+    /// It came over the network this device hosts (the direct link).
+    pub direct: bool,
 }
 
-/// The transfers waiting for a browser, by their invitation's token.
+/// The transfers waiting to be dialed, by their invitation's token.
 #[derive(Default)]
 pub(crate) struct Waiting(Mutex<HashMap<[u8; 16], oneshot::Sender<Arrived>>>);
 
 impl Waiting {
-    /// Waits for the browser with `token`; dropping what it returns stops
+    /// Waits for whoever brings `token`; dropping what it returns stops
     /// waiting.
     pub fn wait(&self, token: [u8; 16]) -> oneshot::Receiver<Arrived> {
         let (tx, rx) = oneshot::channel();

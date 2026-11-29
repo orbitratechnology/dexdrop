@@ -677,6 +677,15 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
   Configuration entitlement, added to device packages only (the simulator
   refuses an ad hoc app with it; docs/PACKAGING.md).
 
+- **The sender hosts too** (phase 5): a device that cannot host (an
+  iPhone, a Mac) still receives from one that can. The sender shows an
+  invitation for whoever takes its files (the transfer that waits to be
+  dialed, ADR-012's for browsers), which carries the network it hosts; the
+  receiver takes it (`Command::Take`), joins the network and dials the
+  sender with the invitation's token, and the waiting transfer takes the
+  connection. One invitation serves browsers and devices; the engine shows
+  a new one when this device's relay, addresses or hosted network change.
+
 ## ADR-012: Browsers send and receive through Iroh's relay, without the inner TLS
 
 Status: accepted (phases 7a to 7c: devices accept browsers, the web

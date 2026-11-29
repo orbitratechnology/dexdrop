@@ -57,10 +57,16 @@ fn a_device_sends_to_a_browser_with_the_invitation_it_shows() {
         .unwrap();
     app.press("id:send-to-browser").unwrap();
 
-    // Once the device knows its relay, the invitation to open.
+    // The invitation at once, for devices; once the device knows its
+    // relay, one a browser can open too, which the page says.
     app.wait_for_within("id:browser-invitation", Duration::from_secs(30))
         .unwrap();
-    assert!(app.shows("Waiting for a browser…"));
+    app.wait_for_within(
+        "text:/In a browser, open the link/",
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert!(app.shows("Waiting for it to be opened…"));
     // A picture of it: `DEXDROP_SHOTS`, else `target/shots/browser`.
     let out = std::env::var_os("DEXDROP_SHOTS")
         .map(std::path::PathBuf::from)

@@ -177,9 +177,12 @@ pub fn page(id: Option<TransferId>) -> impl IntoElement {
     }))
 }
 
-/// One transfer: to a browser that has not opened it yet, its invitation;
-/// else its progress.
+/// One transfer: one that waits to be dialed and was not opened yet, its
+/// invitation; else its progress.
 fn one(id: TransferId) -> impl IntoElement {
+    // A direct link started here ends when the page goes (the engine keeps
+    // it while a transfer runs over it).
+    cleanup(|| bridge::send(Command::StopDirectLink));
     let invitation = computed(move || find(Some(id)).and_then(|t| t.browser_invitation));
     dynamic(move || match invitation.get() {
         Some(text) => browser_invitation(id, text).into_element(),
@@ -187,33 +190,52 @@ fn one(id: TransferId) -> impl IntoElement {
     })
 }
 
-/// Sending to a browser (ADR-012): the invitation to open in DexDrop's web
-/// page, copied or scanned, until a browser opens it.
+/// What to do with a waiting transfer's invitation: on a device, take it
+/// on Receive; in a browser, open its link (only when it carries this
+/// device's relay, which a browser needs).
+pub fn invitation_help(for_browser_too: bool) -> String {
+    let device = "On the other device, open DexDrop's Receive and scan this code or paste the \
+                  invitation.";
+    if for_browser_too {
+        format!(
+            "{device} In a browser, open the link, or scan the code with a phone's camera ({}). \
+             It works once, for 10 minutes; both screens then show the same number.",
+            dexdrop_core::invitation::WEB_PAGE
+                .trim_start_matches("https://")
+                .trim_end_matches('/')
+        )
+    } else {
+        format!("{device} It works once, for 10 minutes; both screens then show the same number.")
+    }
+}
+
+/// A transfer that waits to be dialed (ADR-012, ADR-011 phase 5): the
+/// invitation a device takes on Receive or a browser opens on DexDrop's
+/// web page, copied or scanned, until one does. Not on the same Wi-Fi as
+/// the other device, this one can host a direct link, which the invitation
+/// then carries.
 fn browser_invitation(id: TransferId, text: String) -> impl IntoElement {
     let link = dexdrop_core::invitation::link(&text);
-    // A phone's camera opens the page from the code.
+    // A phone's camera opens the page from the code; the apps read the
+    // invitation in it.
     let qr = dexdrop_core::invitation::qr_matrix(&link);
     let copied = text.clone();
+    let for_browser_too = dexdrop_core::invitation::Invitation::decode(&text, 0)
+        .is_ok_and(|inv| inv.remote.is_some_and(|r| r.relay.is_some()));
     view()
         .items_center()
         .gap(px(space::L))
         .pt(px(space::L))
-        .child(ui::soft_glyph(Icon::Globe, Tone::Accent, 48.0))
+        .child(ui::soft_glyph(Icon::Qr, Tone::Accent, 48.0))
         .child(
-            ui::title("Open it in a browser")
+            ui::title("Open it on the other side")
                 .test_id("browser-invitation")
                 .text_center(),
         )
         .child(
-            muted(format!(
-                "Open the link in any browser, or scan the code with a phone's camera. It works \
-                 once, for 10 minutes. Both screens then show the same number. ({})",
-                dexdrop_core::invitation::WEB_PAGE
-                    .trim_start_matches("https://")
-                    .trim_end_matches('/')
-            ))
-            .text_center()
-            .w_full(),
+            muted(invitation_help(for_browser_too))
+                .text_center()
+                .w_full(),
         )
         .child(
             view()
@@ -221,22 +243,33 @@ fn browser_invitation(id: TransferId, text: String) -> impl IntoElement {
                 .flex_wrap()
                 .justify_center()
                 .gap(px(space::S))
-                .child(
+                // The link only once a browser can open it (with this
+                // device's relay); the invitation is then the second way.
+                .child(for_browser_too.then(|| {
                     ui::icon_btn(Icon::Link, "Copy link", Variant::Primary)
                         .test_id("copy-browser-link")
-                        .on_press(move || crate::state::copy(link.clone(), "Link copied.")),
-                )
+                        .on_press(move || crate::state::copy(link.clone(), "Link copied."))
+                }))
                 .child(
-                    ui::icon_btn(Icon::Copy, "Copy invitation", Variant::Secondary)
-                        .test_id("copy-browser-invitation")
-                        .on_press(move || crate::state::copy(copied.clone(), "Invitation copied.")),
+                    ui::icon_btn(
+                        Icon::Copy,
+                        "Copy invitation",
+                        if for_browser_too {
+                            Variant::Secondary
+                        } else {
+                            Variant::Primary
+                        },
+                    )
+                    .test_id("copy-browser-invitation")
+                    .on_press(move || crate::state::copy(copied.clone(), "Invitation copied.")),
                 ),
         )
+        .child(crate::pages::receive::direct_link())
         .child(match qr {
             Some((width, modules)) => ui::qr(width, modules, 188.0).into_element(),
             None => view().into_element(),
         })
-        .child(muted("Waiting for a browser…").test_id("browser-waiting"))
+        .child(muted("Waiting for it to be opened…").test_id("browser-waiting"))
         .child(
             ui::btn("Cancel", Variant::Plain)
                 .test_id("cancel-browser")
