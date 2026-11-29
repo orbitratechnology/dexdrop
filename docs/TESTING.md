@@ -109,7 +109,7 @@ kebab-case:
 | `scan-qr` | the code page's "Scan QR" (phones with a camera) |
 | `library`, `library-search`, `library-sort`, `select-all`, `library-summary`, `library-add`, `allow-media` | the media browser (ADR-009): the page, its search and order, Select all, the count and size at the foot, Add, the permission card's button |
 | `pause-all`, `resume-all` | a group's progress |
-| `copy-invitation` | Receive |
+| `copy-invitation`, `copy-link` | Receive: Copy invitation (the text), Copy browser link (the web page's link to it) |
 | `pick-text`, `text-entry`, `paste-text`, `add-text` | Send's Text choice (a link on phones) and its page: the field, Paste, Add to send |
 | `copy-text` | A finished incoming transfer of one text file: Copy text |
 | `system-settings`, `open-settings` | Settings › System settings; Open Settings beside a refused permission (Home, the media browser) |
@@ -121,7 +121,7 @@ kebab-case:
 | `web-title`, `web-invitation`, `web-invitation-error`, `web-device`, `web-paste` | the browser's page: its heading, the invitation field, what is wrong with it, the device it names, Paste |
 | `web-choose`, `web-remove-<n>`, `web-text`, `web-text-entry`, `web-add-text`, `web-send` | the browser's page: Choose files, a file's remove button, Write text, its field and Add the text, Send |
 | `web-receive`, `web-receiving`, `web-received`, `web-save-<n>`, `web-save-all` | the browser's page receiving: Receive, the progress, what arrived, a file's Save, Save all |
-| `send-to-browser`, `browser-invitation`, `copy-browser-invitation`, `browser-waiting`, `cancel-browser` | Send's devices: "A browser"; the transfer page while no browser opened it: its heading, Copy invitation, waiting, Cancel |
+| `send-to-browser`, `browser-invitation`, `copy-browser-link`, `copy-browser-invitation`, `browser-waiting`, `cancel-browser` | Send's devices: "A browser"; the transfer page while no browser opened it: its heading, Copy invitation, waiting, Cancel |
 | `web-connecting`, `web-sas`, `web-waiting`, `web-sending`, `web-cancel`, `web-done`, `web-failed`, `web-again` | the browser's page while sending: reaching the device, the verification number, waiting for it to accept, the progress, Cancel, sent, not sent, Send more / Back |
 | `slow-link` | the transfer page's slow-Wi-Fi hint |
 | `sidebar-brand`, `narrow-bar`, `sidebar-bar`, `page-bar` | the sidebar's name; the desktops' own title bar (narrow window; over the sidebar and the pages) |

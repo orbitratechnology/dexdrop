@@ -126,6 +126,20 @@ fn receive_shows_a_code_and_closes_it() {
     app.wait_for_within("label:QR code invitation", Duration::from_secs(10))
         .unwrap();
     app.wait_for("id:copy-invitation").unwrap();
+    // The browser link: the web page's address, the invitation after `#`.
+    app.press("id:copy-link").unwrap();
+    let link = app.screen().clipboard().expect("copied").to_owned();
+    assert!(
+        link.starts_with(dexdrop_core::invitation::WEB_PAGE) && link.contains("#DEXDROP1:"),
+        "{link}"
+    );
+    assert!(dexdrop_core::invitation::Invitation::decode(&link, 0).is_ok());
+    // Escape takes the "Link copied." toast first.
+    app.wait_for_within("Link copied.", Duration::from_secs(5))
+        .unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("Link copied.", Duration::from_secs(5))
+        .unwrap();
     // No direct link without one (tests/direct.rs has one).
     assert!(app.screen().id("id:direct-link").is_err());
     app.press_key("escape").unwrap();

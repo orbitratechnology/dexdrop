@@ -1,5 +1,9 @@
 # DexDrop's web page on Vercel
 
+Live at https://dexdrop.vercel.app/, the address the apps' links use
+(`dexdrop_core::invitation::WEB_PAGE`; another site: `DEXDROP_WEB_URL` at
+build time).
+
 `nsh package app --target web` writes a static site (`DexDrop/`); CI's
 `dexdrop-web` artifact holds it with this `vercel.json` beside
 `index.html`, ready to deploy as it is:

@@ -190,7 +190,9 @@ fn one(id: TransferId) -> impl IntoElement {
 /// Sending to a browser (ADR-012): the invitation to open in DexDrop's web
 /// page, copied or scanned, until a browser opens it.
 fn browser_invitation(id: TransferId, text: String) -> impl IntoElement {
-    let qr = dexdrop_core::invitation::qr_matrix(&text);
+    let link = dexdrop_core::invitation::link(&text);
+    // A phone's camera opens the page from the code.
+    let qr = dexdrop_core::invitation::qr_matrix(&link);
     let copied = text.clone();
     view()
         .items_center()
@@ -203,17 +205,32 @@ fn browser_invitation(id: TransferId, text: String) -> impl IntoElement {
                 .text_center(),
         )
         .child(
-            muted(
-                "On DexDrop's web page, in any browser, paste this invitation or scan the code. \
-                 It works once, for 10 minutes. Both screens then show the same number.",
-            )
+            muted(format!(
+                "Open the link in any browser, or scan the code with a phone's camera. It works \
+                 once, for 10 minutes. Both screens then show the same number. ({})",
+                dexdrop_core::invitation::WEB_PAGE
+                    .trim_start_matches("https://")
+                    .trim_end_matches('/')
+            ))
             .text_center()
             .w_full(),
         )
         .child(
-            ui::icon_btn(Icon::Copy, "Copy invitation", Variant::Primary)
-                .test_id("copy-browser-invitation")
-                .on_press(move || crate::state::copy(copied.clone(), "Invitation copied.")),
+            view()
+                .flex_row()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(space::S))
+                .child(
+                    ui::icon_btn(Icon::Link, "Copy link", Variant::Primary)
+                        .test_id("copy-browser-link")
+                        .on_press(move || crate::state::copy(link.clone(), "Link copied.")),
+                )
+                .child(
+                    ui::icon_btn(Icon::Copy, "Copy invitation", Variant::Secondary)
+                        .test_id("copy-browser-invitation")
+                        .on_press(move || crate::state::copy(copied.clone(), "Invitation copied.")),
+                ),
         )
         .child(match qr {
             Some((width, modules)) => ui::qr(width, modules, 188.0).into_element(),

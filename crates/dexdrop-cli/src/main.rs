@@ -287,6 +287,7 @@ async fn receive(
                     .is_ok_and(|i| i.remote.is_some_and(|r| r.relay.is_some()))
                 {
                     println!("  A browser can use it too.");
+                    println!("  Browser link: {}", invitation::link(&inv.text));
                 }
             }
             Event::Request(r) => {
@@ -364,7 +365,7 @@ async fn resolve_target(
         let text = invitation::read_qr_image(&bytes).map_err(|e| anyhow::anyhow!(e))?;
         return Ok(Target::Invitation(text));
     }
-    if to.to_ascii_uppercase().starts_with(invitation::PREFIX) {
+    if invitation::is_invitation(to) {
         return Ok(Target::Invitation(to.to_owned()));
     }
     if to.eq_ignore_ascii_case("browser") {
@@ -453,6 +454,7 @@ async fn send(state: PathBuf, to: String, paths: Vec<PathBuf>) -> Result<()> {
                     println!(
                         "Open this invitation on DexDrop's web page (valid 10 minutes, once):\n  {text}"
                     );
+                    println!("  Or this link in any browser: {}", invitation::link(text));
                 }
                 if let Some(sas) = &t.sas
                     && announced.insert(t.id)

@@ -148,15 +148,32 @@ fn code_card() -> impl IntoElement {
                 // The link first: on a short phone the QR code may need a
                 // scroll, the button should not.
                 let text = inv.text.clone();
+                let link = dexdrop_core::invitation::link(&inv.text);
                 view()
                     .items_center()
                     .gap(px(space::M))
                     .child(
-                        ui::icon_btn(Icon::Link, "Copy invitation", Variant::Plain)
-                            .test_id("copy-invitation")
-                            .on_press(move || {
-                                crate::state::copy(text.clone(), "Invitation copied.");
-                            }),
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap(px(space::S))
+                            .child(
+                                ui::icon_btn(Icon::Link, "Copy invitation", Variant::Plain)
+                                    .test_id("copy-invitation")
+                                    .on_press(move || {
+                                        crate::state::copy(text.clone(), "Invitation copied.");
+                                    }),
+                            )
+                            // For a browser: the web page opens with it
+                            // filled in, and sends to this device.
+                            .child(
+                                ui::icon_btn(Icon::Globe, "Copy browser link", Variant::Plain)
+                                    .test_id("copy-link")
+                                    .on_press(move || {
+                                        crate::state::copy(link.clone(), "Link copied.");
+                                    }),
+                            ),
                     )
                     .child(ui::qr(inv.qr_width, inv.qr_modules.clone(), 188.0))
             })

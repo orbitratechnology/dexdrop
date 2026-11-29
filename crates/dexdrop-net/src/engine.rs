@@ -1463,7 +1463,11 @@ impl Actor {
             });
         }
         let text = inv.encode();
-        let (qr_width, qr_modules) = invitation::qr_matrix(&text).unwrap_or((0, Vec::new()));
+        // The QR code is the web page's link to it: the apps read the
+        // invitation in it, and a phone's camera opens the page, which
+        // sends to this device from a browser.
+        let (qr_width, qr_modules) =
+            invitation::qr_matrix(&invitation::link(&text)).unwrap_or((0, Vec::new()));
         self.emit(Event::Invitation(InvitationView {
             text,
             qr_width,

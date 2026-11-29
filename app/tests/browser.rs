@@ -69,8 +69,16 @@ fn a_device_sends_to_a_browser_with_the_invitation_it_shows() {
         });
     std::fs::create_dir_all(&out).unwrap();
     camera.shoot(&mut app, &out, "send-to-browser");
+    // The link: the web page with the invitation after `#`.
+    app.press("id:copy-browser-link").unwrap();
+    let link = app.screen().clipboard().expect("copied").to_owned();
+    assert!(
+        link.starts_with(dexdrop_core::invitation::WEB_PAGE),
+        "{link}"
+    );
     app.press("id:copy-browser-invitation").unwrap();
     let text = app.screen().clipboard().expect("copied").to_owned();
+    assert!(link.ends_with(&text));
     let inv = dexdrop_core::invitation::Invitation::decode(&text, 0).unwrap();
     assert!(inv.for_browser);
     assert_eq!(inv.name, "Desk");

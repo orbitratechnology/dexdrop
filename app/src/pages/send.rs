@@ -1824,10 +1824,7 @@ pub fn code_page() -> impl IntoElement {
         if value.is_empty() {
             return;
         }
-        let target = if value
-            .to_ascii_uppercase()
-            .starts_with(dexdrop_core::invitation::PREFIX)
-        {
+        let target = if dexdrop_core::invitation::is_invitation(value) {
             Target::Invitation(value.to_owned())
         } else if dexdrop_core::invitation::normalize_code(value).is_some() {
             Target::Code(value.to_owned())

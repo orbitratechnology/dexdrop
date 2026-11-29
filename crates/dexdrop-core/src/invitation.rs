@@ -29,6 +29,35 @@ pub const MAX_CODE_FAILURES: u32 = 5;
 /// The text prefix of encoded invitations (QR alphanumeric-friendly).
 pub const PREFIX: &str = "DEXDROP1:";
 
+/// DexDrop's web page (ADR-012), where a link to an invitation opens:
+/// `DEXDROP_WEB_URL` at build time, else the project's site.
+pub const WEB_PAGE: &str = match option_env!("DEXDROP_WEB_URL") {
+    Some(url) => url,
+    None => "https://dexdrop.vercel.app/",
+};
+
+/// A link to `text` (an encoded invitation) on DexDrop's web page: a
+/// browser that opens it has the invitation filled in; the apps read it as
+/// the invitation itself. The invitation stays after `#`, which browsers
+/// never send to the site.
+pub fn link(text: &str) -> String {
+    format!("{WEB_PAGE}#{text}")
+}
+
+/// Whether `text` is an invitation, as text or as a link to one.
+pub fn is_invitation(text: &str) -> bool {
+    invitation_text(text)
+        .to_ascii_uppercase()
+        .starts_with(PREFIX)
+}
+
+/// The invitation in `text`: after the `#` of a link, else all of it.
+fn invitation_text(text: &str) -> &str {
+    let text = text.trim();
+    text.rsplit_once('#')
+        .map_or(text, |(_, after)| after.trim())
+}
+
 /// Crockford base32 alphabet: no I, L, O or U.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Characters in a short code.
@@ -175,7 +204,7 @@ impl Invitation {
     /// Decodes invitation text, case- and whitespace-insensitively, and
     /// checks that it has not expired.
     pub fn decode(text: &str, now: u64) -> Result<Self, InviteError> {
-        let cleaned: String = text
+        let cleaned: String = invitation_text(text)
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect::<String>()
@@ -439,7 +468,7 @@ pub fn read_qr_image(bytes: &[u8]) -> Result<String, InviteError> {
     let mut found_other = false;
     for grid in prepared.detect_grids() {
         if let Ok((_, text)) = grid.decode() {
-            if text.trim().to_ascii_uppercase().starts_with(PREFIX) {
+            if is_invitation(&text) {
                 return Ok(text.trim().to_owned());
             }
             found_other = true;
@@ -590,6 +619,22 @@ mod tests {
         let bytes = postcard::to_stdvec(&for_browser).unwrap();
         let read: InvitationV2 = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(Invitation::from(read), with_link);
+    }
+
+    /// A link to the web page carries the invitation after `#`: the apps
+    /// read it as the invitation, and say what is one.
+    #[test]
+    fn a_link_reads_as_its_invitation() {
+        let inv = sample(u64::MAX / 2);
+        let text = inv.encode();
+        let link = link(&text);
+        assert!(link.starts_with(WEB_PAGE) && link.ends_with(&text));
+        assert_eq!(Invitation::decode(&link, 0).unwrap(), inv);
+        assert!(is_invitation(&link));
+        assert!(is_invitation(&text));
+        assert!(is_invitation(&text.to_ascii_lowercase()));
+        assert!(!is_invitation("https://dexdrop.vercel.app/#about"));
+        assert!(!is_invitation("K7P2-QX9M"));
     }
 
     #[test]
