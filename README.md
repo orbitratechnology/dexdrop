@@ -85,10 +85,17 @@ docs/                   architecture, protocol and status
 
 ## Building
 
-Requirements: Rust (stable, 1.97+, which NSH 0.7.x needs) and, for the app, NSH `v0.7.1`:
+Requirements: Rust (stable, 1.97+, which NSH 0.7.x needs) and, for the app, NSH `v0.7.2`:
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.7.1 sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.7.2 sh
+```
+
+On Windows: Git, Rust from https://rustup.rs (it offers Visual Studio's C++
+build tools, which Rust needs there), then NSH in PowerShell:
+
+```powershell
+$env:NSH_VERSION = "v0.7.2"; irm https://nsh.dev/install.ps1 | iex
 ```
 
 Linux additionally needs GTK 4.14+ and clang to build and test; packaging
