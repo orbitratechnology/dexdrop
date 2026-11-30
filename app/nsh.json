@@ -42,7 +42,8 @@
     {
       "name": "File",
       "mimeTypes": [
-        "*/*"
+        "*/*",
+        "application/octet-stream"
       ],
       "contentTypes": [
         "public.data"

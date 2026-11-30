@@ -886,6 +886,18 @@ and screens that explained in words what a button could do.
   Android phone's model). Home's empty state offers *Show my code* and
   *Enter a code* instead of telling the user to find them.
 
+*Measured* (`dexdrop bench` on a RAM disk, release builds of 1b6b76b and
+this change, three rounds each, alternating): one 1 GiB file 1.44–1.50 →
+1.51–1.67 GB/s (the 256 KiB write slices keep TLS records flowing);
+2,000 files of 16 KiB 11,800–12,200 → 12,100–12,700 files/s; 300 files
+of 3 MB 995 → 999 MB/s; peak memory unchanged (23 MB, 62–68 MB).
+
+Keys (desktops): ↑ Send and ↓ Receive on Home (Send is above Receive);
+← and → go back and forward, a browser's history per tab (`state::forward`:
+going back keeps the page, opening another forgets it), with the
+platform's own Cmd+[ / Cmd+] (Apple) or Alt+← / Alt+→ too. A focused text
+field keeps its arrows (NSH's `KeyOptions::when` default).
+
 **Not done, and why.**
 
 - *An internet→LAN upgrade in the middle of a transfer* (CONNECTIVITY

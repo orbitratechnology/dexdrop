@@ -61,12 +61,12 @@ carries. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#measured-performance).
 
 | Where | Keys |
 |---|---|
-| Home | `S` or `←` Send, `R` or `→` Receive |
+| Home | `S` or `↑` Send, `R` or `↓` Receive |
 | Send | `Return` on to the devices (or to the device picked); `⌘/Ctrl+O` choose files, `⌘/Ctrl+Shift+O` a folder |
 | Choose device | `↑` `↓` move, `Return` send to it, `A` send to all nearby |
 | A request | `Return` accept, `Esc` decline |
 | A transfer | `Space` pause or resume, `O` open what came in |
-| Anywhere | `⌘/Ctrl+1` `2` `3` Share, History, Settings; `Esc` back |
+| Anywhere | `⌘/Ctrl+1` `2` `3` Share, History, Settings; `Esc` or `←` back, `→` forward again (also `⌘[` / `⌘]` on a Mac, `Alt+←` / `Alt+→` on Windows and Linux); a focused text field keeps its own arrows |
 
 Hold (or right-click) a past transfer to remove it from History, or a
 device under *Your devices* to forget it; both ask first.

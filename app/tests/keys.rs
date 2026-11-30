@@ -67,8 +67,9 @@ fn start_on(os: Os, platform: &'static str) -> (Headless, tempfile::TempDir) {
     (app, dir)
 }
 
-/// On Home, S (or ←) opens Send and R (or →) opens Receive; Escape goes
-/// back.
+/// On Home, S (or ↑) opens Send and R (or ↓) opens Receive; Escape and ←
+/// go back, → forward again, and the platform's Cmd+[ / Cmd+] (a Mac here;
+/// Alt+← / Alt+→ elsewhere) do the same.
 #[test]
 fn keys_open_send_and_receive() {
     let (mut app, _dir) = start();
@@ -77,13 +78,32 @@ fn keys_open_send_and_receive() {
         .unwrap();
     app.press_key("escape").unwrap();
     app.wait_for("id:receive").unwrap();
+    app.press_key("down").unwrap();
+    app.wait_for_within("text:Ready to receive", Duration::from_secs(5))
+        .unwrap();
+    app.press_key("left").unwrap();
+    app.wait_for_gone("text:Ready to receive", Duration::from_secs(5))
+        .unwrap();
+    // Forward opens Receive again; going on clears it.
     app.press_key("right").unwrap();
     app.wait_for_within("text:Ready to receive", Duration::from_secs(5))
         .unwrap();
+    app.press_key("mod+[").unwrap();
+    app.wait_for_gone("text:Ready to receive", Duration::from_secs(5))
+        .unwrap();
+    app.press_key("mod+]").unwrap();
+    app.wait_for_within("text:Ready to receive", Duration::from_secs(5))
+        .unwrap();
     app.press_key("escape").unwrap();
-    app.press_key("left").unwrap();
+    app.press_key("up").unwrap();
     app.wait_for_within("id:pick-files", Duration::from_secs(5))
         .unwrap();
+    app.press_key("right").unwrap();
+    app.settle();
+    assert!(
+        app.screen().matches("id:pick-files").unwrap(),
+        "opening Send forgot Receive"
+    );
 }
 
 /// A past transfer's context menu (right-clicked here; held on a phone)

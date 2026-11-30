@@ -32,19 +32,20 @@ fn shortcuts() {
     on_key("mod+2", |_| set_tab(Tab::History));
     on_key("mod+3", |_| set_tab(Tab::Settings));
     on_key("mod+,", |_| set_tab(Tab::Settings));
-    // Home: S or ← for Send, R or → for Receive (where the buttons are).
+    // Home: S or ↑ for Send, R or ↓ for Receive (Send above Receive in
+    // reading order); ← and → go back and forward everywhere.
     let home = || {
         crate::state::showing(Tab::Share, |r| *r == Route::Root)
             && sheet().with_untracked(|s| *s == Sheet::None)
     };
-    for key in ["s", "left"] {
+    for key in ["s", "up"] {
         on_key(key, move |_| {
             if home() {
                 crate::state::push(Route::Send)
             }
         });
     }
-    for key in ["r", "right"] {
+    for key in ["r", "down"] {
         on_key(key, move |_| {
             if home() {
                 crate::state::push(Route::Receive)
@@ -218,11 +219,27 @@ fn nothing_over_the_page() -> bool {
         && crate::state::toasts_showing().get().0 == 0
 }
 
-/// Escape goes back while nothing is over the page. Escape has one owner:
-/// this binding exists only then, so the request's sheet, a dialog or the
-/// toasts (newest first) take it while they show.
+/// Escape and ← go back, → goes forward again, while nothing is over the
+/// page; the platform's own keys too (Cmd+[ and Cmd+] on Apple's, Alt+←
+/// and Alt+→ elsewhere, as browsers and file managers take them). The
+/// keys have one owner: these bindings exist only then, so the request's
+/// sheet, a dialog or the toasts (newest first) take them while they show,
+/// and a focused text field keeps its arrows (NSH's default `when`).
 fn escape_goes_back() -> impl IntoElement {
-    on_key("escape", |_| pop());
+    let apple = apple_keys();
+    let (back, ahead) = if apple {
+        ("mod+[", "mod+]")
+    } else {
+        ("alt+left", "alt+right")
+    };
+    for key in ["escape", "left", back] {
+        on_key(key, |_| pop());
+    }
+    for key in ["right", ahead] {
+        on_key(key, |_| {
+            crate::state::forward();
+        });
+    }
     view().absolute().size(px(0.0)).accessible(false)
 }
 

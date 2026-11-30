@@ -460,6 +460,9 @@ jobs:
             grep -q "$want" <<<"$manifest" || { echo "::error::the manifest lacks $want"; exit 1; }
           done
           ! grep -q 'android.permission.MANAGE_EXTERNAL_STORAGE"' <<<"$manifest" || { echo "::error::the manifest asks for MANAGE_EXTERNAL_STORAGE"; exit 1; }
+          # The share sheet (FR-035): one file as well as several, any type.
+          grep -q 'android.intent.action.SEND"' <<<"$manifest" || { echo "::error::the manifest lacks the share sheet's SEND"; exit 1; }
+          grep -q '"\*/\*"' <<<"$manifest" || { echo "::error::the share filters do not take any type"; exit 1; }
           # The direct link (docs/CONNECTIVITY.md 4.3): Wi-Fi Direct and
           # network requests; NEARBY_WIFI_DEVICES never for location and
           # fine location only up to Android 12 (android/direct-link.aar),

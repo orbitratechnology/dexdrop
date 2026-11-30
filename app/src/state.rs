@@ -205,31 +205,65 @@ pub fn stack(tab: Tab) -> Vec<Route> {
     global::<Stacks>().with(|s| s.0[tab.index()].clone())
 }
 
+/// Pages gone back from on each tab, the nearest last: Forward (→, Alt+→,
+/// Cmd+]) opens them again, as a browser's Forward does. Opening another
+/// page forgets them.
+#[derive(Clone, Default, PartialEq)]
+struct Forward([Vec<Route>; 3]);
+
 /// Opens `route` on top of the current tab.
 pub fn push(route: Route) {
     let t = global::<CurrentTab>().get_untracked().0;
+    global::<Forward>().update(|f| f.0[t.index()].clear());
     global::<Stacks>().update(|s| s.0[t.index()].push(route));
 }
 
 /// Goes back one page on the current tab.
 pub fn pop() {
     let t = global::<CurrentTab>().get_untracked().0;
+    let mut gone = None;
     global::<Stacks>().update(|s| {
         let stack = &mut s.0[t.index()];
         if stack.len() > 1 {
-            stack.pop();
+            gone = stack.pop();
         }
     });
+    if let Some(route) = gone {
+        global::<Forward>().update(|f| f.0[t.index()].push(route));
+    }
 }
 
-/// Keeps the first `len` pages of `tab` (the system went back).
+/// Opens again the page the current tab last went back from; whether
+/// there was one.
+pub fn forward() -> bool {
+    let t = global::<CurrentTab>().get_untracked().0;
+    let mut next = None;
+    global::<Forward>().update(|f| next = f.0[t.index()].pop());
+    let Some(route) = next else {
+        return false;
+    };
+    global::<Stacks>().update(|s| s.0[t.index()].push(route));
+    true
+}
+
+/// Keeps the first `len` pages of `tab` (the system went back): the pages
+/// it left can be opened again with Forward.
 pub fn truncate(tab: Tab, len: usize) {
-    global::<Stacks>().update(|s| s.0[tab.index()].truncate(len.max(1)));
+    let mut gone = Vec::new();
+    global::<Stacks>().update(|s| {
+        let stack = &mut s.0[tab.index()];
+        let keep = len.max(1).min(stack.len());
+        gone = stack.split_off(keep);
+    });
+    if !gone.is_empty() {
+        global::<Forward>().update(|f| f.0[tab.index()].extend(gone.into_iter().rev()));
+    }
 }
 
 /// Shows `route` right above the current tab's root (a flow that ends).
 pub fn reset_to(route: Route) {
     let t = global::<CurrentTab>().get_untracked().0;
+    global::<Forward>().update(|f| f.0[t.index()].clear());
     global::<Stacks>().update(|s| {
         let stack = &mut s.0[t.index()];
         stack.truncate(1);
@@ -241,6 +275,7 @@ pub fn reset_to(route: Route) {
 
 /// Switches to `tab` and shows `route` on top of its root.
 pub fn open(tab: Tab, route: Route) {
+    global::<Forward>().update(|f| f.0[tab.index()].clear());
     global::<Stacks>().update(|s| {
         let stack = &mut s.0[tab.index()];
         stack.truncate(1);

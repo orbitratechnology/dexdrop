@@ -527,6 +527,33 @@ if tap_only Send && ad wait text "Files" 10000 >/dev/null 2>&1; then
   fi
 fi
 
+# 6. The share sheet (FR-035): the system lists DexDrop for one file and for
+#    several, of any type; a photo shared to it from another app opens Send
+#    with the photo chosen, one tap from a device.
+for action in android.intent.action.SEND android.intent.action.SEND_MULTIPLE; do
+  for type in application/pdf image/jpeg; do
+    sh_ cmd package query-activities -a "$action" -t "$type" | tr -d '\r' | grep -qF "$pkg" ||
+      fail "the share sheet does not offer DexDrop for $action $type"
+  done
+done
+note "- The share sheet offers DexDrop for one file and several, any type"
+media_id=$(sh_ "content query --uri content://media/external/images/media --projection _id --where \"_display_name='dexdrop-check.jpg'\"" |
+  tr -d '\r' | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1)
+if [ -n "$media_id" ]; then
+  sh_ am start -a android.intent.action.SEND -t image/jpeg \
+    --eu android.intent.extra.STREAM "content://media/external/images/media/$media_id" \
+    --grant-read-uri-permission -p "$pkg" >/dev/null 2>&1 || true
+  if ad wait text "Choose device" 20000 >/dev/null 2>&1; then
+    step 16-shared-in
+    note "- A photo shared from another app opens Send with it chosen"
+  else
+    step 16-not-shared-in
+    fail "a photo shared to DexDrop did not reach Send"
+  fi
+else
+  warn "the check's photo is not in MediaStore; the share was not tried"
+fi
+
 # A crash the steps above did not notice (the app restarted) fails too.
 crash=$(app_crash)
 [ -z "$crash" ] || fail "the app crashed during the check"
