@@ -93,6 +93,18 @@ public final class ShareActivity extends Activity {
         open.setClipData(clip);
         try {
             startActivity(open);
+        } catch (SecurityException e) {
+            // The read grant could not be passed on (a provider that lets
+            // this app read an item but not grant it again). The app holds
+            // the grant it was given already: it is brought forward without
+            // passing it, and takes the URIs from the pending set.
+            try {
+                startActivity(new Intent(SHARED)
+                        .setComponent(main)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception ignored) {
+                // Without the app's activity the URIs wait for the app to start.
+            }
         } catch (Exception e) {
             // Without the app's activity the URIs wait for the app to start.
         }

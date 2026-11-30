@@ -577,13 +577,17 @@ fi
 sh_ "dd if=/dev/zero of=/sdcard/Download/dexdrop-big.bin bs=1048576 count=300" >/dev/null 2>&1 || true
 sh_ "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/dexdrop-big.bin" >/dev/null 2>&1 || true
 sh_ "content call --uri content://media --method scan_volume --arg external_primary" >/dev/null 2>&1 || true
-big_id=$(sh_ "content query --uri content://media/external/file --projection _id --where \"_display_name='dexdrop-big.bin'\"" |
+# Shared through the Downloads collection, as a file manager's grant
+# reaches it: MediaProvider does not show DexDrop an item of its generic
+# "files" table that the shell made, grant or not ("No item at
+# content://media/external/file/…", run 46519955299).
+big_id=$(sh_ "content query --uri content://media/external/downloads --projection _id --where \"_display_name='dexdrop-big.bin'\"" |
   tr -d '\r' | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1)
 if [ -n "$big_id" ]; then
   tap_only Share || true
   tap_only "Navigate up" || true
   sh_ am start -a android.intent.action.SEND -t application/octet-stream \
-    --eu android.intent.extra.STREAM "content://media/external/file/$big_id" \
+    --eu android.intent.extra.STREAM "content://media/external/downloads/$big_id" \
     --grant-read-uri-permission -p "$pkg" >"$out/share-big-am-start.txt" 2>&1 || true
   if ad wait text "dexdrop-big.bin" 20000 >/dev/null 2>&1; then
     step 17-shared-big
