@@ -302,23 +302,27 @@ impl Browser {
                 if this.generation.get_untracked() != generation {
                     return; // A newer query is showing.
                 }
-                this.loading.set(false);
-                match page {
-                    Ok(Ok(page)) => {
-                        this.failed.set(None);
-                        this.more.set(page.more);
-                        if reset {
-                            this.items.set(page.items);
-                        } else {
-                            this.items.update(|i| i.extend(page.items));
+                // One change for what the page shows (docs/reactivity:
+                // several writes as one, in `batch`).
+                batch(|| {
+                    this.loading.set(false);
+                    match page {
+                        Ok(Ok(page)) => {
+                            this.failed.set(None);
+                            this.more.set(page.more);
+                            if reset {
+                                this.items.set(page.items);
+                            } else {
+                                this.items.update(|i| i.extend(page.items));
+                            }
                         }
+                        Ok(Err(err)) => {
+                            this.more.set(false);
+                            this.failed.set(Some(err.to_string()));
+                        }
+                        Err(_) => this.more.set(false),
                     }
-                    Ok(Err(err)) => {
-                        this.more.set(false);
-                        this.failed.set(Some(err.to_string()));
-                    }
-                    Err(_) => this.more.set(false),
-                }
+                });
             });
         });
     }
@@ -474,16 +478,24 @@ fn row_inset() -> f32 {
 }
 
 fn grid(b: Browser) -> impl IntoElement {
+    // Only a change between pictures and rows builds the list again: the
+    // columns and the tiles' size follow the window as bindings (the first
+    // item shown stays at the top), and Photos and Videos share the grid,
+    // so its controls, search and scroll position stay.
+    let pictures = computed(move || b.category.get().grid());
     dynamic(move || {
-        let category = b.category.get();
-        let cols = if category.grid() { columns() } else { 1 };
-        let side = ((inner_width() - (cols - 1) as f32 * GAP) / cols as f32).floor();
+        let grid = pictures.get();
+        let cols = move || if grid { columns() } else { 1 };
+        let side = move || {
+            let cols = cols();
+            ((inner_width() - (cols - 1) as f32 * GAP) / cols as f32).floor()
+        };
         let list = virtual_list(
             move || b.items.with(Vec::len),
             move |at| {
                 let item = move || b.items.with(|i| i.get(at.index()).cloned());
-                if category.grid() {
-                    tile(b, item, side).into_element()
+                if grid {
+                    tile(b, item).into_element()
                 } else {
                     item_row(b, item).into_element()
                 }
@@ -494,8 +506,8 @@ fn grid(b: Browser) -> impl IntoElement {
                 .with(|i| i.iter().map(|m| m.id.clone()).collect::<Vec<_>>())
         })
         .columns(cols)
-        .estimated_item_size(px(if category.grid() { side } else { 64.0 }))
-        .row_gap(px(if category.grid() { GAP } else { 0.0 }))
+        .estimated_item_size(move || px(if grid { side() } else { 64.0 }))
+        .row_gap(px(if grid { GAP } else { 0.0 }))
         .column_gap(px(GAP))
         .content_padding_x(px(gutter()))
         .on_load_more(move || b.load(false))
@@ -503,7 +515,7 @@ fn grid(b: Browser) -> impl IntoElement {
         .header(controls(b))
         .footer(footer(b))
         .empty(empty(b));
-        let list = if category.grid() {
+        let list = if grid {
             list
         } else {
             // Past the picture, under the words.
@@ -608,7 +620,7 @@ fn sort_button(sort: Signal<Sort>) -> impl IntoElement {
         .rounded(px(ui::radius::FULL))
         .bg(ui::surface)
         .hover(|s| s.opacity(0.92))
-        .active(|s| s.scale(ui::motion::PRESS))
+        .active(|s| s.scale(ui::pressed(ui::motion::PRESS)))
         .child(ui::icon(Icon::Sliders, 16.0, move || theme().primary))
         .child(
             text(label)
@@ -738,11 +750,7 @@ fn footer(b: Browser) -> impl IntoElement {
 
 /// A tile of the grid: the picture, a video's length, the tick. Reads
 /// `item` in each binding, so a recycled cell rebinds to its new item.
-fn tile(
-    b: Browser,
-    item: impl Fn() -> Option<MediaItem> + Copy + 'static,
-    side: f32,
-) -> impl IntoElement {
+fn tile(b: Browser, item: impl Fn() -> Option<MediaItem> + Copy + 'static) -> impl IntoElement {
     let id = move || item().map(|i| i.id);
     let on = move || id().is_some_and(|id| b.is_chosen(&id));
     let name = move || item().map(|i| i.name).unwrap_or_default();
@@ -765,7 +773,9 @@ fn tile(
                 b.toggle(i);
             }
         })
-        .size(px(side))
+        // A square as wide as its column, whatever the window's width.
+        .w_full()
+        .aspect_ratio(1.0)
         .overflow_hidden()
         .bg(move || theme().muted)
         .child(
@@ -773,7 +783,7 @@ fn tile(
                 .absolute()
                 .top_0()
                 .left_0()
-                .size(px(side))
+                .size_full()
                 .object_fit(ResizeMode::Cover),
         )
         // Chosen: dimmed, with a ring.

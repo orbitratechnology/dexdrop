@@ -89,12 +89,15 @@ control. Controls take variants (`Primary`, `Secondary`, `Plain`,
 | Focus | A 2 pt `ring` outline on keyboard focus (`focus_visible`). Fields and search bars ring their border. |
 | Selected | Filled chips and ticks, tinted tabs, the sliding segment, and `selected` for screen readers. |
 | Disabled | 40% opacity, with no hover and no press. |
-| Loading | Skeletons in the shape of what comes, a spinner when the shape is unknown, and a progress bar or ring when the extent is known. |
+| Loading | Skeletons in the shape of what comes, a spinner when the shape is unknown (a progress bar with no value, "Loading", to screen readers), and a progress bar or ring when the extent is known. |
 
 ## Motion inventory
 
 Each screen's state changes, the tool and tokens for each, and what
-reduced motion does. Each line was checked in the headless engine, where
+reduced motion does. Every press scale goes through `ui::pressed` (none
+with reduced motion). Looping indicators (the radar's ping, the spinner,
+skeletons) ask for 30 frames a second (`motion::LOOP_FPS`), so the screen
+may refresh less often while they are all that moves. Each line was checked in the headless engine, where
 the styles and motions are mounted. A screenshot on a device is the
 remaining check.
 
@@ -106,7 +109,7 @@ remaining check.
 | Current tab changes | One selection slides to it (`ui::sliding_selection`, `base`, ease-in-out): Android's pill along the drawn bar, the sidebar's background down the list; tints fade `fast`. The iOS bar is native | Jumps |
 | Context menu (Forget, Remove) | Grows from where it opens, from 0.97 and transparent, `slow`; leaves in `base`; a sheet at the bottom on phones | Appears at once |
 | Page pushed or popped | The native stack's transition | Platform's |
-| Toast arrives and leaves | Slides 16 pt from its edge and fades `fast`; leaves to 0.95. Its clock runs only while toasts show | Instant |
+| Toast arrives and leaves | Per the device (`is_desktop()`, a phone's browser too), as the Design Guides' table has it: on phones and tablets a capsule across the width above the tab bar, rising in and swiped down; on desktops a card in the bottom corner, swiped sideways. Slides 16 pt from its edge and fades `fast`; leaves to 0.95. Its clock runs only while toasts show | Instant |
 | Tooltip (Look again) | Fades in `fast` on the desktops while the pointer rests, or with the focus | Appears at once |
 | Window title bar | None (the desktops' own bar is drawn by the app; it does not move) | — |
 | Diagnostics dialog | `ui::dialog`: the modal fades, the card rises (FadeInUp) | Appears at once |

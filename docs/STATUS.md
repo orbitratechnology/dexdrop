@@ -308,4 +308,5 @@ receive journal is a snapshot plus an append-only log of changed files: for
    real background use, the Keystore migration from an older install.
 5. **Desktop polish**: GNOME/KDE themselves (CI covers Wayland with Weston), a 20 GB transfer.
 6. **Identity keys**: macOS Keychain with signed builds.
-7. **Internet transfers in production:** run the project's own `iroh-relay` and point the apps at it; measure real NATs. Then host the web page (Phase 7).
+7. **Internet transfers in production:** run the project's own `iroh-relay` and point the apps at it; measure real NATs. (The web page is hosted: https://dexdrop.vercel.app/.)
+8. **Releases** (ADR-013, the owner's accounts and decisions): store listings in `nsh.json` `store`, Apple and Windows signing, App Store export compliance, self-updates (`updater` with a signing key) and a release workflow on tags, AAB and AppImage outputs; confirm `dev.dexdrop.app` is under a domain the project owns before the first store upload.

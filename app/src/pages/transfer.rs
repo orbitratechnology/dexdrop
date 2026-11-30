@@ -62,6 +62,8 @@ pub fn short_state(state: &TransferState) -> &'static str {
 /// Space pauses or resumes, O opens what came in (the file, or the folder
 /// of several on a computer).
 fn keys(id: TransferId, s: impl Fn() -> TransferSnapshot + Copy + 'static) {
+    // Its saved files, read when O is pressed, not kept up to date.
+    let whole = move || find(Some(id)).unwrap_or_default();
     let mine = crate::state::tab_untracked();
     let here = move || {
         crate::state::showing(mine, |r| match r {
@@ -85,7 +87,7 @@ fn keys(id: TransferId, s: impl Fn() -> TransferSnapshot + Copy + 'static) {
         if !here() {
             return;
         }
-        let t = s();
+        let t = whole();
         if t.direction != Direction::Incoming || !t.state.is_finished() {
             return;
         }
@@ -145,6 +147,38 @@ fn find(id: Option<TransferId>) -> Option<TransferSnapshot> {
             .iter()
             .find(|t| t.direction == Direction::Outgoing)
             .cloned(),
+    })
+}
+
+/// Transfer `id` without its lists, as one memo: a page's many bindings
+/// read it on every progress update, and copying the whole snapshot (up to
+/// a hundred files) in each of them was most of an update's cost.
+fn light(id: TransferId) -> Memo<TransferSnapshot> {
+    computed(move || {
+        engine::transfers().with(|engine::Transfers(transfers)| {
+            transfers
+                .iter()
+                .find(|t| t.id == id)
+                .map(TransferSnapshot::without_lists)
+                .unwrap_or_default()
+        })
+    })
+}
+
+/// One of transfer `id`'s lists, as a memo: it changes when the list does,
+/// not on every progress update.
+fn listed<T: Clone + PartialEq + Default + 'static>(
+    id: TransferId,
+    of: fn(&TransferSnapshot) -> T,
+) -> Memo<T> {
+    computed(move || {
+        engine::transfers().with(|engine::Transfers(transfers)| {
+            transfers
+                .iter()
+                .find(|t| t.id == id)
+                .map(of)
+                .unwrap_or_default()
+        })
     })
 }
 
@@ -414,7 +448,12 @@ fn group_row(t: ReadSignal<TransferSnapshot>) -> impl IntoElement {
 }
 
 fn progress(id: TransferId) -> impl IntoElement {
-    let s = move || find(Some(id)).unwrap_or_default();
+    let snapshot = light(id);
+    let s = move || snapshot.get();
+    let failures = listed(id, |t| t.failures.clone());
+    let items = listed(id, |t| t.items.clone());
+    let saved = listed(id, |t| t.saved_files.clone());
+    let files = listed(id, |t| t.files);
     keys(id, s);
     let done = move || s().state == TransferState::Completed;
     let finished = move || s().state.is_finished();
@@ -474,13 +513,17 @@ fn progress(id: TransferId) -> impl IntoElement {
                             .items_center()
                             .child(
                                 text(move || format!("{}%", (s().progress() * 100.0).floor()))
+                                    // Digits of one width: the number does
+                                    // not jitter as it climbs (docs/text).
+                                    .tabular_nums()
                                     .text_size(px(ui::size::FIGURE))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(move || theme().foreground),
                             )
-                            .child(muted(move || {
-                                s().rate.map(format::rate).unwrap_or_default()
-                            }))
+                            .child(
+                                muted(move || s().rate.map(format::rate).unwrap_or_default())
+                                    .tabular_nums(),
+                            )
                             .into_element()
                     }
                 })),
@@ -507,7 +550,7 @@ fn progress(id: TransferId) -> impl IntoElement {
         )
         .child(peer_card(s))
         .child(dynamic(move || {
-            let failures = s().failures;
+            let failures = failures.get();
             (!failures.is_empty()).then(|| {
                 ui::tile().self_stretch().gap(px(space::XS)).children(
                     failures.into_iter().take(5).map(|(path, why)| {
@@ -541,19 +584,21 @@ fn progress(id: TransferId) -> impl IntoElement {
                     )
             },
         ))
-        .child(when(finished, move || after(s)))
-        .child(file_section(s))
+        .child(when(finished, move || after(s, items, saved)))
+        .child(file_section(items, files))
 }
 
 /// The transfer's files, photos previewed: outgoing from the start,
 /// incoming once saved. Rebuilt only when the list changes, not on every
 /// progress update.
-fn file_section(s: impl Fn() -> TransferSnapshot + Copy + 'static) -> impl IntoElement {
-    let items = computed(move || s().items);
+fn file_section(
+    items: Memo<Vec<dexdrop_core::store::FileItem>>,
+    files: Memo<u64>,
+) -> impl IntoElement {
     dynamic(move || {
         let items = items.get();
         (!items.is_empty()).then(|| {
-            let total = s().files.max(items.len() as u64);
+            let total = files.get().max(items.len() as u64);
             view()
                 .self_stretch()
                 .gap(px(space::S))
@@ -695,11 +740,18 @@ fn control(
 /// After a transfer: share or show what came in, and leave.
 /// The one small text file a finished incoming transfer brought (text sent
 /// from another device's Send › Text, FR-037), to copy.
+#[cfg(test)]
 fn received_text(t: &TransferSnapshot) -> Option<std::path::PathBuf> {
     if t.direction != Direction::Incoming || t.state != TransferState::Completed {
         return None;
     }
-    let [file] = t.saved_files.as_slice() else {
+    text_to_copy(&t.saved_files)
+}
+
+/// The one small text file among `saved`, to copy. Reads its size: called
+/// when the saved files change, not on every update.
+fn text_to_copy(saved: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    let [file] = saved else {
         return None;
     };
     let text = file
@@ -731,14 +783,33 @@ fn copy_text(path: std::path::PathBuf) {
     let _ = path;
 }
 
-fn after(s: impl Fn() -> TransferSnapshot + Copy + 'static) -> impl IntoElement {
-    let text = computed(move || received_text(&s()));
-    let first_video = move || {
-        s().items
-            .iter()
-            .filter(|i| crate::files::is_video(i.name()))
-            .find_map(|i| i.local.clone().filter(|p| p.exists()))
-    };
+fn after(
+    s: impl Fn() -> TransferSnapshot + Copy + 'static,
+    items: Memo<Vec<dexdrop_core::store::FileItem>>,
+    saved: Memo<Vec<std::path::PathBuf>>,
+) -> impl IntoElement {
+    // Disk reads (a file's size, whether a video is still there) when the
+    // lists change, never on a progress update.
+    let received = computed(move || {
+        let t = s();
+        t.direction == Direction::Incoming && t.state == TransferState::Completed
+    });
+    let text = computed(move || {
+        if received.get() {
+            saved.with(|f| text_to_copy(f))
+        } else {
+            None
+        }
+    });
+    let video = computed(move || {
+        items.with(|items| {
+            items
+                .iter()
+                .filter(|i| crate::files::is_video(i.name()))
+                .find_map(|i| i.local.clone().filter(|p| p.exists()))
+        })
+    });
+    let first_video = move || video.get();
     view()
         .self_stretch()
         .gap(px(space::S))
@@ -768,13 +839,12 @@ fn after(s: impl Fn() -> TransferSnapshot + Copy + 'static) -> impl IntoElement 
             move || {
                 !desktop_platform()
                     && s().direction == Direction::Incoming
-                    && !s().saved_files.is_empty()
+                    && saved.with(|f| !f.is_empty())
             },
             move || {
                 ui::icon_btn(Icon::Share, "Share or save", Variant::Primary).on_press(move || {
-                    let snap = s();
-                    let mut request = ShareRequest::new().title(snap.label.clone());
-                    for file in snap.saved_files {
+                    let mut request = ShareRequest::new().title(s().label);
+                    for file in saved.get_untracked() {
                         request = request.file(file);
                     }
                     let shared = share(request);

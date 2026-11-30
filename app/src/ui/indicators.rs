@@ -64,7 +64,8 @@ pub fn radar(side: f32, center: impl IntoElement) -> View {
             .animation(
                 KeyframeAnimation::new(Keyframes::Ping)
                     .duration(motion::PING)
-                    .delay(delay),
+                    .delay(delay)
+                    .frame_rate(motion::LOOP_FPS),
             )
     };
     view()
@@ -115,30 +116,41 @@ pub fn radar(side: f32, center: impl IntoElement) -> View {
 /// reduced motion).
 pub fn spinner(side: f32) -> View {
     let animation = if reduce_motion() {
-        KeyframeAnimation::new(Keyframes::Pulse).duration(motion::PULSE)
+        KeyframeAnimation::new(Keyframes::Pulse)
+            .duration(motion::PULSE)
+            .frame_rate(motion::LOOP_FPS)
     } else {
-        KeyframeAnimation::new(Keyframes::Spin).duration(motion::SPIN)
+        KeyframeAnimation::new(Keyframes::Spin)
+            .duration(motion::SPIN)
+            .frame_rate(motion::LOOP_FPS)
     };
     let stroke = (side * 0.13).max(2.0);
     let r = (side - stroke) / 2.0;
-    view().size(px(side)).animation(animation).child(
-        canvas(move || {
-            let c = side / 2.0;
-            let top = -std::f32::consts::FRAC_PI_2;
-            Painter::new()
-                .stroke_color(pick(theme().primary.opacity(0.16)))
-                .line_width(stroke)
-                .begin_path()
-                .arc(c, c, r, 0.0, std::f32::consts::TAU)
-                .stroke()
-                .stroke_color(pick(theme().primary))
-                .line_cap(nsh_core::canvas::LineCap::Round)
-                .begin_path()
-                .arc(c, c, r, top, top + std::f32::consts::PI * 0.62)
-                .stroke()
-        })
-        .size_full(),
-    )
+    // Busy, with no extent: a progress bar with no value to screen readers
+    // (docs/accessibility: states such as busy are exposed, not only drawn).
+    view()
+        .size(px(side))
+        .role(AccessibilityRole::Progressbar)
+        .label("Loading")
+        .animation(animation)
+        .child(
+            canvas(move || {
+                let c = side / 2.0;
+                let top = -std::f32::consts::FRAC_PI_2;
+                Painter::new()
+                    .stroke_color(pick(theme().primary.opacity(0.16)))
+                    .line_width(stroke)
+                    .begin_path()
+                    .arc(c, c, r, 0.0, std::f32::consts::TAU)
+                    .stroke()
+                    .stroke_color(pick(theme().primary))
+                    .line_cap(nsh_core::canvas::LineCap::Round)
+                    .begin_path()
+                    .arc(c, c, r, top, top + std::f32::consts::PI * 0.62)
+                    .stroke()
+            })
+            .size_full(),
+        )
 }
 
 /// A placeholder in the shape of what is loading, gently pulsing (still
@@ -155,7 +167,11 @@ pub fn skeleton(width: Option<f32>, height: f32, radius: f32) -> View {
     if reduce_motion() {
         v
     } else {
-        v.animation(KeyframeAnimation::new(Keyframes::Pulse).duration(motion::PULSE))
+        v.animation(
+            KeyframeAnimation::new(Keyframes::Pulse)
+                .duration(motion::PULSE)
+                .frame_rate(motion::LOOP_FPS),
+        )
     }
 }
 

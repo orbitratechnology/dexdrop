@@ -9,3 +9,12 @@
 # Drop this once a getrandom release fixes it.
 [patch.crates-io]
 getrandom = { path = "third_party/getrandom-0.4.3" }
+
+# One debug-info setting for every dev build, ours and the ones `nsh` makes
+# in its generated workspace (which reads this file, not Cargo.toml): line
+# tables keep panics' file and line, and test binaries and NSH's
+# development hosts about a third of their size with full debug info. The
+# same setting everywhere lets `nsh check`, `nsh test` and `cargo test`
+# reuse each other's builds instead of rebuilding for a changed profile.
+[profile.dev]
+debug = "line-tables-only"

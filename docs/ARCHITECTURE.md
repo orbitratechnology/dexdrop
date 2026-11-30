@@ -763,3 +763,76 @@ build's page sends to them, and they send to it).
   keep an internet connection up to 3 s after its session for the other
   side to close it, and the browser closes its endpoint gracefully.
 
+
+## ADR-013: Following nsh.dev's docs (0.7.2) — what changed and what did not
+
+**Context.** NSH's documentation (https://nsh.dev/docs, 137 pages) and its
+agent skills were read against the project page by page: structure and
+build, every platform, packaging and the sandbox, the coding and design
+guides, interaction and accessibility, testing and CI. This records the
+decisions; the commits carry the details.
+
+**Decision.**
+
+- *Build.* `nsh-base` without its default features (no editor, plot,
+  terminal or syntax highlighting: syntect and four more crates left every
+  build and the web package). One dev profile for every build,
+  `debug = "line-tables-only"` in `.cargo/config.toml`, which NSH's
+  generated workspace reads too, so `nsh check`, `nsh test` and `cargo
+  test` reuse each other's builds. The desktop binary has no test harness.
+  CI caches `app/target`, where NSH builds, and the web job leaves building
+  `dexdrop-web` to `nsh package`.
+- *`nsh.json`.* The CLI requirement (`nsh`), the first window (`window`)
+  and the iOS privacy manifest (docs/PACKAGING.md).
+- *Lifetimes.* What the app does whatever window shows (the menu, the
+  device's events, files handed to it, the quit guard) starts once in
+  `App`, not in the window's content, whose scope ends when it closes
+  while the menu-bar extra keeps the app running (docs/nsh-desktop). Files
+  handed to the app with its window closed open it.
+- *Quitting.* Cmd+Q / Ctrl+Q while transfers run asks first
+  (`on_quit_request`); however the app stops, the engine is told to shut
+  down (`on_app_quit`), so a direct link it hosts ends.
+- *Reactivity.* Bindings read narrow memos, not whole snapshots: a
+  transfer's page and History's rows copy a transfer without its lists
+  (`TransferSnapshot::without_lists`) once per update, and its lists only
+  when they change; disk reads (a text file's size, a video still there)
+  run when the lists change, not per update; the media grid is built once
+  per layout kind with its columns and tiles following the window as
+  bindings; Send's thumbnails follow what they show; buttons' labels can
+  change without building the button again (`ui::icon_btn_live`);
+  `files::app_card` only reads, and `want_app_card` starts the read where
+  a row is made; the toast count is a signal of its own; several writes of
+  a page load are one `batch`.
+- *Interaction and accessibility.* Press scales go through `ui::pressed`
+  (none with reduced motion); looping indicators run at 30 fps; the
+  spinner is a progress bar without a value to screen readers; History's
+  rows say their whole line; codes, invitations and searches turn off
+  correction; pages pass taps through while the keyboard is up
+  (`KeyboardTaps::Handled`); toasts take each device's place (above the
+  tab bar on phones and tablets, a phone's browser included); the title
+  bar's padding sits inside it; the web page's paddings are NSH's native
+  safe-area styles, and its Send rises above the keyboard; the window's
+  Receive shortcut is bound as a key, since Windows and Linux show no menu
+  bar under the app's own title bar.
+- *Tests.* No polling loops or real-time pauses: regex selectors for what
+  the engine writes, the manual clock for the perf tests.
+
+**Not done, on purpose.**
+
+- *Inactive tabs stay `invisible()`.* docs/navigation hides them with
+  `display: none`; measured (`tests/perf.rs`), that empties their lists, and
+  coming back to History rebuilt ~500 mount items against under 10. An
+  invisible stack is hidden to each platform's own check, so going back
+  still acts on the tab that shows (NSH's `shown_in_layout` covers the
+  zero-size stacks that check misses).
+- *`android.targetSdk` stays 35*, NSH's documented default; Google Play's
+  yearly requirement is checked before a Play release (PACKAGING).
+- *One test binary for the app's tests* (docs/testing's `tests/app/main.rs`)
+  waits for settings passed per app (`Root::new` props) instead of the
+  environment variables the tests set now, which conflict within one
+  process.
+- *Owner's decisions and accounts:* store listings, signing (Apple,
+  Windows), App Store export compliance, self-updates (`updater` with a
+  signing key), a release workflow on tags, AAB and AppImage outputs, and
+  whether `dev.dexdrop.app` is under a domain the project owns (an app's
+  id cannot change once in a store).

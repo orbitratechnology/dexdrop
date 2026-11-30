@@ -80,7 +80,7 @@ fn device() -> impl IntoElement {
                 .accessibility_label("Change avatar")
                 .test_id("change-avatar")
                 .on_press(|| push(Route::Avatar))
-                .active(|s| s.scale(ui::motion::PRESS_ICON))
+                .active(|s| s.scale(ui::pressed(ui::motion::PRESS_ICON)))
                 .child(ui::avatar(name, platform, crate::state::my_avatar, 80.0))
                 .child(
                     view()
@@ -126,7 +126,7 @@ fn device() -> impl IntoElement {
                     .gap(px(space::S))
                     .min_h(px(ui::hit()))
                     .hover(|s| s.opacity(0.92))
-                    .active(|s| s.scale(ui::motion::PRESS))
+                    .active(|s| s.scale(ui::pressed(ui::motion::PRESS)))
                     // The name centered with the room of the row (not cut
                     // short where the system font is wider than measured),
                     // the pencil after it balanced by a space before.

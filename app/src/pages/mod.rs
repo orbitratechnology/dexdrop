@@ -95,6 +95,11 @@ pub fn body(content: impl IntoElement) -> impl IntoElement {
     // the same on every platform (the system's page colour differs).
     scroll()
         .flex_1()
+        // A tap on a button while the keyboard is up presses it (rather
+        // than only hiding the keyboard), and a drag hides the keyboard
+        // (docs/scrolling: "handled" for forms).
+        .keyboard_taps(KeyboardTaps::Handled)
+        .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
         .bg(move || nsh_base::theme().background)
         .child(
             view()

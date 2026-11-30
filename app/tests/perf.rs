@@ -31,13 +31,9 @@ fn history(n: usize) -> String {
 }
 
 /// The app on state with `entries` past transfers, past its first screen,
-/// counting the mount items of each step.
-fn start(entries: usize) -> (Headless, tempfile::TempDir, Seen) {
-    start_with(entries, false)
-}
-
-/// [`start`], on a manual clock the test moves (NSH's `Clock::manual`):
-/// the app's timers run when the test says, not after real seconds.
+/// counting the mount items of each step; on a manual clock the test moves
+/// (`manual`, NSH's `Clock::manual`): the app's timers run when the test
+/// says, not after real seconds.
 fn start_with(entries: usize, manual: bool) -> (Headless, tempfile::TempDir, Seen) {
     let dir = tempfile::tempdir().unwrap();
     for state in [dir.path().to_path_buf(), dir.path().join("state")] {
@@ -97,7 +93,9 @@ fn taken(seen: &Seen) -> usize {
 fn long_history_costs_what_a_short_one_does() {
     let mut cost = Vec::new();
     for n in [20, 2000] {
-        let (mut app, _dir, seen) = start(n);
+        // The manual clock: each pause moves the app's clock at once
+        // (docs/testing: no real waits).
+        let (mut app, _dir, seen) = start_with(n, true);
         app.press_key("mod+2").unwrap();
         app.wait_for("Earlier").unwrap();
         app.wait(Duration::from_millis(300)).unwrap();
@@ -166,7 +164,7 @@ fn idle_screens_send_nothing() {
 /// the History filter on a short list.
 #[test]
 fn small_changes_send_small_updates() {
-    let (mut app, _dir, seen) = start(3);
+    let (mut app, _dir, seen) = start_with(3, true);
     app.press_key("mod+3").unwrap();
     app.wait_for("Privacy").unwrap();
     app.wait(Duration::from_millis(800)).unwrap();

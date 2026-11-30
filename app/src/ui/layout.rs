@@ -89,6 +89,18 @@ pub fn window_bar(id: &str, content: impl IntoElement + 'static) -> AnyElement {
     }
     view()
         .test_id(id)
-        .child(nsh_base::title_bar().px(px(super::space::M)).child(content))
+        // The app's padding on a view inside the bar: the bar's own padding
+        // is the room it keeps for the window controls, which a padding set
+        // on it would replace (docs/title-bar).
+        .child(
+            nsh_base::title_bar().child(
+                view()
+                    .flex_1()
+                    .flex_row()
+                    .items_center()
+                    .px(px(super::space::M))
+                    .child(content),
+            ),
+        )
         .into_element()
 }

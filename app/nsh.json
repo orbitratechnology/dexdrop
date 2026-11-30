@@ -3,6 +3,7 @@
   "id": "dev.dexdrop.app",
   "version": "0.1.0",
   "build": 1,
+  "nsh": ">=0.7.2, <0.8",
   "icon": {
     "ios": "icon-ios.png",
     "macos": "icon-macos.png",
@@ -23,6 +24,20 @@
     "quitMode": "lastWindowClosed"
   },
   "singleInstance": true,
+  "window": {
+    "title": "DexDrop",
+    "defaultSize": {
+      "width": 1040,
+      "height": 720
+    },
+    "minSize": {
+      "width": 360,
+      "height": 560
+    },
+    "titleBar": {
+      "style": "hidden"
+    }
+  },
   "fileTypes": [
     {
       "name": "File",
@@ -50,6 +65,23 @@
       "NSCameraUsageDescription": "DexDrop reads the QR code on your other device's screen to connect to it.",
       "UIFileSharingEnabled": true,
       "LSSupportsOpeningDocumentsInPlace": true
+    },
+    "privacyManifest": {
+      "NSPrivacyTracking": false,
+      "NSPrivacyAccessedAPITypes": [
+        {
+          "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+          "NSPrivacyAccessedAPITypeReasons": [
+            "E174.1"
+          ]
+        },
+        {
+          "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+          "NSPrivacyAccessedAPITypeReasons": [
+            "3B52.1"
+          ]
+        }
+      ]
     }
   },
   "macos": {

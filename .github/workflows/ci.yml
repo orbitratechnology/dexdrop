@@ -154,6 +154,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # NSH builds the app's runners and hosts in app/target
+          # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
+          workspaces: |
+            . -> target
+            app -> target
       # GStreamer's development files stay here: `nsh package` links
       # GStreamer into the runner of an app that plays video (the viewer's
       # <Video>, NSH 0.7.1).
@@ -182,7 +188,6 @@ jobs:
         if: needs.plan.outputs.checks == 'true'
         env:
           GSK_RENDERER: cairo
-          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           sudo apt-get install -y libsoup-3.0-dev libwebkitgtk-6.0-dev
           mkdir -p dist/desktop-check
@@ -197,7 +202,6 @@ jobs:
         if: needs.plan.outputs.checks == 'true'
         env:
           GSK_RENDERER: cairo
-          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           sudo apt-get install -y weston
           mkdir -p dist/desktop-check
@@ -241,6 +245,12 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+        with:
+          # NSH builds the app's runners and hosts in app/target
+          # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
+          workspaces: |
+            . -> target
+            app -> target
       # The CLI describes the crate with a native helper, which links GTK;
       # C code built for WebAssembly needs clang and llvm-ar. No GStreamer
       # (NSH 0.7.1 loads it at run time).
@@ -258,9 +268,9 @@ jobs:
           v=0.2.129
           curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/wasm-bindgen-$v-x86_64-unknown-linux-musl.tar.gz" | tar xz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/wasm-bindgen-$v-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
-      # The browser's DexDrop (crates/dexdrop-web, ADR-012) builds for
-      # WebAssembly: Iroh through its relay, the session protocol.
-      - run: cargo build -p dexdrop-web --target wasm32-unknown-unknown --release
+      # The browser's DexDrop (crates/dexdrop-web, ADR-012) is built for
+      # WebAssembly by `nsh package` itself (the app depends on it): no
+      # separate cargo build of it into another target directory.
       - run: nsh package app --target web --build ${{ github.run_number }} -o dist/web
       # Ready for Vercel (deploy/vercel/README.md): its config beside
       # index.html, without the precompressed copies Vercel does not use.
@@ -389,6 +399,12 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
+        with:
+          # NSH builds the app's runners and hosts in app/target
+          # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
+          workspaces: |
+            . -> target
+            app -> target
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -517,6 +533,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # NSH builds the app's runners and hosts in app/target
+          # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
+          workspaces: |
+            . -> target
+            app -> target
       - name: Install NSH
         shell: pwsh
         run: |
@@ -583,8 +605,6 @@ jobs:
             target/release/dexdrop.exe
       - name: App e2e (nsh test, Windows)
         if: needs.plan.outputs.checks == 'true'
-        env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
         shell: bash
         run: |
           mkdir -p dist/desktop-check
@@ -617,6 +637,12 @@ jobs:
         with:
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
+        with:
+          # NSH builds the app's runners and hosts in app/target
+          # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
+          workspaces: |
+            . -> target
+            app -> target
       # Xcode 26 (the iOS 26 SDK): NSH links the app with the Xcode it
       # finds, and an app built with an older SDK runs on iOS 26 in
       # compatibility mode, without Liquid Glass (the tab bar, headers).
@@ -731,6 +757,12 @@ jobs:
         with:
           targets: aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
+        with:
+          # NSH builds the app's runners and hosts in app/target
+          # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
+          workspaces: |
+            . -> target
+            app -> target
       - name: Use Xcode 26
         run: |
           x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -741,8 +773,6 @@ jobs:
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: App e2e (nsh test, macOS)
-        env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
         timeout-minutes: 45
         run: |
           mkdir -p dist/e2e-apple
@@ -751,8 +781,6 @@ jobs:
           mkdir -p ../dist/e2e-apple/shots-macos && mv e2e-shots/* ../dist/e2e-apple/shots-macos/ 2>/dev/null || true
           exit $status
       - name: App e2e (nsh test, iOS simulator)
-        env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
         timeout-minutes: 45
         if: ${{ !cancelled() }}
         run: |

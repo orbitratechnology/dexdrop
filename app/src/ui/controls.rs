@@ -43,18 +43,32 @@ pub fn pressable() -> ButtonElement {
         .ease_bezier(x1, y1, x2, y2)
 }
 
-/// The press scale of a control, none with reduced motion.
-fn pressed(scale: f32) -> f32 {
+/// The press scale of a control, none with reduced motion (every press
+/// scale goes through it: docs/accessibility).
+pub fn pressed(scale: f32) -> f32 {
     if reduce_motion() { 1.0 } else { scale }
 }
 
 pub fn btn(label: impl Into<SharedString>, variant: Variant) -> ButtonElement {
-    labelled(label, None, variant)
+    let label: SharedString = label.into();
+    labelled(move || label.clone(), None, variant)
 }
 
 /// [`btn`] with a leading icon.
 pub fn icon_btn(i: Icon, label: impl Into<SharedString>, variant: Variant) -> ButtonElement {
-    labelled(label, Some(i), variant)
+    let label: SharedString = label.into();
+    labelled(move || label.clone(), Some(i), variant)
+}
+
+/// [`icon_btn`] whose words follow a value (a count, a device's name): the
+/// button stays, with its focus and press, and only its label changes,
+/// where building it again in a `dynamic` would drop both.
+pub fn icon_btn_live(
+    i: Icon,
+    label: impl Fn() -> String + Clone + 'static,
+    variant: Variant,
+) -> ButtonElement {
+    labelled(move || SharedString::from(label()), Some(i), variant)
 }
 
 type Color = fn() -> AdaptiveColor;
@@ -90,8 +104,11 @@ fn colors(variant: Variant) -> (Color, Color, Color, Color) {
     }
 }
 
-fn labelled(label: impl Into<SharedString>, i: Option<Icon>, variant: Variant) -> ButtonElement {
-    let label: SharedString = label.into();
+fn labelled(
+    label: impl Fn() -> SharedString + Clone + 'static,
+    i: Option<Icon>,
+    variant: Variant,
+) -> ButtonElement {
     let (bg, hover, active, fg) = colors(variant);
     let primary = variant == Variant::Primary;
     let mut b = pressable()
@@ -128,7 +145,10 @@ fn labelled(label: impl Into<SharedString>, i: Option<Icon>, variant: Variant) -
             )
         })
         .disabled_style(|s| s.opacity(0.4))
-        .accessibility_label(label.clone());
+        .accessibility_label({
+            let label = label.clone();
+            move || Some(label())
+        });
     if let Some(i) = i {
         b = b.child(icon(i, 18.0, fg));
     }
@@ -412,6 +432,11 @@ pub fn search_field(label: &'static str, query: Signal<String>) -> nsh_base::Inp
         .placeholder(label)
         .value(move || query.get())
         .on_change(move |v: &str| query.set(v.to_owned()))
+        // Names, not sentences: no corrections or capitals, Return says
+        // Search.
+        .auto_correct(false)
+        .auto_capitalize(AutoCapitalize::None)
+        .return_key_type(ReturnKeyType::Search)
         .flex_1()
         .min_h(px(hit()))
         .text_size(px(size::BODY))

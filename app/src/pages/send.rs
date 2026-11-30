@@ -83,6 +83,9 @@ pub fn take_opened_files() {
             }
             select(paths);
             crate::state::open(crate::state::Tab::Share, Route::Send);
+            // Handed to the app while its window is closed (the menu-bar
+            // extra keeps it running): the window opens on them.
+            crate::tray::show();
         }
     });
 }
@@ -112,6 +115,9 @@ pub fn take_second_launches() {
             }
             select(paths);
             crate::state::open(crate::state::Tab::Share, Route::Send);
+            // Handed to the app while its window is closed (the menu-bar
+            // extra keeps it running): the window opens on them.
+            crate::tray::show();
         }
     });
 }
@@ -741,13 +747,11 @@ fn dock() -> impl IntoElement {
         .child(when(move || !has(), source_list))
         .child(when(has, source_strip))
         .child(when(has, || {
-            dynamic(move || {
-                ui::icon_btn(Icon::Paperplane, next_label(), Variant::Primary)
-                    .test_id("next")
-                    .w_full()
-                    .max_w(px(420.0))
-                    .on_press(next)
-            })
+            ui::icon_btn_live(Icon::Paperplane, next_label, Variant::Primary)
+                .test_id("next")
+                .w_full()
+                .max_w(px(420.0))
+                .on_press(next)
         }))
 }
 
@@ -836,7 +840,7 @@ fn source_strip() -> impl IntoElement {
                 .rounded(px(ui::radius::lg()))
                 .bg(ui::surface)
                 .hover(|st| st.opacity(0.92))
-                .active(|st| st.scale(ui::motion::PRESS))
+                .active(|st| st.scale(ui::pressed(ui::motion::PRESS)))
                 .child(ui::source_badge(s.icon, s.hue, 30.0))
                 .child(
                     text(s.label)
@@ -1025,7 +1029,7 @@ fn kinds() -> impl IntoElement {
                 .bg(ui::surface)
                 .hover(move |st| st.bg(move || theme().muted))
                 .hover(|st| st.opacity(0.92))
-                .active(|st| st.scale(ui::motion::PRESS))
+                .active(|st| st.scale(ui::pressed(ui::motion::PRESS)))
                 .child(ui::source_badge(s.icon, s.hue, 40.0))
                 .child(
                     view()
@@ -1252,16 +1256,25 @@ fn pick_row(pick: Pick) -> View {
                 .unwrap_or((pick.folder, pick.size))
         })
     };
+    crate::files::want_app_card(&pick.path);
     let card = move || crate::files::app_card(&at.get());
+    // The picture follows what it shows (a folder, an app, a video, a
+    // file), not every change to the selection: one memo of that, so a
+    // size arriving or another row leaving does not build it again.
+    let shape = computed(move || (stat().0, card().map(|a| a.icon), label.get()));
     let glyph = dynamic(move || {
-        if stat().0 {
+        let (folder, app, _) = shape.get();
+        if folder {
             ui::kind_glyph(Icon::Folder, 44.0)
-        } else if let Some(app) = card() {
-            crate::files::app_icon(app.icon.as_deref(), 44.0)
-        } else if crate::files::is_video(&label.get()) {
-            play_thumb(at.get(), label.get())
+        } else if let Some(icon) = app {
+            crate::files::app_icon(icon.as_deref(), 44.0)
         } else {
-            crate::files::thumb(&label.get(), None, 44.0, ui::radius::md())
+            let (at, label) = untracked(|| (at.get(), label.get()));
+            if crate::files::is_video(&label) {
+                play_thumb(at, label)
+            } else {
+                crate::files::thumb(&label, None, 44.0, ui::radius::md())
+            }
         }
     });
     ui::row(
@@ -1287,7 +1300,7 @@ fn play_thumb(path: PathBuf, name: String) -> View {
             .accessibility_label(format!("Play {name}"))
             .on_press(move || crate::files::open(path.clone()))
             .hover(|s| s.opacity(0.92))
-            .active(|s| s.scale(ui::motion::PRESS))
+            .active(|s| s.scale(ui::pressed(ui::motion::PRESS)))
             .child(crate::files::thumb(&name, None, 44.0, ui::radius::md()))
             .child(
                 view()
@@ -1319,7 +1332,7 @@ fn photo_tile(pick: Pick, side: f32) -> impl IntoElement {
                 .accessibility_label(format!("View {}", pick.name))
                 .on_press(move || crate::files::open(shown.clone()))
                 .hover(|s| s.opacity(0.92))
-                .active(|s| s.scale(ui::motion::PRESS))
+                .active(|s| s.scale(ui::pressed(ui::motion::PRESS)))
                 .child(crate::files::thumb(
                     &pick.name,
                     crate::files::preview(&pick.path).as_deref(),
@@ -1368,14 +1381,14 @@ fn next_bar() -> impl IntoElement {
         .px(px(space::L))
         .pb(px(space::L))
         .items_center()
-        .child(dynamic(move || {
-            ui::icon_btn(Icon::Paperplane, next_label(), Variant::Primary)
+        .child(
+            ui::icon_btn_live(Icon::Paperplane, next_label, Variant::Primary)
                 .test_id("next")
                 .w_full()
                 .max_w(px(420.0))
                 .shadow_lg()
-                .on_press(next)
-        }))
+                .on_press(next),
+        )
 }
 
 // ---------------------------------------------------------------- devices
@@ -1878,6 +1891,9 @@ pub fn code_page() -> impl IntoElement {
                     .on_submit(move |_: &str| submit())
                     .placeholder("K7P2-QX9M")
                     .auto_capitalize(AutoCapitalize::Characters)
+                    // A code, not words: no corrections, and Return goes.
+                    .auto_correct(false)
+                    .return_key_type(ReturnKeyType::Go)
                     .self_stretch(),
             )
             .child(

@@ -100,7 +100,10 @@ fn status() -> impl IntoElement {
         .rounded(px(ui::radius::FULL))
         .bg(ui::surface)
         .hover(|s| s.bg(move || theme().accent))
-        .active(|s| s.bg(move || theme().accent).scale(ui::motion::PRESS))
+        .active(|s| {
+            s.bg(move || theme().accent)
+                .scale(ui::pressed(ui::motion::PRESS))
+        })
         .child(ui::dot(tone))
         .child(
             text(line)
@@ -311,7 +314,7 @@ fn bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
         .w(px(84.0))
         .items_center()
         .gap(px(space::S))
-        .active(|s| s.scale(ui::motion::PRESS_ICON))
+        .active(|s| s.scale(ui::pressed(ui::motion::PRESS_ICON)))
         .child(ui::far_avatar(
             name,
             platform,

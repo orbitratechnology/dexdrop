@@ -47,7 +47,7 @@ fn start(env: impl FnOnce(&mut Environment)) -> (Headless, tempfile::TempDir) {
 fn finished_time(app: &mut Headless) -> String {
     app.press_key("mod+2").unwrap();
     app.wait_for("Report.pdf").unwrap();
-    app.press("label:Report.pdf").unwrap();
+    app.press("label:/^Report\\.pdf, /").unwrap();
     app.wait_for_within("text:/^Today, /", Duration::from_secs(5))
         .unwrap();
     let screen = app.screen();

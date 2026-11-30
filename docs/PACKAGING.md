@@ -19,9 +19,12 @@ it runs.
 | `singleInstance` | `true` | Windows and Linux: launching DexDrop again hands the running app its command line (`next_second_instance`) and exits, so one engine owns the identity and the data; files named on it go to Send. macOS activates the running app itself |
 | `fileTypes` | one type, any file (`mimeTypes: ["*/*"]`, `contentTypes: ["public.data"]`) | Android's share sheet, macOS's Open With and Dock icon, iOS's "Open in": the files go to Send (FR-035). Windows and Linux match file types by extension, and this type lists none, so Open With does not offer DexDrop there |
 | `macos.infoPlist.LSApplicationCategoryType` | `public.app-category.utilities` | The App Store's and Finder's category |
-| `android.targetSdk` | `35` | |
+| `android.targetSdk` | `35` | NSH's default ("what Google Play requires", docs/packaging). Google Play's own policy moves each August; before a Play release, check whether it asks for 36 now (`platforms;android-36` in CI with it) |
 | `android.permissions` | `REQUEST_INSTALL_PACKAGES` | Opening a received APK hands it to the system's installer |
 | `ios.infoPlist.NSCameraUsageDescription` | why DexDrop uses the camera | Scan QR (FR-024); `nsh-extra`'s `camera` feature would add a generic text |
+| `nsh` | `>=0.7.2, <0.8` | Every `nsh` command checks the CLI against it first and stops with one message, rather than build errors from another version |
+| `window` | title, 1040 × 720 by default, at least 360 × 560, the title bar hidden | The first window's launch settings, which it has from its first frame (the Linux runner's own default is a phone's size); the root sets the same in code for `cargo run` and the tests |
+| `ios.privacyManifest` | no tracking; disk space (`E174.1`: free space checked before receiving) and file timestamps (`3B52.1`: modification times of files the user picks) | Joined to NSH's own entries (`C617.1`, `35F9.1`) in the package; App Store Connect refuses an app whose required-reason APIs have no reason |
 
 The engine's own Android needs are in `crates/dexdrop-net/Cargo.toml`
 (`[package.metadata.nsh.android]`), which `nsh` adds to every package of

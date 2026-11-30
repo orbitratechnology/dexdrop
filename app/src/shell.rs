@@ -24,6 +24,10 @@ use crate::{
 fn shortcuts() {
     on_key("mod+o", |_| send_files());
     on_key("mod+shift+o", |_| send_folder());
+    // The menu's Receive, here too: Windows and Linux show no menu bar
+    // while the app draws its own title bar (docs/nsh-desktop), so every
+    // menu shortcut is bound as a key as well.
+    on_key("mod+r", |_| crate::state::open(Tab::Share, Route::Receive));
     on_key("mod+1", |_| set_tab(Tab::Share));
     on_key("mod+2", |_| set_tab(Tab::History));
     on_key("mod+3", |_| set_tab(Tab::Settings));
@@ -62,7 +66,7 @@ fn send_folder() {
 
 /// The application menu on macOS, Windows and Linux (PRD 7.3, 10.3), with
 /// the shortcuts the app's keys also take; nothing on phones.
-fn application_menu() {
+pub(crate) fn application_menu() {
     use nsh_core::{
         desktop::MenuRole,
         element::desktop::{MenuItem, set_application_menu},
@@ -153,13 +157,48 @@ fn application_menu() {
     set_application_menu(menus);
 }
 
+/// Quitting while files move (Cmd+Q, Ctrl+Q, the menu's Quit): ask first,
+/// as docs/nsh-desktop has an app with a running upload do; with nothing
+/// moving it quits at once. However the app stops, the engine is told to
+/// shut down (a direct link it hosts ends, peers and relays hear goodbye).
+pub(crate) fn quit_guard() {
+    use nsh_core::element::desktop::{on_app_quit, on_quit_request, quit};
+    if !crate::state::desktop_platform() {
+        return;
+    }
+    on_quit_request(|| {
+        let moving = engine::transfers().with_untracked(|engine::Transfers(t)| {
+            t.iter().filter(|t| !t.state.is_finished()).count()
+        });
+        if moving == 0 {
+            quit();
+            return;
+        }
+        let what = if moving == 1 {
+            "A transfer is still running.".to_owned()
+        } else {
+            format!("{moving} transfers are still running.")
+        };
+        ui::confirm(
+            "Quit DexDrop?",
+            format!("{what} Quitting stops it; it can be sent again later."),
+            "Quit",
+            quit,
+        );
+    });
+    on_app_quit(|| {
+        bridge::send(Command::Shutdown);
+        std::future::ready(())
+    });
+}
+
+/// The window's content. What the app does whatever window shows (the
+/// menu, the device's events, files handed to it) starts once in
+/// [`crate::App`]: a window's scope ends when it closes (docs/nsh-desktop:
+/// "Closing a window destroys only that window and disposes its signals
+/// and effects"), and the menu-bar extra keeps the app running.
 pub fn shell() -> impl IntoElement {
     shortcuts();
-    application_menu();
-    crate::device::watch();
-    pages::send::take_opened_files();
-    pages::send::take_second_launches();
-    pages::send::take_launch_arguments();
     view()
         .flex_1()
         .bg(move || theme().background)
@@ -176,7 +215,7 @@ pub fn shell() -> impl IntoElement {
 fn nothing_over_the_page() -> bool {
     engine::requests().with(|engine::Requests(requests)| requests.is_empty())
         && sheet().with(|s| *s == Sheet::None)
-        && toasts().with(|t| t.showing == 0)
+        && crate::state::toasts_showing().get().0 == 0
 }
 
 /// Escape goes back while nothing is over the page. Escape has one owner:
@@ -257,8 +296,12 @@ fn tab_stacks() -> impl IntoElement {
     });
     view().flex_1().children(Tab::ALL.map(|t| {
         // Laid out on top of each other and made invisible rather than
-        // taken out of the layout: showing a tab again changes its
-        // visibility alone, not every frame in it.
+        // taken out of the layout. docs/navigation hides inactive tabs with
+        // `display: none`; measured here (tests/perf.rs) that empties their
+        // lists, and showing History again rebuilt ~500 mount items against
+        // under 10. An invisible stack is hidden to each platform's own
+        // check (NSH's `shown_in_layout` exists for the zero-size stacks
+        // that check misses), so back still goes back in the tab that shows.
         view()
             .absolute()
             .top_0()
@@ -490,7 +533,7 @@ fn drawn_tab_bar() -> impl IntoElement {
                 .style_when(move || android, |s| s.justify_start().pt(px(TAB_PILL_TOP)))
                 .gap(px(if android { 4.0 } else { 2.0 }))
                 .hover(move |s| s.bg(move || theme().muted.opacity(0.4)))
-                .active(|s| s.scale(ui::motion::PRESS_ICON))
+                .active(|s| s.scale(ui::pressed(ui::motion::PRESS_ICON)))
                 .child(
                     view()
                         .w(px(if android { TAB_PILL.0 } else { 40.0 }))
@@ -878,7 +921,7 @@ pub(crate) fn toast_stack() -> impl IntoElement {
             .filter(|(.., s)| *s != ToastTransitionStatus::Ending)
             .count();
         shown.set(visible);
-        toasts().update(|t| t.showing = showing);
+        crate::state::toasts_showing().set(crate::state::ToastsShowing(showing));
     };
     // What `state::toast` asked for enters the manager.
     effect(move || {
@@ -926,15 +969,19 @@ pub(crate) fn toast_stack() -> impl IntoElement {
         });
         view().absolute().size(px(0.0)).accessible(false)
     };
-    let phone = ui::mobile();
+    // Per the device, not the OS (a phone's browser too): on phones and
+    // tablets a capsule across the width above the tab bar, rising in and
+    // swiped down; on desktops a card in the bottom corner, swiped
+    // sideways (the Design Guides' table of components per device).
+    let phone = !nsh_core::element::is_desktop();
     let (anchor, swipe) = if phone {
-        (Anchor::TopCenter, SwipeDirection::Up)
+        (Anchor::BottomCenter, SwipeDirection::Down)
     } else {
         (Anchor::BottomRight, SwipeDirection::Right)
     };
     let edge = move || {
         if phone {
-            px(nsh_core::element::safe_area().top.0 + space::S)
+            px(ui::above_tab_bar().max(nsh_core::element::safe_area().bottom.0) + space::S)
         } else {
             px(space::XL)
         }
@@ -942,7 +989,7 @@ pub(crate) fn toast_stack() -> impl IntoElement {
     let placed = overlay().absolute().pointer_events(PointerEvents::BoxNone);
     let placed = if phone {
         placed
-            .top(edge)
+            .bottom(edge)
             .left(px(space::L))
             .right(px(space::L))
             .items_center()

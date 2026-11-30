@@ -92,9 +92,9 @@ fn keys_open_send_and_receive() {
 fn long_press_removes_a_past_transfer() {
     let (mut app, _dir) = start();
     app.press_key("mod+2").unwrap();
-    app.wait_for("label:Report.pdf").unwrap();
+    app.wait_for("label:/^Report\\.pdf, /").unwrap();
     app.answer_dialogs_myself();
-    app.right_click("label:Report.pdf").unwrap();
+    app.right_click("label:/^Report\\.pdf, /").unwrap();
     app.wait_for("label:Remove from History").unwrap();
     app.press("label:Remove from History").unwrap();
     let dialog = app.pending_dialog().expect("an alert").clone();
@@ -104,7 +104,7 @@ fn long_press_removes_a_past_transfer() {
     );
     app.answer_dialog(DialogAnswer::Press("Remove".into()))
         .unwrap();
-    app.wait_for_gone("label:Report.pdf", Duration::from_secs(5))
+    app.wait_for_gone("label:/^Report\\.pdf, /", Duration::from_secs(5))
         .unwrap();
 }
 
@@ -168,7 +168,7 @@ fn shift_f10_opens_a_devices_menu() {
 fn clearing_history_asks_first() {
     let (mut app, _dir) = start();
     app.press_key("mod+2").unwrap();
-    app.wait_for("label:Report.pdf").unwrap();
+    app.wait_for("label:/^Report\\.pdf, /").unwrap();
     app.answer_dialogs_myself();
     app.press("id:clear-history").unwrap();
     assert_eq!(
@@ -179,12 +179,23 @@ fn clearing_history_asks_first() {
         .unwrap();
     app.settle();
     assert!(
-        app.screen().id("label:Report.pdf").is_ok(),
+        app.screen().id("label:/^Report\\.pdf, /").is_ok(),
         "cleared after Cancel"
     );
     app.press("id:clear-history").unwrap();
     app.answer_dialog(DialogAnswer::Press("Clear".into()))
         .unwrap();
-    app.wait_for_gone("label:Report.pdf", Duration::from_secs(5))
+    app.wait_for_gone("label:/^Report\\.pdf, /", Duration::from_secs(5))
         .unwrap();
+}
+
+/// Cmd+Q (a quit request) with nothing moving quits at once: the app asks
+/// first only while a transfer runs (`shell::quit_guard`).
+#[test]
+fn quitting_with_nothing_moving_does_not_ask() {
+    let (mut app, _dir) = start();
+    app.answer_dialogs_myself();
+    app.quit_request().unwrap();
+    assert!(app.pending_dialog().is_none(), "no question");
+    assert!(app.quit(), "quit");
 }

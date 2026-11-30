@@ -131,5 +131,5 @@ fn choice(selected: impl Fn() -> bool + Copy + 'static) -> nsh_base::ButtonEleme
             }
         })
         .style_when(selected, |s| s.shadow_md())
-        .active(|s| s.scale(ui::motion::PRESS_ICON))
+        .active(|s| s.scale(ui::pressed(ui::motion::PRESS_ICON)))
 }

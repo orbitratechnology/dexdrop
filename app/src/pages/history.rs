@@ -171,10 +171,29 @@ fn filter_bar(filter: Signal<Filter>) -> impl IntoElement {
 
 /// A transfer of this session: its progress, a tap from its details.
 fn session_row(t: impl Fn() -> Option<TransferSnapshot> + Copy + 'static) -> impl IntoElement {
-    // A recycled cell shows another row: everything reads the row anew.
-    let s = move || t().unwrap_or_default();
+    // A recycled cell shows another row: everything reads the row anew,
+    // through one memo of it without its lists (copied once an update, not
+    // in each binding).
+    let snapshot = computed(move || t().map(|t| t.without_lists()).unwrap_or_default());
+    let s = move || snapshot.get();
+    // Only finishing swaps the ring for the outcome's mark: a progress
+    // update redraws the ring, it does not build it again.
+    let ended = computed(move || {
+        snapshot.with(|s| s.state.is_finished().then(|| transfer::mark(&s.state)))
+    });
+    let line = move || {
+        let s = s();
+        let dir = if s.direction == Direction::Outgoing {
+            "To"
+        } else {
+            "From"
+        };
+        format!("{dir} {} · {}", s.peer_name, transfer::one_line(&s))
+    };
     ui::pressable()
-        .accessibility_label(move || Some(SharedString::from(s().label)))
+        // What a screen reader says is what the row shows: the label, who
+        // and how far (not the title alone).
+        .accessibility_label(move || Some(SharedString::from(format!("{}, {}", s().label, line()))))
         .on_press(move || {
             if let Some(t) = t() {
                 push(Route::Transfer(Some(t.id)));
@@ -188,9 +207,7 @@ fn session_row(t: impl Fn() -> Option<TransferSnapshot> + Copy + 'static) -> imp
         .hover(move |st| st.bg(move || theme().muted.opacity(0.5)))
         .active(move |st| st.bg(move || theme().muted))
         .child(dynamic(move || {
-            let state = s().state;
-            if state.is_finished() {
-                let (mark, tone) = transfer::mark(&state);
+            if let Some((mark, tone)) = ended.get() {
                 ui::soft_glyph(mark, tone, 40.0).into_element()
             } else {
                 ui::progress_ring(
@@ -206,18 +223,7 @@ fn session_row(t: impl Fn() -> Option<TransferSnapshot> + Copy + 'static) -> imp
                 .flex_1()
                 .gap(px(2.0))
                 .child(ui::strong(move || s().label).number_of_lines(1))
-                .child(
-                    muted(move || {
-                        let s = s();
-                        let dir = if s.direction == Direction::Outgoing {
-                            "To"
-                        } else {
-                            "From"
-                        };
-                        format!("{dir} {} · {}", s.peer_name, transfer::one_line(&s))
-                    })
-                    .number_of_lines(1),
-                ),
+                .child(muted(line).number_of_lines(1)),
         )
         .child(ui::icon(Icon::ChevronRight, 18.0, move || {
             theme().muted_foreground
@@ -240,8 +246,24 @@ fn ask_remove(entry: Option<HistoryEntry>) {
 }
 
 pub fn row(entry: impl Fn() -> Option<HistoryEntry> + Copy + 'static) -> impl IntoElement {
-    let field =
-        move |f: fn(&HistoryEntry) -> String| move || entry().map(|e| f(&e)).unwrap_or_default();
+    // One memo per cell: its bindings read it rather than each copying the
+    // entry (with up to a hundred files) for themselves.
+    let shown = computed(entry);
+    let entry = move || shown.get();
+    let field = move |f: fn(&HistoryEntry) -> String| {
+        move || shown.with(|e| e.as_ref().map(f).unwrap_or_default())
+    };
+    let outcome = computed(move || {
+        shown.with(|e| {
+            e.as_ref().map(|e| match e.outcome {
+                Outcome::Completed => (Icon::Check, Tone::Success, "done"),
+                Outcome::Partial { .. } => (Icon::Alert, Tone::Warning, "partly done"),
+                Outcome::Declined => (Icon::X, Tone::Neutral, "declined"),
+                Outcome::Cancelled => (Icon::X, Tone::Neutral, "stopped"),
+                Outcome::Failed(_) => (Icon::Alert, Tone::Danger, "failed"),
+            })
+        })
+    });
     // Its context menu (a right click, a held finger, Shift+F10 or the
     // Menu key) offers Remove.
     let remove = ui::Action::new("Remove from History", move || ask_remove(entry())).destructive();
@@ -249,7 +271,21 @@ pub fn row(entry: impl Fn() -> Option<HistoryEntry> + Copy + 'static) -> impl In
         .role(nsh_core::element::AccessibilityRole::Button)
         .focusable(true)
         .focus_visible(ui::ring)
-        .optional_label(move || entry().map(|e| SharedString::from(e.label)))
+        // The row's words and how it ended, which its mark shows only as an
+        // icon and a color.
+        .optional_label(move || {
+            shown.with(|e| {
+                e.as_ref().map(|e| {
+                    let how = outcome.with(|o| o.map(|(_, _, how)| how).unwrap_or_default());
+                    SharedString::from(format!(
+                        "{}, {}, {how}, {}",
+                        e.label,
+                        home::summary(e),
+                        ago(e.finished)
+                    ))
+                })
+            })
+        })
         .on_press(move || {
             if let Some(e) = entry() {
                 push(Route::Past(e.transfer_id));
@@ -278,15 +314,9 @@ pub fn row(entry: impl Fn() -> Option<HistoryEntry> + Copy + 'static) -> impl In
                         ),
                 )
                 .child(dynamic(move || {
-                    entry().map(|e| {
-                        let (mark, tone) = match e.outcome {
-                            Outcome::Completed => (Icon::Check, Tone::Success),
-                            Outcome::Partial { .. } => (Icon::Alert, Tone::Warning),
-                            Outcome::Declined | Outcome::Cancelled => (Icon::X, Tone::Neutral),
-                            Outcome::Failed(_) => (Icon::Alert, Tone::Danger),
-                        };
-                        ui::icon(mark, 18.0, move || ui::tone_color(tone))
-                    })
+                    outcome
+                        .get()
+                        .map(|(mark, tone, _)| ui::icon(mark, 18.0, move || ui::tone_color(tone)))
                 }))
                 .child(ui::icon(Icon::ChevronRight, 16.0, move || {
                     theme().muted_foreground
@@ -527,7 +557,12 @@ pub fn when_text(unix: u64) -> String {
     let Some(t) = Local.timestamp_opt(unix as i64, 0).single() else {
         return String::new();
     };
-    let today = Local::now().date_naive();
+    // Today by the app's clock (the system's, or a test's manual one), as
+    // `ago` reads it (the skill: `nsh_core::time` in place of the system's).
+    let now = (nsh_core::time::unix_ms() / 1000.0) as i64;
+    let Some(today) = Local.timestamp_opt(now, 0).single().map(|n| n.date_naive()) else {
+        return String::new();
+    };
     let day = t.date_naive();
     // The user's clock: 14:05 or 2:05 PM (NSH's locale settings).
     let twelve = nsh_core::element::locale_settings()

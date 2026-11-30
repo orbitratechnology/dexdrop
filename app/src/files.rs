@@ -144,6 +144,9 @@ pub fn row(item: FileItem, previewed: bool) -> impl IntoElement {
     };
     let name = item.name().to_owned();
     // An APK on this device shows the app it installs, once read.
+    if let Some(path) = local.as_deref() {
+        want_app_card(path);
+    }
     let card = {
         let local = local.clone();
         move || local.as_deref().and_then(app_card)
@@ -242,7 +245,7 @@ pub fn photo_strip(items: &[FileItem], max: usize) -> Option<View> {
                     .accessibility_label("Open photo")
                     .on_press(move || open(path.clone()))
                     .hover(|s| s.opacity(0.92))
-                    .active(|s| s.scale(ui::motion::PRESS))
+                    .active(|s| s.scale(ui::pressed(ui::motion::PRESS)))
                     .child(thumb(
                         &p.to_string_lossy(),
                         Some(&p),
@@ -296,11 +299,19 @@ pub fn app_cards() -> Signal<AppCards> {
     global::<AppCards>()
 }
 
-/// The app an APK file at `path` installs, once read; asks for it the
-/// first time (Android only).
+/// The app an APK file at `path` installs, once read ([`want_app_card`]
+/// asks for it). Reads only: bindings call it.
 pub fn app_card(path: &Path) -> Option<AppCard> {
-    if let Some(known) = app_cards().with(|c| c.0.get(path).cloned()) {
-        return known;
+    app_cards().with(|c| c.0.get(path).cloned().flatten())
+}
+
+/// Reads the app an APK file at `path` installs, in the background, the
+/// first time it is asked (Android only). Called where a row is made, not
+/// from its bindings: it writes the cards and starts work (docs/coding
+/// guides: bindings only read).
+pub fn want_app_card(path: &Path) {
+    if untracked(|| app_cards().with(|c| c.0.contains_key(path))) {
+        return;
     }
     #[cfg(not(target_arch = "wasm32"))]
     if dexdrop_net::apps::AVAILABLE
@@ -328,7 +339,8 @@ pub fn app_card(path: &Path) -> Option<AppCard> {
             });
         });
     }
-    None
+    #[cfg(target_arch = "wasm32")]
+    let _ = path;
 }
 
 /// "App · 11.2 · 58 MB": what an app row says under its name.

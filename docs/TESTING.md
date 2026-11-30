@@ -149,13 +149,17 @@ Add an id when a test needs a control; add it to this table.
   over Home, once the engine has started. `e2e/app.test.ts` waits for the
   engine (Home's "Visible as …" line, a `text:/…/` regex selector), then
   presses `id:local-network-continue` if it is there, as a person would.
-- **No debug info in the test hosts** (`CARGO_PROFILE_DEV_DEBUG=0` on
-  every e2e step). NSH builds them with cargo's `dev` profile; with full
-  debug info Android's came to 3.7 GB (1.2 GB of `libnsh.so` per ABI) and
-  the emulator refused it (INSUFFICIENT_STORAGE, 5 GB free). Without, it
-  is 752 MB and installs in 6 s; the Linux host is 311 MB instead of
-  1.1 GB. It did not make CI's builds shorter (compiling dominates). Set
-  it locally too when the host is only driven, not debugged.
+- **Line tables only, for every dev build** (`.cargo/config.toml`
+  `[profile.dev] debug = "line-tables-only"`, which NSH's generated
+  workspace reads too). Panics keep their file and line; test binaries and
+  NSH's development hosts are about a third of their size with full debug
+  info (each app test binary was ~1.1 GB, and ~30 of them filled a 50 GB
+  disk); and one setting for `nsh check`, `nsh test` and `cargo test`
+  lets them reuse each other's builds, where a per-step override rebuilt
+  everything for a changed profile. Android's e2e alone goes further
+  (`CARGO_PROFILE_DEV_DEBUG=0` in `scripts/android-checks.sh`): with full
+  debug info its host came to 3.7 GB and the emulator refused it
+  (INSUFFICIENT_STORAGE, 5 GB free); with none it is 752 MB.
 - **Desktop runs declare a window.** Since NSH 0.7.0 a Rust root on the
   desktops shows nothing until it declares `window()`; headless runs as
   macOS or Windows (`tests/design.rs`, `tests/multi.rs`) caught it
@@ -171,8 +175,10 @@ Add an id when a test needs a control; add it to this table.
 - **Never sleep.** Wait for what should appear (`wait_for`, `waitFor`,
   `wait_until` with a condition on the screen), not for time; to check
   that nothing more happens, `settle()` (the engine says when it is idle).
-  Only `tests/perf.rs` still waits in real time, to measure idle screens
-  (after waiting for the engine to run, which starts off the UI thread).
+  Waits for what the engine writes from its own threads are regex
+  selectors too (`tests/ui.rs`: `text:/ · [^ ]{4}-…$/` for a device ID),
+  not polling loops; `tests/perf.rs` runs on the manual clock, so its
+  pauses move the clock rather than sleep.
 - **Manual clock for timers.** `config.clock = Clock::manual(..)` and
   `app.fast_forward(..)` / `run_for(..)` run the app's timers at once
   (`tests/perf.rs`: an idle test went from ~15 s to ~1 s).
@@ -241,6 +247,16 @@ Artifacts are per platform (`dexdrop-android`, `dexdrop-windows-x86_64`,
 
 JUnit reports (`--junit`) go in each job's check artifact
 (`desktop-check-*`, `e2e-apple`, `android-check`, `web-check`).
+
+**Build caches.** `nsh package`, `nsh check` and `nsh test` build in the
+app's own `app/target` (docs/cli: `CARGO_TARGET_DIR` defaults to the
+app's `target/`), so every job that runs them caches it beside the
+workspace's `target` (`Swatinem/rust-cache` `workspaces: . -> target`,
+`app -> target`); before, each NSH build in CI started cold (run 151:
+`nsh package` 8 to 36 min a target). With one dev profile setting for
+every step (`.cargo/config.toml`), the e2e's development host reuses what
+`nsh check` built. The web job no longer builds `dexdrop-web` for wasm on
+its own: `nsh package` builds it, in its own target directory.
 
 Measured in CI run 64: on Linux the e2e step takes 4.7 min (2.8 min
 building the development host, 3 tests at ~27 s under Xvfb), on Windows

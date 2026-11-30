@@ -12,10 +12,17 @@ name = "dexdrop_app"
 [[bin]]
 name = "dexdrop-app"
 path = "src/main.rs"
+# The desktop runner for `cargo run`: no tests of its own, so no test
+# harness to link.
+test = false
 
 [dependencies]
 nsh-core = { version = "=0.7.2", features = ["svg"] }
-nsh-base = "=0.7.2"
+# Without its default features (docs/project-structure: "set
+# `default-features = false` … on `nsh-base`"): the editor, rich editor,
+# plot, terminal and syntax highlighting are not used, and their crates
+# (syntect, two-face, ropey, imara-diff, vte) left every build and package.
+nsh-base = { version = "=0.7.2", default-features = false }
 # NSH's official modules (an nshm): `camera` scans another device's QR code
 # (FR-024). Its feature's [package.metadata.nsh] adds the camera's usage text
 # (iOS) and the camera apps' <queries> (Android) to the packages.

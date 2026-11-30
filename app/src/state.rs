@@ -289,12 +289,21 @@ pub struct Toasts {
     pub next: u64,
     /// Asked for, not yet in the stack.
     pub items: Vec<(u64, NoticeKind, String)>,
-    /// How many the stack shows now (Escape dismisses the newest first).
-    pub showing: usize,
 }
 
 pub fn toasts() -> Signal<Toasts> {
     global::<Toasts>()
+}
+
+/// How many toasts the stack shows now (Escape dismisses the newest
+/// first): a signal of its own, so the stack's updates do not run the
+/// effect that takes new toasts in (docs/coding guides: unrelated state
+/// in one signal).
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct ToastsShowing(pub usize);
+
+pub fn toasts_showing() -> Signal<ToastsShowing> {
+    global::<ToastsShowing>()
 }
 
 /// Puts `text` on the clipboard and says so with `done`, or that it

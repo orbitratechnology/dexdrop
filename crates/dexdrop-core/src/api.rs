@@ -348,6 +348,43 @@ impl Default for TransferSnapshot {
 }
 
 impl TransferSnapshot {
+    /// A copy without its lists (`failures`, `saved_files`, `items`, up to
+    /// a hundred entries each): what a page's many bindings read on every
+    /// progress update, copied without the lists they do not read. Every
+    /// field is named, so a new list cannot slip into the copy unnoticed.
+    pub fn without_lists(&self) -> Self {
+        Self {
+            id: self.id,
+            direction: self.direction,
+            peer_id: self.peer_id,
+            peer_name: self.peer_name.clone(),
+            peer_platform: self.peer_platform.clone(),
+            label: self.label.clone(),
+            files: self.files,
+            folders: self.folders,
+            total_bytes: self.total_bytes,
+            bytes_done: self.bytes_done,
+            files_done: self.files_done,
+            files_failed: self.files_failed,
+            files_skipped: self.files_skipped,
+            rate: self.rate,
+            eta: self.eta,
+            state: self.state.clone(),
+            sas: self.sas.clone(),
+            saved_to: self.saved_to.clone(),
+            failures: Vec::new(),
+            current: self.current.clone(),
+            started: self.started,
+            average_rate: self.average_rate,
+            saved_files: Vec::new(),
+            route: self.route,
+            peer_avatar: self.peer_avatar.clone(),
+            items: Vec::new(),
+            group: self.group,
+            browser_invitation: self.browser_invitation.clone(),
+        }
+    }
+
     pub fn progress(&self) -> f64 {
         if self.total_bytes == 0 {
             if self.state.is_finished() { 1.0 } else { 0.0 }

@@ -91,6 +91,10 @@ pub mod motion {
     pub const SPIN: f32 = 800.0;
     pub const PULSE: f32 = 1400.0;
     pub const PING: f32 = 2400.0;
+    /// The frame rate looping indicators need (docs/animation: a slow
+    /// spinner or pulse looks the same at a lower rate, and the screen may
+    /// refresh less often while it is all that moves).
+    pub const LOOP_FPS: f32 = 30.0;
     /// The soft settle of presses: `cubic-bezier(0.22, 1, 0.36, 1)`.
     pub const SETTLE: [f32; 4] = [0.22, 1.0, 0.36, 1.0];
     /// Distances: a label rising, a popup sliding, items entering.

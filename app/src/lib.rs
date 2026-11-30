@@ -80,6 +80,15 @@ pub fn App() -> impl IntoElement {
         bridge::start();
         // The menu-bar extra, when Settings keep it: it outlives the window.
         tray::watch();
+        // The app's, not the window's: they keep working while the window
+        // is closed and the menu-bar extra keeps the app running, and start
+        // once, not again each time the window opens.
+        shell::application_menu();
+        shell::quit_guard();
+        device::watch();
+        pages::send::take_opened_files();
+        pages::send::take_second_launches();
+        pages::send::take_launch_arguments();
     }
     // Its size at first launch (the packaged runners' own default is a
     // phone's on Linux), then where the user left it.

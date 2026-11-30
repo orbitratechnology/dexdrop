@@ -17,7 +17,9 @@ adb shell df -h /data > "$out/device-storage.txt" 2>&1
 
 # NSH's test host is a debug build: with full debug info its libnsh.so
 # came to 1.2 GB an ABI (3.7 GB for the three), more than the emulator's
-# 5 GB free could install. Line numbers are not needed to drive the UI.
+# 5 GB free could install. Line numbers are not needed to drive the UI, so
+# here even the line tables (.cargo/config.toml) go: nothing else in this
+# job builds the dev profile, so no other build is invalidated.
 export CARGO_PROFILE_DEV_DEBUG=0
 
 e2e=0

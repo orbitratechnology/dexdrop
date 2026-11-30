@@ -532,7 +532,10 @@ pub fn page() -> impl IntoElement {
     let choosing = computed(move || step.get() == Phase::Ready);
     // The device's invitation sends to this browser: nothing to choose.
     let receiving = computed(move || matches!(pasted.get(), Pasted::Ready(inv) if inv.for_browser));
-    let insets = nsh_core::element::safe_area();
+    // The insets as they are now: read in bindings, so rotating a phone or
+    // its browser's bars moving keep the page clear of them (docs/safe
+    // area); the paddings themselves are NSH's native safe-area styles.
+    let insets = nsh_core::element::safe_area;
 
     view()
         .flex_1()
@@ -546,12 +549,13 @@ pub fn page() -> impl IntoElement {
                         } else {
                             COLUMN
                         };
+                        let insets = insets();
                         px(column + insets.left.0 + insets.right.0).into()
                     })
                     .self_center()
-                    .pl(px(space::L + insets.left.0))
-                    .pr(px(space::L + insets.right.0))
-                    .pt(px(space::XL + insets.top.0))
+                    .pl_safe_area_plus(px(space::L))
+                    .pr_safe_area_plus(px(space::L))
+                    .pt_safe_area_plus(px(space::XL))
                     .gap(px(space::XL))
                     .child(brand())
                     .child(this_browser())
@@ -569,10 +573,11 @@ pub fn page() -> impl IntoElement {
                     }))
                     // Room for the action floating over the bottom.
                     .child(view().h(move || -> Length {
+                        let bottom = insets().bottom.0;
                         px(if choosing.get() {
-                            ui::HERO + 2.0 * space::L + insets.bottom.0
+                            ui::HERO + 2.0 * space::L + bottom
                         } else {
-                            space::XXL + insets.bottom.0
+                            space::XXL + bottom
                         })
                         .into()
                     })),
@@ -580,7 +585,7 @@ pub fn page() -> impl IntoElement {
         )
         .child(when(
             move || choosing.get(),
-            move || action(pasted, files, receiving, start, insets.bottom.0),
+            move || action(pasted, files, receiving, start),
         ))
 }
 
@@ -747,6 +752,9 @@ fn device_card(entry: Signal<String>, pasted: Memo<Pasted>) -> View {
                         .value(move || entry.get())
                         .on_change(move |v: &str| entry.set(v.to_owned()))
                         .placeholder("DEXDROP1:… or a link")
+                        // An invitation, not words.
+                        .auto_correct(false)
+                        .auto_capitalize(AutoCapitalize::None)
                         .flex_1(),
                 )
                 .child(
@@ -946,7 +954,6 @@ fn action(
     files: Signal<Vec<Held>>,
     receiving: Memo<bool>,
     start: impl Fn() + Copy + 'static,
-    inset: f32,
 ) -> impl IntoElement {
     let ready = move || matches!(pasted.get(), Pasted::Ready(_)) && files.with(|f| !f.is_empty());
     view()
@@ -955,7 +962,10 @@ fn action(
         .right_0()
         .bottom_0()
         .px(px(space::L))
-        .pb(px(space::L + inset))
+        .pb_safe_area_plus(px(space::L))
+        // Above the software keyboard while it shows, as a bar at the
+        // bottom outside a scroll view (docs/keyboard).
+        .mb_keyboard()
         .items_center()
         .child(dynamic(move || {
             let button = if receiving.get() {
@@ -1273,6 +1283,7 @@ fn ring(value: impl Fn() -> f64 + Copy + 'static) -> impl IntoElement {
         )
         .child(
             text(move || format!("{}%", (value().clamp(0.0, 1.0) * 100.0).floor()))
+                .tabular_nums()
                 .accessible(false)
                 .text_size(px(ui::size::HEADLINE))
                 .font_weight(FontWeight::BOLD)

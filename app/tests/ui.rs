@@ -54,7 +54,7 @@ fn explains_the_local_network_once() {
 
     let mut again = open(&dir);
     wait_for_text(&mut again, "Visible as ");
-    again.wait(Duration::from_millis(500)).unwrap();
+    again.settle();
     assert!(
         !again.screen().texts().contains(&"Find your devices"),
         "explained again: {:?}",
@@ -62,34 +62,46 @@ fn explains_the_local_network_once() {
     );
 }
 
-/// Waits until some text on screen contains `part`.
+/// Waits until some text on screen contains `part` (a regex selector, so
+/// the wait ends when it shows: no polling, docs/testing).
 fn wait_for_text(app: &mut Headless, part: &str) {
-    for _ in 0..100 {
-        if app.screen().texts().iter().any(|t| t.contains(part)) {
-            return;
-        }
-        app.wait(Duration::from_millis(100)).unwrap();
-    }
-    panic!(
-        "no text containing {part:?}; on screen: {:?}",
-        app.screen().texts()
-    );
+    app.wait_for_within(&format!("text:/{}/", regex_escape(part)), WAIT)
+        .unwrap_or_else(|e| panic!("no text containing {part:?}: {e}"));
 }
+
+/// `text` matched literally in a `text:/…/` selector.
+fn regex_escape(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            let special = "\\.+*?()|[]{}^$/".contains(c);
+            special
+                .then_some('\\')
+                .into_iter()
+                .chain(std::iter::once(c))
+        })
+        .collect()
+}
+
+/// How long the engine may take to say what the page waits for.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A device ID at the end of a line: "abcd-efgh-ijkl".
+const DEVICE_ID: &str = "text:/ · [^ ]{4}-[^ ]{4}-[^ ]{4}$/";
 
 /// The "Linux · abcd-efgh-ijkl" line under the device name in Settings.
 fn device_id(app: &mut Headless) -> String {
     let is_id = |s: &str| s.len() == 14 && s.chars().filter(|c| *c == '-').count() == 2;
-    for _ in 0..100 {
-        if let Some(id) = app.screen().texts().iter().find_map(|t| {
+    app.wait_for_within(DEVICE_ID, WAIT)
+        .unwrap_or_else(|e| panic!("no device ID on screen: {e}"));
+    app.screen()
+        .texts()
+        .iter()
+        .find_map(|t| {
             t.rsplit_once(" · ")
                 .map(|(_, id)| id.to_owned())
                 .filter(|id| is_id(id))
-        }) {
-            return id;
-        }
-        app.wait(Duration::from_millis(100)).unwrap();
-    }
-    panic!("no device ID on screen: {:?}", app.screen().texts());
+        })
+        .expect("a device ID")
 }
 
 #[test]
@@ -171,12 +183,7 @@ fn reselecting_a_tab_goes_home_and_receive_gets_a_fresh_code() {
     app.wait_for("Ready to receive").unwrap();
     app.wait_for_within("label:QR code invitation", Duration::from_secs(10))
         .unwrap();
-    for _ in 0..100 {
-        if !app.screen().texts().iter().any(|t| t.contains("····")) {
-            break;
-        }
-        app.wait(Duration::from_millis(100)).unwrap();
-    }
+    app.wait_for_gone("text:/····/", WAIT).ok();
     assert!(
         !app.screen().texts().iter().any(|t| t.contains("····")),
         "no code: {:?}",
@@ -279,14 +286,9 @@ fn resetting_the_identity_gives_a_new_device_id() {
     app.answer_dialog(DialogAnswer::Press("Reset identity".into()))
         .unwrap();
     wait_for_text(&mut app, "This device has a new identity.");
-    let mut after = device_id(&mut app);
-    for _ in 0..100 {
-        if after != before {
-            break;
-        }
-        app.wait(Duration::from_millis(100)).unwrap();
-        after = device_id(&mut app);
-    }
+    app.wait_for_gone(&format!("text:/{}$/", regex_escape(&before)), WAIT)
+        .ok();
+    let after = device_id(&mut app);
     assert_ne!(after, before, "the device ID did not change");
     // The restarted engine is running: no "stopped" banner.
     assert!(
