@@ -390,6 +390,28 @@ fn a_browser_receives_from_a_device_and_saves_the_files() {
     );
 }
 
+/// Opened from a device's link to take its files, the page receives at
+/// once: the link was the tap, there is no Receive to press.
+#[test]
+fn a_link_to_take_files_receives_at_once() {
+    fake();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+    config.data_dir = Some(dir.path().to_path_buf());
+    config.viewport = size(px(390.0), px(760.0));
+    config.environment.window = config.viewport;
+    config.environment.platform = Some("web");
+    let link = format!(
+        "{}#{}",
+        dexdrop_core::invitation::WEB_PAGE,
+        invitation_to_receive("Laptop")
+    );
+    let mut app = Headless::start_at_page(config, &link).unwrap();
+    app.wait_for_within("Received 2 files from Laptop", WAIT)
+        .unwrap();
+    assert!(!app.screen().matches("id:web-receive").unwrap());
+}
+
 /// More than a browser holds is refused, and the page says why.
 #[test]
 fn too_much_for_a_browser_says_so() {

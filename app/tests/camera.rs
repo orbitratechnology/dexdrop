@@ -78,9 +78,10 @@ fn code_page(dir: &tempfile::TempDir) -> Headless {
 }
 
 /// Without a camera there is no Scan button; with one, the photo's QR
-/// code fills in the invitation.
+/// code is the invitation, and what was chosen goes to it at once: no
+/// Send to press.
 #[test]
-fn scanning_a_qr_code_fills_in_the_invitation() {
+fn scanning_a_qr_code_sends_to_the_invitation() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = code_page(&dir);
     app.settle();
@@ -98,12 +99,24 @@ fn scanning_a_qr_code_fills_in_the_invitation() {
     app.press("id:scan-qr").unwrap();
     app.wait_for_within("text:Invitation read.", Duration::from_secs(10))
         .unwrap();
-    let value = app
-        .screen()
-        .input_text("label:Code or invitation")
-        .unwrap()
-        .unwrap_or_default()
-        .to_owned();
+    app.wait_for_gone("label:Code or invitation", Duration::from_secs(10))
+        .unwrap();
     camera::set_backend(None);
-    assert_eq!(value, INVITATION);
+}
+
+/// The eighth character of a code sends: no Send to press.
+#[test]
+fn a_whole_code_typed_sends_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = code_page(&dir);
+    app.type_text("label:Code or invitation", "K7P2-QX9")
+        .unwrap();
+    app.settle();
+    assert!(
+        app.screen().matches("label:Code or invitation").unwrap(),
+        "sent before the code was whole"
+    );
+    app.type_text("label:Code or invitation", "M").unwrap();
+    app.wait_for_gone("label:Code or invitation", Duration::from_secs(10))
+        .unwrap();
 }

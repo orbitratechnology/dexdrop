@@ -308,6 +308,7 @@ fn bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
                 send::send_to(dexdrop_core::api::Target::Peer(id));
             } else {
                 picked().set(Picked(Some(id)));
+                crate::state::picked_code().set(crate::state::PickedCode(None));
                 push(Route::Send);
             }
         })
@@ -356,7 +357,10 @@ fn ask_forget(peer: PeerInfo) {
     );
 }
 
-/// No device yet: a small radar while discovery looks.
+/// No device yet: a small radar while discovery looks. When this network
+/// keeps devices apart, or nobody turned up after a while, the two ways
+/// that need no discovery are right there: this device's code (for the
+/// other to send here), and the other's code (to send there).
 fn looking() -> impl IntoElement {
     let can_open = crate::device::can_open_settings();
     let blocked = move || {
@@ -367,23 +371,23 @@ fn looking() -> impl IntoElement {
             )
         })
     };
-    // After a while with nobody found, say what to check (FR-005).
+    let offline = move || engine::offline().with(|engine::Offline(offline)| offline.is_some());
     let waited = signal(false);
     set_timeout(std::time::Duration::from_secs(8), move || waited.set(true));
+    let stuck = move || !offline() && (blocked() || waited.get());
     let line = move || {
-        engine::status().with(|engine::EngineStatus(status)| engine::offline().with(|engine::Offline(offline)| match status.as_ref().map(|s| &s.discovery) {
-            _ if offline.is_some() => "Nearby devices show up in the app".to_owned(),
-            Some(dexdrop_core::api::DiscoveryStatus::Unavailable(_)) => {
-                "This network doesn't let devices find each other. Tap Receive on the other device and use its code.".to_owned()
-            }
-            _ if waited.get() => {
-                "Not here yet? Open DexDrop on the other device, on the same Wi‑Fi. Or tap Receive there and use its code.".to_owned()
-            }
-            _ => "Looking for devices on this Wi‑Fi…".to_owned(),
-        }))
+        if offline() {
+            "Nearby devices show up in the app"
+        } else if blocked() {
+            "Devices can't see each other here"
+        } else if waited.get() {
+            "Same Wi\u{2011}Fi? Or use a code"
+        } else {
+            "Looking for devices…"
+        }
     };
-    // The radar centered, the Wi‑Fi mark large in it, the words below; a
-    // plain white card, no shadow.
+    // The radar centered, the Wi‑Fi mark large in it (dimmed while this
+    // network keeps devices apart), a few words below; a plain card.
     ui::tile()
         .shadow_none()
         .items_center()
@@ -391,7 +395,13 @@ fn looking() -> impl IntoElement {
         .py(px(space::XL))
         .child(ui::radar(
             120.0,
-            ui::icon(Icon::Wifi, 44.0, move || theme().foreground),
+            ui::icon(Icon::Wifi, 44.0, move || {
+                if blocked() {
+                    theme().muted_foreground
+                } else {
+                    theme().foreground
+                }
+            }),
         ))
         .child(
             muted(line)
@@ -400,6 +410,23 @@ fn looking() -> impl IntoElement {
                 .max_w(px(320.0))
                 .self_center(),
         )
+        .child(when(stuck, || {
+            view()
+                .flex_row()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(space::S))
+                .child(
+                    ui::icon_btn(Icon::Qr, "Show my code", Variant::Secondary)
+                        .test_id("show-code")
+                        .on_press(|| push(Route::Receive)),
+                )
+                .child(
+                    ui::icon_btn(Icon::Keypad, "Enter a code", Variant::Secondary)
+                        .test_id("enter-code")
+                        .on_press(|| push(Route::Code)),
+                )
+        }))
         // A phone that refused the local network turns it back on in the
         // system's settings (FR-014).
         .child(when(

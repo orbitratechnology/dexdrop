@@ -115,9 +115,12 @@ fn take_card() -> impl IntoElement {
         .gap(px(space::M))
         .py(px(space::L))
         .child(
-            muted("Is the other device showing an invitation to take its files?")
-                .w_full()
-                .text_center(),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::S))
+                .child(ui::icon(Icon::Qr, 18.0, move || theme().muted_foreground))
+                .child(muted("Take from their QR")),
         )
         .child(
             view()
@@ -175,13 +178,13 @@ fn code_card() -> impl IntoElement {
         .items_center()
         .gap(px(space::L))
         .py(px(space::XL))
-        .child(
-            muted("Or enter this code on the other device")
-                .w_full()
-                .text_center(),
-        )
+        // The keypad says what the code is for: typed on the other device.
+        .child(ui::icon(Icon::Keypad, 22.0, move || {
+            theme().muted_foreground
+        }))
         .child(
             text(code)
+                .test_id("receive-code")
                 .w_full()
                 .text_center()
                 .text_size(px(ui::size::DISPLAY))

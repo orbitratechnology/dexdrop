@@ -645,17 +645,22 @@ async fn stream_file<W: AsyncWrite + Unpin>(
             len: n as u32,
             hash,
         };
-        // A write blocks while the receiver does not read: give up when it
-        // stops or nothing moves for a minute. When the user pauses or
-        // cancels, the chunk being written is finished first: the Pause or
-        // Cancel that follows must start on a message boundary, or the
-        // receiver reads it as chunk data and fails instead of pausing.
+        // A write blocks while the receiver does not read: give up when
+        // nothing moves for a minute, slice by slice (a slow link, a relay,
+        // a rate limit still moves; a whole chunk in a minute would need
+        // 70 KB/s). When the user pauses or cancels, the chunk being
+        // written is finished first: the Pause or Cancel that follows must
+        // start on a message boundary, or the receiver reads it as chunk
+        // data and fails instead of pausing.
         let mut write = std::pin::pin!(async {
-            wire::write_msg(wr, &Message::Chunk(header)).await?;
-            wr.write_all(&data).await.map_err(WireError::from)
+            stalled(wire::write_msg(wr, &Message::Chunk(header))).await??;
+            for slice in data.chunks(WRITE_SLICE) {
+                stalled(wr.write_all(slice))
+                    .await?
+                    .map_err(WireError::from)?;
+            }
+            Ok::<(), WireError>(())
         });
-        let stall = tokio::time::sleep(WRITE_STALL);
-        tokio::pin!(stall);
         let stop_after = tokio::select! {
             written = &mut write => {
                 written?;
@@ -666,11 +671,9 @@ async fn stream_file<W: AsyncWrite + Unpin>(
                 tokio::select! {
                     written = &mut write => written?,
                     _ = peer_stopped.wait() => return Ok(counted),
-                    _ = &mut stall => return Err(WireError::Timeout.into()),
                 }
                 true
             }
-            _ = &mut stall => return Err(WireError::Timeout.into()),
         };
         pos += n as u64;
         counted += n as u64;
@@ -776,8 +779,40 @@ impl Pacer {
     }
 }
 
-/// How long a chunk write may block before the session is considered lost.
+/// How long a write may make no progress before the session is considered
+/// lost (each slice of a chunk has it anew).
 const WRITE_STALL: Duration = Duration::from_secs(60);
+
+/// How long the receiver waits for the sender's next message. Long: a
+/// sender may legitimately say nothing for minutes (re-reading what was
+/// already sent to resume a large file, fetching an iCloud original); a
+/// link that died is noticed sooner by TCP keepalive (`tls::tcp_link`) or
+/// QUIC's own idle timeout, and a sender that went away by its closing.
+const RECEIVE_SILENCE: Duration = Duration::from_secs(600);
+
+/// A chunk is written this much at a time, each with [`WRITE_STALL`].
+const WRITE_SLICE: usize = 256 * 1024;
+
+/// Reads a chunk's body into `buf`, slice by slice, each within
+/// [`WRITE_STALL`]: a link that died in the middle of a chunk ends the
+/// session within a minute (sooner with TCP keepalive) instead of leaving
+/// the read waiting forever, which also kept a reconnecting sender from
+/// taking over (`Engine::offer_arrived`).
+async fn read_body<R: AsyncRead + Unpin>(rd: &mut R, buf: &mut [u8]) -> Result<(), WireError> {
+    for slice in buf.chunks_mut(WRITE_SLICE) {
+        stalled(rd.read_exact(slice))
+            .await?
+            .map_err(WireError::from)?;
+    }
+    Ok(())
+}
+
+/// `write` within [`WRITE_STALL`], or [`WireError::Timeout`].
+async fn stalled<T>(write: impl std::future::Future<Output = T>) -> Result<T, WireError> {
+    tokio::time::timeout(WRITE_STALL, write)
+        .await
+        .map_err(|_| WireError::Timeout)
+}
 
 /// Set once the peer paused, cancelled, completed or went away.
 #[derive(Default)]
@@ -1317,6 +1352,18 @@ enum Sink {
     /// Memory, for a file that fits in one chunk: written, synced and
     /// committed in one blocking call when it ends.
     Memory(Vec<u8>),
+    /// Nowhere: this one file cannot be written here (too large for the
+    /// disk's format, a name too long, no permission, a file where a
+    /// folder must go). Its chunks are read and dropped, it ends as not
+    /// saved, and the transfer goes on with the next file instead of
+    /// ending, which had the sender reconnect again and again.
+    Discard,
+}
+
+/// Whether a write error ends the session (the disk is full: nothing more
+/// fits) rather than only the file it hit.
+fn ends_session(err: &std::io::Error) -> bool {
+    is_no_space(err)
 }
 
 /// Chunks waiting for the disk writer, per file being received.
@@ -1607,7 +1654,7 @@ impl Receiver<'_> {
             let limit = if self.shared.completed.load(Ordering::SeqCst) {
                 Duration::from_secs(5)
             } else {
-                Duration::from_secs(60)
+                RECEIVE_SILENCE
             };
             let msg = tokio::select! {
                 biased;
@@ -1654,7 +1701,29 @@ impl Receiver<'_> {
                 // A link that drops mid-chunk fails here, not in read_msg.
                 Message::Chunk(header) => {
                     let len = u64::from(header.len);
-                    let handled = self.chunk(&mut rd, header).await;
+                    // A pause or cancel stops a chunk whose bytes stopped
+                    // coming (a link gone silent), not only between
+                    // messages; the session ends either way, and what is
+                    // verified stays.
+                    let handled = {
+                        let chunk = self.chunk(&mut rd, header);
+                        tokio::pin!(chunk);
+                        loop {
+                            tokio::select! {
+                                biased;
+                                changed = control.changed() => {
+                                    if changed.is_err() || *control.borrow() != Control::Run {
+                                        control.mark_changed();
+                                        break None;
+                                    }
+                                }
+                                handled = &mut chunk => break Some(handled),
+                            }
+                        }
+                    };
+                    let Some(handled) = handled else {
+                        continue;
+                    };
                     self.pacer.pace(len).await;
                     handled
                 }
@@ -1761,42 +1830,79 @@ impl Receiver<'_> {
             return Ok(());
         }
         let root = self.fin.journal().destination.clone();
-        if let Some(parent) = planned.temp.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(SessionError::Disk)?;
+        let opened = self.open_temp(&root, &planned.temp, offset).await;
+        let file = match opened {
+            Ok(file) => file,
+            Err(err) if ends_session(&err) => return Err(SessionError::NoSpace),
+            Err(err) => {
+                tracing::warn!("file {index} cannot be written here: {err}");
+                lock(self.live).current = Some(self.offer.entries[index as usize].path.clone());
+                self.current = Some(Current {
+                    index,
+                    file: Sink::Discard,
+                    offset,
+                    size,
+                    whole: blake3::Hasher::new(),
+                    corrupt: true,
+                    counted: 0,
+                });
+                return Ok(());
+            }
+        };
+        let writer = DiskWriter::start(file.into_std().await, offset);
+        self.start_disk_file(index, offset, size, &planned.temp, writer);
+        Ok(())
+    }
+
+    /// Opens (creates) a large file's temporary file, its folders made and
+    /// checked first, and cuts it to its verified prefix.
+    async fn open_temp(
+        &self,
+        root: &std::path::Path,
+        temp: &std::path::Path,
+        offset: u64,
+    ) -> std::io::Result<tokio::fs::File> {
+        if let Some(parent) = temp.parent() {
+            tokio::fs::create_dir_all(parent).await?;
         }
         // Checked again now, not only when planned: a link planted since
         // must not redirect the write (local attackers, FR-045).
         // (The folders: a link at the temporary name itself is removed or
         // refused by the exclusive, non-following open below.)
-        pathsafe::ensure_no_symlinks(&root, planned.temp.parent().unwrap_or(&root))
-            .map_err(|e| SessionError::Disk(std::io::Error::other(e.to_string())))?;
+        pathsafe::ensure_no_symlinks(root, temp.parent().unwrap_or(root))
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
         let mut options = OpenOptions::new();
         options.read(true).write(true);
         if offset == 0 {
             // A fresh file: whatever has that name (a stale temp, a planted
             // link) is removed and the file created exclusively.
-            let _ = tokio::fs::remove_file(&planned.temp).await;
+            let _ = tokio::fs::remove_file(temp).await;
             options.create_new(true);
         }
         #[cfg(unix)]
         options.custom_flags(libc_nofollow());
-        let file = options
-            .open(&planned.temp)
-            .await
-            .map_err(SessionError::Disk)?;
+        let file = options.open(temp).await?;
         // Drop anything past the verified prefix; the writer hashes the
         // prefix, then appends.
-        file.set_len(offset).await.map_err(SessionError::Disk)?;
-        let writer = DiskWriter::start(file.into_std().await, offset);
+        file.set_len(offset).await?;
+        Ok(file)
+    }
 
+    /// A large file's writer started: journaled, counted, current.
+    fn start_disk_file(
+        &mut self,
+        index: u32,
+        offset: u64,
+        size: u64,
+        temp: &std::path::Path,
+        writer: DiskWriter,
+    ) {
         self.fin.journal().set_file(
             index,
             FileProgress {
                 verified: offset,
                 state: FileState::Partial,
-                temp: Some(planned.temp.clone()),
+                temp: Some(temp.to_path_buf()),
                 saved: None,
             },
         );
@@ -1814,7 +1920,6 @@ impl Receiver<'_> {
             corrupt: false,
             counted: offset,
         });
-        Ok(())
     }
 
     async fn chunk<R: AsyncRead + Unpin>(
@@ -1835,20 +1940,38 @@ impl Receiver<'_> {
             return Err(protocol_err("a chunk out of place"));
         }
         let len = header.len as usize;
+        if matches!(cur.file, Sink::Discard) {
+            if self.buf.len() < len {
+                self.buf.resize(chunk_size as usize, 0);
+            }
+            read_body(rd, &mut self.buf[..len]).await?;
+            cur.offset += len as u64;
+            return Ok(());
+        }
         if let Sink::Disk(writer) = &mut cur.file {
             // Read off the network here; verify, hash and write on the
             // writer's thread while the next chunk arrives.
             let mut data = writer.buffer(chunk_size as usize);
             data.resize(len, 0);
-            rd.read_exact(&mut data).await.map_err(WireError::from)?;
-            writer.write(data, header.hash).await?;
+            read_body(rd, &mut data).await?;
+            match writer.write(data, header.hash).await {
+                Ok(()) => {}
+                // This file only (past 4 GiB on a FAT32 card, a write the
+                // disk refused): the rest of it is dropped, the session
+                // goes on.
+                Err(SessionError::Disk(err)) => {
+                    tracing::warn!("file {} cannot be written here: {err}", cur.index);
+                    cur.file = Sink::Discard;
+                    cur.offset += len as u64;
+                    return Ok(());
+                }
+                Err(err) => return Err(err),
+            }
         } else {
             if self.buf.len() < len {
                 self.buf.resize(chunk_size as usize, 0);
             }
-            rd.read_exact(&mut self.buf[..len])
-                .await
-                .map_err(WireError::from)?;
+            read_body(rd, &mut self.buf[..len]).await?;
             let data = &self.buf[..len];
             if cur.corrupt || protocol::chunk_hash(data) != header.hash {
                 // Keep reading this file's chunks, but keep nothing more.
@@ -1899,18 +2022,27 @@ impl Receiver<'_> {
             return Err(protocol_err("the wrong file ended"));
         }
         let mut cur = cur;
-        let (whole, corrupt) = match &mut cur.file {
+        let finished = match &mut cur.file {
+            Sink::Discard => None,
             Sink::Disk(writer) => match writer.finish().await {
-                Ok((whole, corrupt)) => (whole, corrupt),
+                Ok(done) => Some(done),
+                Err(err) if ends_session(&err) => return Err(SessionError::NoSpace),
                 Err(err) => {
-                    return Err(if is_no_space(&err) {
-                        SessionError::NoSpace
-                    } else {
-                        SessionError::Disk(err)
-                    });
+                    tracing::warn!("file {index} could not be finished here: {err}");
+                    None
                 }
             },
-            Sink::Memory(_) => (*cur.whole.finalize().as_bytes(), cur.corrupt),
+            Sink::Memory(_) => Some((*cur.whole.finalize().as_bytes(), cur.corrupt)),
+        };
+        // This one file could not be written: not saved, the next goes on.
+        let Some((whole, corrupt)) = finished else {
+            let temp = self.shared.requested().get(&index).map(|p| p.temp.clone());
+            if let Some(temp) = temp {
+                let _ = tokio::fs::remove_file(&temp).await;
+            }
+            self.fin
+                .finish(index, Err(FileFailure::WriteFailed), cur.counted);
+            return Ok(());
         };
         let verified = !corrupt && cur.offset == cur.size && whole == hash;
         let planned = self.shared.requested().get(&index).cloned();
@@ -1946,7 +2078,7 @@ impl Receiver<'_> {
         let (temp, target) = (planned.temp.clone(), planned.planned.clone());
         // A file on disk was synced by its writer when it finished.
         let small = match cur.file {
-            Sink::Disk(_) => None,
+            Sink::Disk(_) | Sink::Discard => None,
             Sink::Memory(bytes) => Some(bytes),
         };
         // Write (small files), sync and commit in one blocking call, while

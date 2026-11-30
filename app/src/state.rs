@@ -364,6 +364,15 @@ pub fn picked() -> Signal<Picked> {
     global::<Picked>()
 }
 
+/// A code or invitation entered before choosing files (Home's "Enter a
+/// code"): Send's button sends to it once something is chosen.
+#[derive(Clone, Default, PartialEq)]
+pub struct PickedCode(pub Option<String>);
+
+pub fn picked_code() -> Signal<PickedCode> {
+    global::<PickedCode>()
+}
+
 /// Whether the window is wide enough for the desktop layout (PRD 7.3).
 pub fn wide() -> bool {
     window().width >= if is_desktop() { px(720.0) } else { px(900.0) }

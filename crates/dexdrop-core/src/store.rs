@@ -70,7 +70,9 @@ pub struct Settings {
     pub visible: bool,
     /// Where received files go; `None`: the platform default.
     pub download_dir: Option<PathBuf>,
-    /// Accept transfers from trusted devices that allow it without asking.
+    /// Accept transfers from trusted devices that allow it without asking
+    /// (on by default: a device is trusted only after a first transfer
+    /// from it was accepted).
     pub auto_accept_trusted: bool,
     /// Keep a local history of transfers.
     pub keep_history: bool,
@@ -99,7 +101,7 @@ impl Default for Settings {
             device_name: String::new(),
             visible: true,
             download_dir: None,
-            auto_accept_trusted: false,
+            auto_accept_trusted: true,
             keep_history: true,
             allow_metered: false,
             port: 0,
@@ -342,7 +344,7 @@ mod tests {
         let state = StateDir::new(dir.path());
         let mut settings = Settings::load(&state.settings());
         assert!(settings.visible);
-        assert!(!settings.auto_accept_trusted);
+        assert!(settings.auto_accept_trusted);
         settings.device_name = "Desk".into();
         settings.save(&state.settings()).unwrap();
         assert_eq!(Settings::load(&state.settings()).device_name, "Desk");

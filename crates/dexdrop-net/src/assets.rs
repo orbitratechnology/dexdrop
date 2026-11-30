@@ -80,23 +80,33 @@ pub fn android_access(permissions: &[&str], granted: &[bool]) -> Access {
 /// The device's Android API level (`ro.build.version.sdk`); 0 when unknown
 /// or elsewhere.
 pub fn android_api_level() -> u32 {
+    android_property(c"ro.build.version.sdk")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// An Android system property (`ro.product.model`: "Pixel 8"); `None`
+/// when unset, and elsewhere.
+pub fn android_property(name: &std::ffi::CStr) -> Option<String> {
     #[cfg(target_os = "android")]
     {
         let mut value = [0 as libc::c_char; 92]; // PROP_VALUE_MAX
         // SAFETY: a NUL-terminated name and a buffer of PROP_VALUE_MAX
         // bytes, as `__system_property_get` requires.
-        let len = unsafe {
-            libc::__system_property_get(c"ro.build.version.sdk".as_ptr(), value.as_mut_ptr())
-        };
+        let len = unsafe { libc::__system_property_get(name.as_ptr(), value.as_mut_ptr()) };
         if len <= 0 {
-            return 0;
+            return None;
         }
         // SAFETY: the call wrote a NUL-terminated value into the buffer.
         let value = unsafe { std::ffi::CStr::from_ptr(value.as_ptr()) };
-        value.to_string_lossy().trim().parse().unwrap_or(0)
+        let value = value.to_string_lossy().trim().to_owned();
+        (!value.is_empty()).then_some(value)
     }
     #[cfg(not(target_os = "android"))]
-    0
+    {
+        let _ = name;
+        None
+    }
 }
 
 /// Separates a line's fields (see `AssetsBridge.java`).

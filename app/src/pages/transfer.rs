@@ -924,7 +924,9 @@ fn decline(id: TransferId) {
 
 fn request_sheet(r: IncomingRequest) -> impl IntoElement {
     let id = r.id;
-    let trust = signal(false);
+    // On unless switched off: the device's next transfers then arrive
+    // without asking (Settings can turn that off for all devices).
+    let trust = signal(!r.trusted);
     let conflict = signal(ConflictPolicy::KeepBoth);
     let options = signal(false);
     let respond = move |accept: bool| {
@@ -1061,21 +1063,24 @@ fn request_sheet(r: IncomingRequest) -> impl IntoElement {
                 ),
         )
         .child(when(
+            move || !trusted,
+            move || {
+                ui::group().bg(move || theme().background).child(
+                    ui::switch_row(
+                        ui::glyph(Icon::UserCheck, 28.0),
+                        "Trust this device",
+                        move || trust.get(),
+                        move |on| trust.set(on),
+                    )
+                    .test_id("trust"),
+                )
+            },
+        ))
+        .child(when(
             move || options.get(),
             move || {
                 ui::group()
                     .bg(move || theme().background)
-                    .child(when(
-                        move || !trusted,
-                        move || {
-                            ui::switch_row(
-                                ui::glyph(Icon::UserCheck, 28.0),
-                                "Trust this device",
-                                move || trust.get(),
-                                move |on| trust.set(on),
-                            )
-                        },
-                    ))
                     .child(conflict_picker(conflict))
             },
         ))

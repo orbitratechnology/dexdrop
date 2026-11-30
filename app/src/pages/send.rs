@@ -544,6 +544,7 @@ pub fn send_to(target: Target) {
     bridge::send(Command::SendFiles { target, paths });
     selection().set(Selection::default());
     picked().set(Picked(None));
+    crate::state::picked_code().set(crate::state::PickedCode(None));
     // The transfer's progress, with home behind it: the flow is over.
     reset_to(Route::Transfer(None));
 }
@@ -755,8 +756,12 @@ fn dock() -> impl IntoElement {
         }))
 }
 
-/// Straight to the device picked first, else to the device list.
+/// Straight to the device or code picked first, else to the device list.
 fn next() {
+    if let Some(code) = crate::state::picked_code().get_untracked().0 {
+        send_to(code_target(&code));
+        return;
+    }
     match picked_peer() {
         Some(p) => send_to(Target::Peer(p.peer_id)),
         None => push(Route::Devices),
@@ -764,9 +769,24 @@ fn next() {
 }
 
 fn next_label() -> String {
+    if let Some(code) = crate::state::picked_code().get().0 {
+        return match dexdrop_core::invitation::normalize_code(&code) {
+            Some(code) => format!("Send to {}", dexdrop_core::invitation::display_code(&code)),
+            None => "Send".to_owned(),
+        };
+    }
     match picked_peer() {
         Some(p) => format!("Send to {}", p.name),
         None => "Choose device".to_owned(),
+    }
+}
+
+/// Where a code or invitation sends.
+fn code_target(value: &str) -> Target {
+    if dexdrop_core::invitation::is_invitation(value) {
+        Target::Invitation(value.to_owned())
+    } else {
+        Target::Code(value.to_owned())
     }
 }
 
@@ -1861,18 +1881,38 @@ pub fn code_page() -> impl IntoElement {
             take(value);
             return;
         }
-        let target = if dexdrop_core::invitation::is_invitation(value) {
-            Target::Invitation(value.to_owned())
-        } else if dexdrop_core::invitation::normalize_code(value).is_some() {
-            Target::Code(value.to_owned())
-        } else {
+        if !dexdrop_core::invitation::is_invitation(value)
+            && dexdrop_core::invitation::normalize_code(value).is_none()
+        {
             toast(
                 NoticeKind::Error,
                 "Enter the 8-character code, like K7P2-QX9M.",
             );
             return;
-        };
-        send_to(target);
+        }
+        if !has_selection() {
+            // Nothing chosen yet (Home's "Enter a code"): choose, then
+            // Send's button goes to this code.
+            crate::state::picked_code().set(crate::state::PickedCode(Some(value.to_owned())));
+            crate::state::picked().set(Picked(None));
+            crate::state::reset_to(Route::Send);
+            return;
+        }
+        send_to(code_target(value));
+    };
+    // A whole code typed, an invitation pasted or scanned: it goes at once,
+    // with no Send to press (once per value, so editing it does not resend).
+    let tried = signal(String::new());
+    let enter = move |value: String| {
+        entry.set(value.clone());
+        let value = value.trim();
+        let ready = sender_invitation(value).is_some()
+            || dexdrop_core::invitation::is_invitation(value)
+            || dexdrop_core::invitation::normalize_code(value).is_some();
+        if ready && tried.get_untracked() != value {
+            tried.set(value.to_owned());
+            submit();
+        }
     };
     body(
         view()
@@ -1880,14 +1920,9 @@ pub fn code_page() -> impl IntoElement {
             .items_center()
             .child(ui::glyph(Icon::Keypad, 64.0))
             .child(
-                muted("The code is on the other device's Receive screen.")
-                    .text_center()
-                    .w_full(),
-            )
-            .child(
                 ui::field("Code or invitation", ui::FieldSize::Large)
                     .value(move || entry.get())
-                    .on_change(move |v: &str| entry.set(v.to_owned()))
+                    .on_change(move |v: &str| enter(v.to_owned()))
                     .on_submit(move |_: &str| submit())
                     .placeholder("K7P2-QX9M")
                     .auto_capitalize(AutoCapitalize::Characters)
@@ -1908,7 +1943,7 @@ pub fn code_page() -> impl IntoElement {
                                 if text.trim().is_empty() {
                                     toast(NoticeKind::Info, "The clipboard is empty.");
                                 } else {
-                                    entry.set(text.trim().to_owned());
+                                    enter(text.trim().to_owned());
                                 }
                             });
                         }),
@@ -1918,23 +1953,19 @@ pub fn code_page() -> impl IntoElement {
                         move || {
                             ui::icon_btn(Icon::Camera, "Scan QR", Variant::Secondary)
                                 .test_id("scan-qr")
-                                .on_press(move || scan_qr(move |text| entry.set(text)))
+                                .on_press(move || scan_qr(enter))
                         },
                     ))
                     .child(
                         ui::icon_btn(Icon::Qr, "QR picture", Variant::Secondary)
-                            .on_press(move || read_qr_picture(move |text| entry.set(text))),
+                            .on_press(move || read_qr_picture(enter)),
                     ),
             )
             .child(
                 ui::icon_btn(Icon::Paperplane, "Send", Variant::Primary)
                     .test_id("code-send")
                     .self_stretch()
-                    .disabled(move || {
-                        entry.with(|e| e.trim().is_empty())
-                            || (!selection().with(|s| !s.paths.is_empty())
-                                && entry.with(|e| sender_invitation(e.trim()).is_none()))
-                    })
+                    .disabled(move || entry.with(|e| e.trim().is_empty()))
                     .on_press(submit),
             ),
     )

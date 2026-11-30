@@ -836,3 +836,65 @@ decisions; the commits carry the details.
   signing key), a release workflow on tags, AAB and AppImage outputs, and
   whether `dev.dexdrop.app` is under a domain the project owns (an app's
   id cannot change once in a store).
+
+## ADR-014: Staying connected without being asked, and fewer taps
+
+**Context.** An audit of discovery, connections, sessions, transfers and
+file handling across the platforms, against the goal of transfers that
+need as few taps as possible and recover by themselves. It found links
+that died without either side noticing, recoveries that waited for a tap,
+and screens that explained in words what a button could do.
+
+**Decision.**
+
+- *Dead links are noticed.* Every TCP link sends keepalive probes after
+  15 s of silence (5 s apart, three of them) and, on Linux and Android,
+  gives up on data unacknowledged for 30 s (`tls::tcp_link`). Writes and
+  chunk reads go in 256 KiB slices, each with a 60 s stall limit, so a slow
+  link is never mistaken for a dead one and a dead one is never waited on
+  for ever. A receiver waits 10 minutes for the next message (a sender may
+  be hashing a large file).
+- *A new connection takes over.* When the same sender comes back with the
+  same transfer while the receiver's session still runs (its link died
+  unseen), the old session stops as a pause does, even in the middle of a
+  chunk, keeping what it verified, and the new connection resumes from
+  there. Before, it was told "busy" until the old one timed out.
+- *Recovery needs no tap.* After the quick retries an outgoing transfer
+  keeps trying once a minute for an hour, and at once when its device is
+  discovered again, the network changes or the app comes back
+  (`RefreshDiscovery`). Discovery that fails starts again with a growing
+  wait (2 s to a minute). The listening socket is reopened on the same
+  port if accepting keeps failing (iOS reclaims a suspended app's
+  sockets). A device that misses an announcement stays listed 8 s.
+- *A finished transfer offered again* (its sender missed the end) is
+  accepted at once: its files are already there and identical, nothing is
+  sent again, and History keeps one entry.
+- *One file that cannot be written fails alone* (a name taken by a folder,
+  a permission): its bytes are read and dropped, the other files go on,
+  and the transfer completes with issues instead of reconnecting for
+  ever. Only a full disk ends the session.
+- *Addresses best first.* Each device advertises its addresses ranked:
+  the primary route's, other IPv4, IPv6, virtual interfaces last; a code
+  is tried against up to 8 nearby devices, those whose code is open first.
+- *Fewer taps.* Accepting a device trusts it by default (the switch shows
+  in the request, on), and trusted devices' transfers are accepted without
+  asking (Settings turns it off; new installs only). A code sends when its
+  last character is typed; a scanned or pasted invitation sends at once. A
+  code entered before choosing files is kept, and Send's button sends to
+  it. A browser opened from a device's link receives without a tap. New
+  installs take the system's name for the device (a computer's name, an
+  Android phone's model). Home's empty state offers *Show my code* and
+  *Enter a code* instead of telling the user to find them.
+
+**Not done, and why.**
+
+- *An internet→LAN upgrade in the middle of a transfer* (CONNECTIVITY
+  §4.5): the session layer can already resume on another link; switching
+  needs a measured reason (a `RateMeter` policy) and a protocol message, a
+  protocol version of its own.
+- *BLE* (CONNECTIVITY §4.4): native bridges on every platform; the plan
+  stands.
+- *Capability flags in `Hello`*: the protocol version both sides
+  negotiate already gates new messages.
+- *Sending without choosing a device when only one is nearby*: a wrong
+  guess sends files to the wrong device; the list takes one tap.

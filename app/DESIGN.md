@@ -123,6 +123,7 @@ remaining check.
 | Send / Receive: hover and press | Gradient deepens `instant`; scale 0.97 `fast`, soft settle | Deepens only |
 | Status line: visible or hidden | Dot and words change color `fast` | Instant |
 | Looking for devices | Radar pings every `ping`, three rings a third apart | Three still circles |
+| Nobody found (8 s) or the network keeps devices apart | *Show my code* and *Enter a code* appear under the radar; the Wi‑Fi mark dims while the network blocks discovery | Instant |
 | A device appears | Row enters with its list | Instant |
 | Device row: hover and press | Wash `instant`; press wash | Same |
 
@@ -186,7 +187,7 @@ remaining check.
 | Change | Motion | Reduced |
 |---|---|---|
 | Waiting | Radar pings around the avatar | Still circles |
-| Code refreshes | Text changes in place (a value) | — |
+| Code refreshes | Text changes in place (a value); a keypad mark above says it is typed on the other device, and a QR mark heads *Take from their QR* | — |
 | Copy invitation: press | Scale 0.97 | — |
 | Direct link: off → starting → on (or why not) | The row's content swaps in place; a spinner while it starts | The spinner stays still |
 
@@ -195,7 +196,8 @@ remaining check.
 | Change | Motion | Reduced |
 |---|---|---|
 | Request arrives | `ui::sheet` slides up from the bottom while the scrim fades | Appears at once |
-| Options open | Options group appears below | Instant |
+| Trust this device | Shown with the request, on (accepting trusts the device: its next transfers need no answer) | — |
+| Options open | Options group (what to do with a file already there) appears below | Instant |
 | Accept, Decline: press | Scale 0.97 | — |
 | Answered or cancelled | Sheet slides down, the scrim fades out | Instant |
 

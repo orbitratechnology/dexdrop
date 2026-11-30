@@ -25,27 +25,32 @@ network printers) on the local network. Check, in this order:
    - *iOS:* Settings → Privacy & Security → Local Network → DexDrop on.
    - *macOS:* System Settings → Privacy & Security → Local Network →
      DexDrop on.
-   - *Android:* nearby discovery is not available in this build yet (see
-     below); use a code or an invitation.
+   - *Android:* nothing to allow; DexDrop uses the system's own discovery
+     (NsdManager) and keeps Wi-Fi awake while it looks.
 
-If discovery still fails, **pair with a code**: on the receiving device
-tap *Receive*, which shows a code and a QR code; on the sending device tap
-*Send*, choose the files, then *Choose device* → *Use a code* and type it.
-Or copy the invitation, or read its QR code from a screenshot with *QR
-picture*. Invitations contain the receiver's addresses,
-so they work even where discovery is blocked, as long as the devices can
-reach each other directly.
+If discovery still fails, **scan the QR code**: on the receiving device
+tap *Receive* (or *Show my code* on Home, which appears once nobody turns
+up), and on the sending device scan it, or type the 8-character code
+(*Enter a code* on Home, or *Use a code* in the device list). The code
+sends as soon as its last character is typed. The QR code and the
+invitation carry the receiver's addresses and its internet key, so they
+work where discovery is blocked; a code needs discovery to find the
+device it belongs to, so prefer the QR code on such networks.
 
-When discovery cannot run on the network, the Nearby section of the home
-screen says so; on desktops, its refresh button (*Look again*) restarts
-discovery after a network change.
+Discovery that stops (a network change, a phone back from the background)
+starts again on its own: at once when the app comes back or the network
+changes, otherwise after a few seconds, then less often (up to a minute).
+A device that misses a few announcements stays listed for a few seconds
+instead of blinking out.
 
 ## "The device could not be reached"
 
 The device was found but a direct connection failed: usually client
 isolation, a firewall blocking the TCP port, or one device switched
-networks. DexDrop retries on its own a few times; after that, press
-*Retry* once both are on the same network.
+networks. DexDrop retries on its own: quickly at first, then once a
+minute for an hour, and at once when the device shows up again nearby,
+the network changes, or the app comes back to the foreground. *Retry*
+does the same right away.
 
 ## A transfer stopped
 
@@ -69,7 +74,8 @@ Each file is verified with BLAKE3 before it is saved. Messages you may see:
 - *The received data did not pass verification* – it was requested again
   once and still did not match. Check the sending device's storage.
 - *The file could not be saved on the receiving device* – permissions or a
-  name that clashes with a folder.
+  name that clashes with a folder. Only that file fails; the rest of the
+  transfer goes on.
 
 A file that fails is never saved, not even partly.
 

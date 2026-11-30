@@ -94,10 +94,33 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin + 'static> Link for T {}
 /// A boxed [`Link`].
 pub type BoxLink = Box<dyn Link>;
 
-/// A TCP connection as a [`BoxLink`], with Nagle's algorithm off.
+/// A TCP connection as a [`BoxLink`], with Nagle's algorithm off and dead
+/// peers noticed: keepalive probes after 15 s of silence, every 5 s, three
+/// of them, so a phone that walked out of the Wi-Fi or went to sleep ends
+/// the connection in about half a minute instead of never (a half-open
+/// socket otherwise waits forever for bytes that will not come). On Linux
+/// and Android, unacknowledged data also ends it after 30 s.
 pub fn tcp_link(tcp: TcpStream) -> BoxLink {
     tcp.set_nodelay(true).ok();
+    keepalive(&tcp);
     Box::new(tcp)
+}
+
+fn keepalive(tcp: &TcpStream) {
+    use std::time::Duration;
+    let sock = socket2::SockRef::from(tcp);
+    let probes = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(15))
+        .with_interval(Duration::from_secs(5));
+    #[cfg(not(any(target_os = "windows", target_os = "openbsd", target_os = "redox")))]
+    let probes = probes.with_retries(3);
+    if let Err(err) = sock.set_tcp_keepalive(&probes) {
+        tracing::debug!("TCP keepalive: {err}");
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if let Err(err) = sock.set_tcp_user_timeout(Some(Duration::from_secs(30))) {
+        tracing::debug!("TCP user timeout: {err}");
+    }
 }
 
 /// The client half of a TLS stream.

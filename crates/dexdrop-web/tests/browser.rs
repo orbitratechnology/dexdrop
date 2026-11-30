@@ -105,6 +105,15 @@ async fn a_browser_sends_files_with_an_invitation() {
     let relay = relay_url.to_string();
     let mut desk = Device::start(&relay).await;
     let inv = desk.invitation(&relay).await;
+    // The same notes are already there: the device asks the browser for
+    // their hash and does not take them again (FR-059).
+    let downloads = desk.dir.path().join("Downloads");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(
+        downloads.join("notes.txt"),
+        file("notes.txt", 70_000, 3).bytes(),
+    )
+    .unwrap();
 
     let secret = dexdrop_web::new_secret();
     let mut session = dexdrop_web::connect_insecure(&secret, &inv).await.unwrap();
@@ -162,8 +171,8 @@ async fn a_browser_sends_files_with_an_invitation() {
             failed: 0
         }
     );
-    assert_eq!(last, 9_070_000);
-    let downloads = desk.dir.path().join("Downloads");
+    assert_eq!(last, 9_000_000, "only the photo crossed");
+    assert!(!downloads.join("notes (1).txt").exists());
     assert_eq!(
         std::fs::read(downloads.join("photo.jpg")).unwrap(),
         file("photo.jpg", 9_000_000, 7).bytes()

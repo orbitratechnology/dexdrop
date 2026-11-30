@@ -423,14 +423,6 @@ pub fn page() -> impl IntoElement {
     let files = signal(Vec::<Held>::new());
     let phase = signal(Phase::Ready);
     let running = signal(Running::default());
-    // An invitation in the page's address (`…/#DEXDROP1:…`) fills it in.
-    spawn(async move {
-        if let Some(text) = app_url().await.as_deref().and_then(invitation_in)
-            && entry.with_untracked(|e| e.is_empty())
-        {
-            entry.set(text);
-        }
-    });
     let pasted = computed(move || entry.with(|e| read_invitation(e, now())));
     let total = move || files.with(|f| f.iter().map(|h| h.0.bytes().len() as u64).sum::<u64>());
 
@@ -518,6 +510,19 @@ pub fn page() -> impl IntoElement {
             running.set(Running(Some(Rc::new(std::cell::Cell::new(Some(task))))));
         })
     };
+    // An invitation in the page's address (`…/#DEXDROP1:…`) fills it in. A
+    // device's invitation to take its files starts receiving at once:
+    // opening its link was the tap.
+    spawn(async move {
+        if let Some(text) = app_url().await.as_deref().and_then(invitation_in)
+            && entry.with_untracked(|e| e.is_empty())
+        {
+            entry.set(text);
+            if matches!(pasted.get_untracked(), Pasted::Ready(inv) if inv.for_browser) {
+                start();
+            }
+        }
+    });
     let cancel = move || {
         if let Some(task) = running.with_untracked(|r| r.0.as_ref().and_then(|c| c.take())) {
             task.cancel();

@@ -356,6 +356,20 @@ pub async fn send_files<S: AsyncRead + AsyncWrite + Unpin>(
                 let hash = *blake3::hash(data).as_bytes();
                 send(s, &Message::FileEnd { index, hash }).await?;
             }
+            // The receiver has a file of this name and size: if the content
+            // is the same, nothing is sent (FR-059).
+            Message::Probe { index } => {
+                let file = files
+                    .get(index as usize)
+                    .ok_or_else(|| WebError::Protocol(format!("no file {index}")))?;
+                let hash = Some(*blake3::hash(file.bytes()).as_bytes());
+                send(s, &Message::FileHash { index, hash }).await?;
+            }
+            // Already there (identical): as good as sent.
+            Message::Skip {
+                already_received: true,
+                ..
+            } => done += 1,
             Message::Skip { .. } => {}
             Message::FileResult { failure, .. } => {
                 done += 1;

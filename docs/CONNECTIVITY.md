@@ -29,10 +29,12 @@ are all in the **link layer**:
 - no link when devices share no network, other than going through the
   internet;
 - no measurement of the link before or while it is used;
-- one weakness in connecting: a sender tries a device's addresses **one
-  after another, with a 4 s timeout each** (`outgoing.rs`, `connect_one`).
-  A dead address (a VPN or Docker interface, a stale IPv6 address, a
-  second Wi-Fi) costs 4 s before the right one is tried.
+- one weakness in connecting (fixed since, §4.1): a sender tried a
+  device's addresses **one after another, with a 4 s timeout each**. A
+  dead address (a VPN or Docker interface, a stale IPv6 address, a second
+  Wi-Fi) cost 4 s before the right one was tried. Addresses are now raced,
+  250 ms apart, and each device advertises its addresses best first (the
+  primary route's, then other IPv4, IPv6, virtual interfaces last).
 
 The transfer engine needs no change for any link below. Each one ends in
 an IP address, and TCP + TLS 1.3 runs over it as it does today.

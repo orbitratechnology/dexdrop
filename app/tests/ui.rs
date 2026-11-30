@@ -134,7 +134,7 @@ fn receive_shows_a_code_and_closes_it() {
     wait_for_text(&mut app, "Visible as ");
     app.press("id:receive").unwrap();
     app.wait_for("Ready to receive").unwrap();
-    wait_for_text(&mut app, "Or enter this code");
+    app.wait_for("id:receive-code").unwrap();
     app.wait_for_within("label:QR code invitation", Duration::from_secs(10))
         .unwrap();
     app.wait_for("id:copy-invitation").unwrap();
@@ -341,4 +341,49 @@ fn diagnostics_open_in_a_dialog_that_escape_closes() {
     app.wait_for_gone("role:dialog[Diagnostics]", Duration::from_secs(5))
         .unwrap();
     app.wait_for("Export diagnostics").unwrap();
+}
+
+/// Nobody found after a while: Home offers the ways that need no
+/// discovery as buttons. A code entered before anything is chosen waits:
+/// Send opens to choose, and its button then sends to that code.
+#[test]
+fn home_without_devices_offers_codes_and_remembers_one() {
+    let dir = tempfile::tempdir().unwrap();
+    for state in [dir.path().to_path_buf(), dir.path().join("state")] {
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("settings.json"),
+            r#"{"local_network_explained":true,"device_name":"Phone"}"#,
+        )
+        .unwrap();
+    }
+    // SAFETY: every test sets the same values before starting the app.
+    unsafe {
+        std::env::set_var("DEXDROP_NO_DISCOVERY", "1");
+        std::env::set_var("DEXDROP_KEY_STORE", "file");
+        std::env::set_var("DEXDROP_DIRECT_LINK", "none");
+    }
+    let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+    config.data_dir = Some(dir.path().to_path_buf());
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("Nearby").unwrap();
+    assert!(app.screen().id("id:enter-code").is_err(), "offered at once");
+    app.fast_forward(Duration::from_secs(9)).unwrap();
+    app.wait_for("id:show-code").unwrap();
+    app.press("id:enter-code").unwrap();
+    app.wait_for_within("label:Code or invitation", Duration::from_secs(5))
+        .unwrap();
+    // The whole code typed: on to choosing what to send.
+    app.type_text("label:Code or invitation", "k7p2qx9m")
+        .unwrap();
+    app.wait_for_within("id:pick-files", Duration::from_secs(5))
+        .unwrap();
+    let file = dir.path().join("plan.pdf");
+    std::fs::write(&file, vec![1u8; 2048]).unwrap();
+    app.on_pick_paths(vec![file]).unwrap();
+    app.press("id:pick-files").unwrap();
+    app.wait_for_within("id:next", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for("Send to K7P2-QX9M").unwrap();
 }

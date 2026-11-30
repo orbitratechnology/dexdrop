@@ -290,13 +290,27 @@ pub async fn spawn(
     });
 
     let accept_ctx = ctx.clone();
+    let listen = config.listen;
     let listener_task = tokio::spawn(async move {
+        let mut listener = Some(listener);
         // Bounds what unknown peers can hold open: in total and per address.
         let slots = Arc::new(tokio::sync::Semaphore::new(MAX_INBOUND));
         let per_ip: Arc<Mutex<HashMap<IpAddr, usize>>> = Arc::default();
+        let mut failures = 0u32;
         loop {
-            match listener.accept().await {
+            let Some(active) = listener.as_ref() else {
+                match bind_listener(listen, port) {
+                    Ok(fresh) => {
+                        tracing::info!("listening again on port {port}");
+                        listener = Some(fresh);
+                    }
+                    Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                }
+                continue;
+            };
+            match active.accept().await {
                 Ok((tcp, from)) => {
+                    failures = 0;
                     // IPv4 peers reach the dual-stack socket as
                     // ::ffff:a.b.c.d: one count per peer either way.
                     let ip = from.ip().to_canonical();
@@ -331,6 +345,15 @@ pub async fn spawn(
                 }
                 Err(err) => {
                     tracing::warn!("accept failed: {err}");
+                    failures += 1;
+                    // A socket that keeps failing (iOS reclaims a
+                    // suspended app's sockets) is opened again on the
+                    // same port, which discovery advertises.
+                    if failures.is_multiple_of(10) {
+                        // Closed first, so the port is free for the new one.
+                        listener = None;
+                        continue;
+                    }
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
             }
@@ -359,6 +382,9 @@ pub async fn spawn(
         direct_stop: false,
         invitation_lacks_relay: false,
         waiting_for_relay: false,
+        showing_invitation: false,
+        discovery_retry: None,
+        fading: HashMap::new(),
     };
     if actor.ctx.direct.as_ref().is_some_and(|d| d.can_host()) {
         actor.direct_state = DirectState::Off;
@@ -403,7 +429,13 @@ fn bind_dual_stack(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::from_std(socket.into())
 }
 
+/// The name a new install shows: the system's own name for the device
+/// where it has one people recognize (a computer's name, a phone's
+/// model), else its kind and a few characters of its ID.
 fn default_device_name(platform: &str, id: &PeerId) -> String {
+    if let Some(name) = system_device_name(platform) {
+        return name;
+    }
     let kind = match platform {
         "android" => "Android device",
         "ios" => "iPhone",
@@ -414,6 +446,64 @@ fn default_device_name(platform: &str, id: &PeerId) -> String {
         _ => "Device",
     };
     format!("{kind} {}", id.to_string()[..4].to_ascii_uppercase())
+}
+
+/// The system's name for this device, if it is one a person would know it
+/// by: Android's model ("Pixel 8"); a computer's name, tidied
+/// ("Annas-MacBook-Air.local" is "Annas MacBook Air"), unless it is a
+/// generated one ("DESKTOP-7F3K2LQ", "localhost"). iOS gives apps only
+/// "iPhone", so the kind and ID do better there.
+fn system_device_name(platform: &str) -> Option<String> {
+    let raw = match platform {
+        "android" => crate::assets::android_property(c"ro.product.model")?,
+        "macos" | "linux" => hostname()?,
+        "windows" => std::env::var("COMPUTERNAME").ok()?,
+        _ => return None,
+    };
+    tidy_device_name(&raw)
+}
+
+fn tidy_device_name(raw: &str) -> Option<String> {
+    let name = raw.trim();
+    let name = name.strip_suffix(".local").unwrap_or(name);
+    let name = name.strip_suffix(".lan").unwrap_or(name);
+    let generated = ["DESKTOP-", "LAPTOP-", "WIN-"]
+        .iter()
+        .any(|p| name.to_ascii_uppercase().starts_with(p))
+        || matches!(
+            name.to_ascii_lowercase().as_str(),
+            "" | "localhost" | "localhost.localdomain" | "ubuntu" | "debian" | "fedora"
+        )
+        // A container's or a cloud machine's: "3f9a1c27b4e0", "ip-10-0-0-12".
+        || (name.len() >= 8 && name.chars().all(|c| c.is_ascii_hexdigit()))
+        || name.starts_with("ip-");
+    if generated {
+        return None;
+    }
+    let name: String = name
+        .chars()
+        .map(|c| if c == '-' || c == '_' { ' ' } else { c })
+        .collect();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty()).then(|| name.chars().take(40).collect())
+}
+
+#[cfg(unix)]
+fn hostname() -> Option<String> {
+    let mut buf = [0 as libc::c_char; 256];
+    // SAFETY: the buffer and its length; the name is NUL-terminated within
+    // it on success (the last byte stays 0 if it was cut).
+    if unsafe { libc::gethostname(buf.as_mut_ptr(), buf.len() - 1) } != 0 {
+        return None;
+    }
+    // SAFETY: NUL-terminated, see above.
+    let name = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) };
+    Some(name.to_string_lossy().into_owned())
+}
+
+#[cfg(not(unix))]
+fn hostname() -> Option<String> {
+    None
 }
 
 /// What the engine's tasks share.
@@ -559,6 +649,10 @@ struct Transfer {
     peer_key: Option<[u8; 32]>,
     /// Waiting to be dialed: its invitation's token and expiry.
     waiting: Option<([u8; 16], u64)>,
+    /// The sender came back for this transfer while its old session still
+    /// runs here (its link died unnoticed): the old one is paused, keeping
+    /// its progress, and this one resumes when it has ended.
+    takeover: Option<OfferArrived>,
 }
 
 struct OutgoingPlan {
@@ -661,7 +755,21 @@ struct Actor {
     invitation_lacks_relay: bool,
     /// Waiting for the home relay (one wait at a time).
     waiting_for_relay: bool,
+    /// An invitation is on screen (made, not closed): a network change
+    /// makes it anew, with the addresses this device has now.
+    showing_invitation: bool,
+    /// Discovery stopped with an error (an iPhone back from the
+    /// background, mDNSResponder restarting): when to start it again, and
+    /// how many times it failed in a row (the wait doubles, to a minute).
+    discovery_retry: Option<(Instant, u32)>,
+    /// Devices discovery said were gone, and when: they stay listed a few
+    /// seconds, so one lost announcement (a phone's Wi-Fi napping, a busy
+    /// network dropping multicast) does not make them blink out and back.
+    fading: HashMap<PeerId, Instant>,
 }
+
+/// How long a device discovery lost stays listed, unless it is seen again.
+const FADE: Duration = Duration::from_secs(8);
 
 /// How long an invitation waits for its home relay before it stays as it
 /// is (devices on the same network or with a direct path still use it).
@@ -728,6 +836,9 @@ impl Actor {
             }
             Err(err) => {
                 self.discovery_status = DiscoveryStatus::Unavailable(err);
+                let failures = self.discovery_retry.map_or(0, |(_, n)| n) + 1;
+                let wait = Duration::from_secs((2u64 << failures.min(5)).min(60));
+                self.discovery_retry = Some((Instant::now() + wait, failures));
             }
         }
     }
@@ -907,6 +1018,7 @@ impl Actor {
                 rate: RateMeter::default(),
                 peer_key: None,
                 waiting: None,
+                takeover: None,
             },
         );
     }
@@ -1018,6 +1130,7 @@ impl Actor {
             Command::CloseInvitations => {
                 lock(&self.ctx.invitations).clear();
                 self.invitation_lacks_relay = false;
+                self.showing_invitation = false;
                 self.readvertise();
                 self.emit(Event::InvitationsClosed);
                 // No one else can join without an invitation.
@@ -1109,10 +1222,21 @@ impl Actor {
                 }
             }
             Command::RefreshDiscovery => {
-                self.addrs = local_addrs();
+                // The app came back (from the background, from sleep) or
+                // the user asked: discovery runs again if it had stopped,
+                // the network is read anew, and what stalled tries again.
+                if self.config.discovery
+                    && !self.awaiting_explanation()
+                    && !matches!(self.discovery_status, DiscoveryStatus::Active)
+                {
+                    self.discovery = None;
+                    self.start_discovery();
+                }
+                self.network_changed(local_addrs());
                 self.advertised = None;
                 self.readvertise();
                 self.emit_status();
+                self.nudge(None);
             }
             Command::ExportDiagnostics => {
                 let report = self.diagnostics();
@@ -1380,7 +1504,9 @@ impl Actor {
                 peer_id: request.peer_id,
                 name: request.peer_name.clone(),
                 platform: request.peer_platform.clone(),
-                auto_accept: false,
+                // Trusted when accepting: its next transfers need no answer
+                // (Settings and the device's row switch that off).
+                auto_accept: true,
                 added: unix_now(),
                 avatar: request.peer_avatar.clone(),
             });
@@ -1461,6 +1587,7 @@ impl Actor {
             DEFAULT_TTL_SECS,
         );
         inv.direct = direct;
+        self.showing_invitation = true;
         self.invitation_lacks_relay = inv.remote.as_ref().is_some_and(|r| r.relay.is_none());
         if self.invitation_lacks_relay {
             self.wait_for_relay();
@@ -1895,17 +2022,30 @@ impl Actor {
                         }
                     }
                 }
-                peers.insert(found.peer_id, found);
+                let peer = found.peer_id;
+                peers.insert(peer, found);
                 drop(peers);
+                self.fading.remove(&peer);
+                self.discovery_retry = None;
                 self.emit_peers();
+                // Back in sight: a send to it that stopped for want of a
+                // link starts again now, not when someone taps Retry.
+                self.nudge(Some(peer));
             }
             DiscoveryEvent::Lost(id) => {
-                lock(&self.ctx.peers).remove(&id);
-                self.emit_peers();
+                if lock(&self.ctx.peers).contains_key(&id) {
+                    self.fading.insert(id, Instant::now() + FADE);
+                }
             }
             DiscoveryEvent::Unavailable(reason) => {
                 self.discovery_status = DiscoveryStatus::Unavailable(reason);
                 self.emit_status();
+                // Not for good: it starts again after a while (doubling, to
+                // a minute), and at once when the app comes back.
+                let failures = self.discovery_retry.map_or(0, |(_, n)| n) + 1;
+                let wait = Duration::from_secs((2u64 << failures.min(5)).min(60));
+                self.discovery = None;
+                self.discovery_retry = Some((Instant::now() + wait, failures));
             }
         }
     }
@@ -1936,8 +2076,31 @@ impl Actor {
                 let _ = decide.send(Decision::Reject(RejectReason::InvalidManifest));
                 return;
             }
-            if self.transfers.get(&id).is_some_and(|t| t.running) {
-                let _ = decide.send(Decision::Reject(RejectReason::Busy));
+            if let Some(t) = self.transfers.get_mut(&id)
+                && t.running
+            {
+                // The same sender, the same files, back while the session
+                // here still runs: its link died without this side seeing
+                // it (a phone walking out of the Wi-Fi). Answering "busy"
+                // left it retrying until this side gave up a minute later;
+                // instead the old session stops (its progress kept, as a
+                // pause keeps it) and the new connection takes over.
+                if let Some(earlier) = t.takeover.take() {
+                    let _ = earlier.decide.send(Decision::Reject(RejectReason::Busy));
+                }
+                let _ = t.control.send(Control::Pause);
+                t.takeover = Some(OfferArrived {
+                    peer_id,
+                    peer_name,
+                    peer_platform,
+                    sas,
+                    via_invitation,
+                    offer,
+                    decide,
+                    route,
+                    key,
+                    avatar,
+                });
                 return;
             }
             let mut snap = self
@@ -1959,9 +2122,26 @@ impl Actor {
             self.start_incoming(id, journal, decide);
             return;
         }
-        if self.transfers.contains_key(&id) {
-            let _ = decide.send(Decision::Reject(RejectReason::Busy));
-            return;
+        // The sender missed the end of a transfer this device finished (the
+        // link died with the last message): it offers the same files again.
+        // They are already here and identical, so accepting moves nothing
+        // and lets the sender finish too, instead of a "busy" it would
+        // retry until it gave up.
+        let mut finished_here = false;
+        if let Some(t) = self.transfers.get(&id) {
+            finished_here = t.snap.direction == Direction::Incoming
+                && t.snap.peer_id == Some(peer_id)
+                && !t.running
+                && matches!(
+                    t.snap.state,
+                    TransferState::Completed | TransferState::CompletedWithIssues
+                );
+            if !finished_here {
+                let _ = decide.send(Decision::Reject(RejectReason::Busy));
+                return;
+            }
+            self.transfers.remove(&id);
+            self.order.retain(|o| *o != id);
         }
         // One unanswered request per device, a few in total: a device that
         // floods offers cannot crowd out the others.
@@ -2029,16 +2209,19 @@ impl Actor {
             t.peer_key = key;
         }
 
-        let auto = settings.auto_accept_trusted
-            && trusted.is_some_and(|p| p.auto_accept)
-            && request.enough_space();
+        let auto = finished_here
+            || (settings.auto_accept_trusted
+                && trusted.is_some_and(|p| p.auto_accept)
+                && request.enough_space());
         if auto {
             let journal = new_journal(&request, &offer, ConflictPolicy::KeepBoth);
             self.start_incoming(id, journal, decide);
-            self.notice(
-                NoticeKind::Info,
-                format!("Receiving {} from {}.", request.label, request.peer_name),
-            );
+            if !finished_here {
+                self.notice(
+                    NoticeKind::Info,
+                    format!("Receiving {} from {}.", request.label, request.peer_name),
+                );
+            }
             return;
         }
         let t = self.transfers.get_mut(&id).expect("just inserted");
@@ -2058,6 +2241,17 @@ impl Actor {
             return;
         };
         t.running = false;
+        // A newer connection waits to take over: it resumes from what this
+        // session saved, and the pause it ended with is never shown.
+        if let Some(takeover) = t.takeover.take() {
+            if matches!(result, Ok(SessionEnd::Paused { by_peer: false }) | Err(_)) {
+                self.offer_arrived(takeover);
+                return;
+            }
+            // It ended for good meanwhile (cancelled, finished): nothing
+            // to take over.
+            let _ = takeover.decide.send(Decision::Reject(RejectReason::Busy));
+        }
         apply_live(&mut t.snap, &t.live);
         if matches!(result, Ok(SessionEnd::Completed)) {
             t.snap.average_rate = t.rate.average(t.snap.bytes_done);
@@ -2156,14 +2350,90 @@ impl Actor {
     }
 
     fn housekeeping(&mut self) {
-        // Network changes (FR-013) and code expiry change the advertisement.
-        let addrs = local_addrs();
-        if addrs != self.addrs {
-            self.addrs = addrs;
+        // Devices lost a while ago and not seen since go from the list.
+        let now = Instant::now();
+        let gone: Vec<PeerId> = self
+            .fading
+            .iter()
+            .filter(|(_, at)| now >= **at)
+            .map(|(id, _)| *id)
+            .collect();
+        if !gone.is_empty() {
+            let mut peers = lock(&self.ctx.peers);
+            for id in &gone {
+                self.fading.remove(id);
+                peers.remove(id);
+            }
+            drop(peers);
+            self.emit_peers();
+        }
+        // Discovery that stopped with an error starts again when its wait
+        // is over.
+        if let Some((at, _)) = self.discovery_retry
+            && Instant::now() >= at
+            && self.discovery.is_none()
+            && self.config.discovery
+            && !self.awaiting_explanation()
+        {
+            self.start_discovery();
             self.advertised = None;
             self.emit_status();
         }
+        // Network changes (FR-013) and code expiry change the advertisement.
+        let addrs = local_addrs();
+        if addrs != self.addrs {
+            self.network_changed(addrs);
+            self.advertised = None;
+            self.emit_status();
+            self.nudge(None);
+        }
         self.readvertise();
+    }
+
+    /// The device's addresses are now `addrs` (another Wi-Fi, a VPN, a
+    /// cable): the internet endpoint looks for its paths again (Android
+    /// tells native code nothing of it), and the invitations showing carry
+    /// the new addresses.
+    fn network_changed(&mut self, addrs: Vec<std::net::IpAddr>) {
+        let changed = addrs != self.addrs;
+        self.addrs = addrs;
+        if let Some(endpoint) = self.ctx.remote.clone() {
+            tokio::spawn(async move { endpoint.network_change().await });
+        }
+        if changed {
+            if self.showing_invitation {
+                self.create_invitation();
+            }
+            self.refresh_waiting();
+        }
+    }
+
+    /// Sends that stopped for want of a link (to `peer`, or to any device)
+    /// try again now: the device came back in sight, the network changed,
+    /// the app returned. Before, they waited for a tap on Retry after their
+    /// own retries ran out, and those restored after a restart always did.
+    fn nudge(&mut self, peer: Option<PeerId>) {
+        let stalled: Vec<TransferId> = self
+            .transfers
+            .iter()
+            .filter(|(_, t)| {
+                t.outgoing.is_some()
+                    && t.waiting.is_none()
+                    && matches!(t.snap.state, TransferState::Interrupted { .. })
+                    && peer.is_none_or(|p| t.snap.peer_id == Some(p))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in stalled {
+            let Some(t) = self.transfers.get_mut(&id) else {
+                continue;
+            };
+            if t.running {
+                let _ = t.control.send(Control::Run);
+            } else {
+                self.start_outgoing(id);
+            }
+        }
     }
 
     fn readvertise(&mut self) {
@@ -2237,16 +2507,20 @@ impl Actor {
             let _ = self.trust.save(&self.ctx.state.trusted());
             self.emit(Event::Trusted(self.trust.peers.clone()));
         }
+        let mut known = lock(&self.ctx.known);
+        // The relay it was reached through before (an invitation's) stays:
+        // without it, reaching it later over the internet depends on a
+        // lookup of its address by key.
+        let relay = known.get(&peer_id).and_then(|k| k.relay.clone());
         let peer = dexdrop_core::store::KnownPeer {
             peer_id,
             name,
             platform,
             key,
-            relay: None,
+            relay,
             last_seen: unix_now(),
             avatar,
         };
-        let mut known = lock(&self.ctx.known);
         if known.remember(peer) {
             let _ = known.save(&self.ctx.state.known());
         }
@@ -2311,8 +2585,14 @@ impl Actor {
             TransferState::Failed(reason) => Outcome::Failed(reason.clone()),
             _ => return,
         };
+        // One entry per transfer: a transfer finished again (its sender
+        // missed the end) replaces its earlier entry.
+        let transfer_id = dexdrop_core::hex(&snap.id);
+        self.history
+            .entries
+            .retain(|e| e.transfer_id != transfer_id || e.direction != snap.direction);
         self.history.push(HistoryEntry {
-            transfer_id: dexdrop_core::hex(&snap.id),
+            transfer_id,
             direction: snap.direction,
             peer_name: snap.peer_name.clone(),
             peer_platform: snap.peer_platform.clone(),
@@ -2612,5 +2892,26 @@ mod listener_tests {
     async fn the_listener_binds() {
         let listener = bind_listener(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0).unwrap();
         assert_ne!(listener.local_addr().unwrap().port(), 0);
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::tidy_device_name;
+
+    /// A computer's name is tidied for people; generated ones are not
+    /// names anyone knows their device by.
+    #[test]
+    fn system_names_are_tidied_and_generated_ones_dropped() {
+        assert_eq!(
+            tidy_device_name("Annas-MacBook-Air.local").as_deref(),
+            Some("Annas MacBook Air")
+        );
+        assert_eq!(tidy_device_name("Pixel 8").as_deref(), Some("Pixel 8"));
+        assert_eq!(tidy_device_name("study_pc").as_deref(), Some("study pc"));
+        assert_eq!(tidy_device_name("DESKTOP-7F3K2LQ"), None);
+        assert_eq!(tidy_device_name("localhost"), None);
+        assert_eq!(tidy_device_name("3f9a1c27b4e0"), None);
+        assert_eq!(tidy_device_name("  "), None);
     }
 }

@@ -102,7 +102,7 @@ fn a_phone_takes_what_another_devices_invitation_offers() {
     app.press("id:receive").unwrap();
     app.wait_for_within("id:take-paste", Duration::from_secs(10))
         .unwrap();
-    assert!(app.shows("Is the other device showing an invitation to take its files?"));
+    assert!(app.shows("Take from their QR"));
     let out = std::env::var_os("DEXDROP_SHOTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/shots/take"));
@@ -125,6 +125,9 @@ fn a_phone_takes_what_another_devices_invitation_offers() {
     app.wait_for_within("id:accept", Duration::from_secs(20))
         .unwrap();
     assert!(app.shows("Pixel"));
+    // Trusting is offered up front, not behind Options: accepted, the
+    // device's next transfers arrive without asking.
+    assert!(app.shows("Trust this device"));
     camera.shoot(&mut app, &out, "take-request");
     app.press("id:accept").unwrap();
 

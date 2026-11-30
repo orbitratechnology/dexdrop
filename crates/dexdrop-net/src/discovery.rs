@@ -160,19 +160,99 @@ pub(crate) fn discovered(txt: PeerTxt, mut addrs: Vec<SocketAddr>) -> Option<Dis
     })
 }
 
-/// This device's LAN addresses: up, not loopback, IPv4 and global IPv6.
+/// This device's LAN addresses: up, not loopback, IPv4 and global IPv6,
+/// the likeliest to reach another device first ([`rank`]): invitations
+/// carry the first few, so a VPN's, Docker's or a virtual machine's
+/// address must not push the Wi-Fi's out.
 pub fn local_addrs() -> Vec<IpAddr> {
-    let mut out: Vec<IpAddr> = if_addrs::get_if_addrs()
+    let primary = primary_addr();
+    let mut out: Vec<(u8, IpAddr)> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter(|i| !i.is_loopback())
-        .map(|i| i.ip())
-        .filter(|ip| match ip {
+        .map(|i| (rank(&i.name, i.ip(), primary), i.ip()))
+        .filter(|(_, ip)| match ip {
             IpAddr::V4(v4) => !v4.is_link_local() && !v4.is_unspecified(),
             IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) != 0xfe80 && !v6.is_unspecified(),
         })
         .collect();
-    out.sort_by_key(|ip| ip.is_ipv6());
-    out.dedup();
-    out
+    out.sort();
+    let mut addrs: Vec<IpAddr> = out.into_iter().map(|(_, ip)| ip).collect();
+    addrs.dedup();
+    addrs
+}
+
+/// The address this device's default route leaves from: a UDP socket
+/// "connected" to a public address picks it, sending nothing.
+fn primary_addr() -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    socket.connect(("192.0.2.1", 9)).ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
+
+/// Where an interface's address goes in [`local_addrs`] (lower first): the
+/// default route's, other IPv4, IPv6, and last what other devices nearby
+/// rarely reach (a VPN, a container bridge, a virtual machine's adapter,
+/// carrier-grade NAT such as Tailscale's 100.64/10).
+fn rank(interface: &str, ip: IpAddr, primary: Option<IpAddr>) -> u8 {
+    const VIRTUAL: [&str; 14] = [
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "vethernet",
+        "vbox",
+        "vmnet",
+        "utun",
+        "tun",
+        "tap",
+        "wg",
+        "tailscale",
+        "zt",
+        "ipsec",
+    ];
+    let name = interface.to_ascii_lowercase();
+    let virtual_ = VIRTUAL.iter().any(|v| name.starts_with(v))
+        || name.contains("virtual")
+        || matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]));
+    match () {
+        _ if Some(ip) == primary && !virtual_ => 0,
+        _ if virtual_ => 3,
+        _ if ip.is_ipv4() => 1,
+        _ => 2,
+    }
+}
+
+#[cfg(test)]
+mod rank_tests {
+    use super::rank;
+    use std::net::IpAddr;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    /// The Wi-Fi's address comes before a VPN's, Docker's or a virtual
+    /// machine's, whatever order the system lists them in.
+    #[test]
+    fn the_default_route_first_virtual_interfaces_last() {
+        let wifi = ip("192.168.1.20");
+        assert_eq!(rank("wlan0", wifi, Some(wifi)), 0);
+        assert_eq!(rank("en1", ip("10.0.0.5"), Some(wifi)), 1);
+        assert_eq!(rank("en0", ip("2001:db8::5"), Some(wifi)), 2);
+        for (name, addr) in [
+            ("docker0", "172.17.0.1"),
+            ("br-1a2b", "172.18.0.1"),
+            ("vEthernet (WSL)", "172.29.0.1"),
+            ("VirtualBox Host-Only Network", "192.168.56.1"),
+            ("utun3", "10.8.0.2"),
+            ("tailscale0", "100.101.1.2"),
+            ("Ethernet 3", "100.64.0.7"),
+        ] {
+            assert_eq!(rank(name, ip(addr), Some(wifi)), 3, "{name}");
+        }
+        // A VPN that holds the default route still goes last.
+        let vpn = ip("10.8.0.2");
+        assert_eq!(rank("utun3", vpn, Some(vpn)), 3);
+    }
 }

@@ -161,6 +161,17 @@ pub struct CuttingProxy {
 
 impl CuttingProxy {
     pub async fn start(upstream: SocketAddr, cut_after: u64) -> CuttingProxy {
+        Self::run(upstream, cut_after, false).await
+    }
+
+    /// Like [`CuttingProxy::start`], but the cut closes only the client's
+    /// side: the upstream's stays open and silent, as a receiver sees a
+    /// phone that walked out of the Wi-Fi (no reset ever arrives).
+    pub async fn start_stale(upstream: SocketAddr, cut_after: u64) -> CuttingProxy {
+        Self::run(upstream, cut_after, true).await
+    }
+
+    async fn run(upstream: SocketAddr, cut_after: u64, stale: bool) -> CuttingProxy {
         use std::sync::{
             Arc,
             atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
@@ -178,6 +189,16 @@ impl CuttingProxy {
                     return;
                 };
                 let Ok(server) = tokio::net::TcpStream::connect(upstream).await else {
+                    continue;
+                };
+                // A second handle on the client's socket, to close it alone.
+                let Ok(client) = client.into_std() else {
+                    continue;
+                };
+                let Ok(closer) = client.try_clone() else {
+                    continue;
+                };
+                let Ok(client) = tokio::net::TcpStream::from_std(client) else {
                     continue;
                 };
                 let (armed, moved, cuts) = (armed.clone(), moved.clone(), cuts2.clone());
@@ -202,6 +223,12 @@ impl CuttingProxy {
                                 let total = moved.fetch_add(n as u64, Ordering::SeqCst) + n as u64;
                                 if total >= cut_after && armed.swap(false, Ordering::SeqCst) {
                                     cuts.fetch_add(1, Ordering::SeqCst);
+                                    if stale {
+                                        // The client's side goes; the
+                                        // upstream's write half is kept.
+                                        let _ = closer.shutdown(std::net::Shutdown::Both);
+                                        std::future::pending::<()>().await;
+                                    }
                                     cut.notify_waiters();
                                     return;
                                 }
@@ -216,6 +243,12 @@ impl CuttingProxy {
                                 Ok(n) => n,
                             };
                             if cw.write_all(&buf[..n]).await.is_err() {
+                                if stale {
+                                    // Keep reading the upstream so it never
+                                    // sees its writes refused.
+                                    while matches!(sr.read(&mut buf).await, Ok(n) if n > 0) {}
+                                    std::future::pending::<()>().await;
+                                }
                                 return;
                             }
                         }

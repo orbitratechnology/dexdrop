@@ -24,8 +24,14 @@ use crate::{
 };
 use dexdrop_core::api::*;
 
-/// Reconnection attempts before waiting for the user.
+/// Quick reconnection attempts (backing off to 15 s).
 const MAX_RETRIES: u32 = 8;
+/// Then one a minute, for an hour, before waiting for the user (or for the
+/// engine's nudge when the device comes back in sight).
+const SLOW_RETRIES: u32 = 60;
+const SLOW_RETRY: Duration = Duration::from_secs(60);
+/// Nearby devices a typed code is tried with, those showing one first.
+const CODE_CANDIDATES: usize = 8;
 const CONNECT: Duration = Duration::from_secs(4);
 /// Dialing over the internet: address lookup, a relay, hole punching.
 const CONNECT_REMOTE: Duration = Duration::from_secs(20);
@@ -404,6 +410,11 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
                 return TransferState::Declined(reason.explain().into());
             }
             Ok(Answer::Cancelled) => return TransferState::Cancelled { by_peer: false },
+            // No one answered in ten minutes: asked again it would be
+            // asked again (and again, eight times); it ends here.
+            Err(session::SessionError::Wire(crate::wire::WireError::Timeout)) => {
+                return TransferState::Declined("The other device did not answer.".into());
+            }
             Err(err) => match retry(ctx, job, &mut failures, &err.to_string()).await {
                 Some(end) => return end,
                 None => continue,
@@ -489,10 +500,23 @@ async fn retry(
             ctx,
             job.id,
             TransferState::Interrupted {
-                reason: format!("{reason} Check that both devices are on the same network."),
+                reason: reason.to_owned(),
                 retrying: false,
             },
         );
+        // Out of quick retries: try again every minute for an hour (the
+        // other device back in sight, the network changed or the app
+        // returning try at once: the engine's nudge), then wait for those
+        // or for Retry.
+        if *failures <= MAX_RETRIES + SLOW_RETRIES {
+            return tokio::select! {
+                wanted = wait_for_run(&mut job.control) => match wanted {
+                    Control::Cancel => Some(TransferState::Cancelled { by_peer: false }),
+                    _ => None,
+                },
+                _ = tokio::time::sleep(SLOW_RETRY) => None,
+            };
+        }
         *failures = 0;
         return match wait_for_run(&mut job.control).await {
             Control::Cancel => Some(TransferState::Cancelled { by_peer: false }),
@@ -540,11 +564,26 @@ async fn wait_for_run(control: &mut watch::Receiver<Control>) -> Control {
 
 async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError> {
     if let Some(code) = &route.code {
-        let candidates: Vec<_> = lock(&ctx.peers)
-            .values()
-            .filter(|p| p.code_open)
-            .cloned()
-            .collect();
+        // Devices that say they show a code first, then the others nearby:
+        // the flag can be stale (Android reads a device's announcement once
+        // and misses Bonjour's change of it on an iPhone or a Mac), and a
+        // device that shows none refuses before any key work, so asking it
+        // costs a handshake. Discovery that has found no one yet (the app
+        // just opened) has a few seconds.
+        let nearby = || {
+            let mut peers: Vec<_> = lock(&ctx.peers).values().cloned().collect();
+            peers.sort_by_key(|p| !p.code_open);
+            peers.truncate(CODE_CANDIDATES);
+            peers
+        };
+        let mut candidates = nearby();
+        for _ in 0..10 {
+            if !candidates.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            candidates = nearby();
+        }
         if candidates.is_empty() {
             return Err(ConnectError::Unreachable(
                 "No nearby device is showing a code.".into(),
@@ -687,10 +726,20 @@ async fn connect_direct(
             let wanted = hint.clone();
             let joined = tokio::task::spawn_blocking(move || link.join(&wanted))
                 .await
-                .map_err(|e| ConnectError::Unreachable(e.to_string()))?
-                .map_err(|why| {
-                    ConnectError::Unreachable(format!("The direct link could not be joined: {why}"))
-                })?;
+                .map_err(|e| ConnectError::Unreachable(e.to_string()))?;
+            let joined = match joined {
+                Ok(joined) => joined,
+                Err(why) => {
+                    // Refused at the system's prompt, or the network is
+                    // gone: not asked again on every retry (the prompt came
+                    // back up to eight times); the retries go on over the
+                    // network in common and the internet.
+                    route.direct = None;
+                    return Err(ConnectError::Unreachable(format!(
+                        "The direct link could not be joined: {why}"
+                    )));
+                }
+            };
             let joined: Arc<dyn crate::direct::Joined> = Arc::from(joined);
             route.joined = Some(joined.clone());
             joined

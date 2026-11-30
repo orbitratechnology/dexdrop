@@ -449,12 +449,14 @@ async fn trusted_devices_can_auto_accept() {
     let src = tempfile::tempdir().unwrap();
     write_file(&src.path().join("1.txt"), 10, 0);
     write_file(&src.path().join("2.txt"), 10, 1);
+    write_file(&src.path().join("3.txt"), 10, 2);
     a.send(Command::SendFiles {
         target: b.target(),
         paths: vec![src.path().join("1.txt")],
     });
     let request = b.wait_request().await;
-    // Accept and trust, then allow auto-accept for this device.
+    // Accepted once with trust (the request sheet's default): the next
+    // transfers from this device need no answer.
     b.send(Command::Respond {
         id: request.id,
         accept: true,
@@ -463,17 +465,6 @@ async fn trusted_devices_can_auto_accept() {
     });
     b.wait_state("first completed", |s| *s == TransferState::Completed)
         .await;
-    b.send(Command::SetPeerAutoAccept {
-        peer_id: a.status.peer_id,
-        auto_accept: true,
-    });
-    b.send(Command::SetAutoAcceptTrusted(true));
-    // Both settings are applied (in order) before the second offer arrives.
-    b.wait("auto-accept on", |e| match e {
-        Event::Settings(s) if s.auto_accept_trusted => Some(()),
-        _ => None,
-    })
-    .await;
     a.send(Command::SendFiles {
         target: b.target(),
         paths: vec![src.path().join("2.txt")],
@@ -485,6 +476,21 @@ async fn trusted_devices_can_auto_accept() {
     })
     .await;
     assert!(b.downloads().join("2.txt").exists());
+
+    // Switched off in Settings, the device asks again.
+    b.send(Command::SetAutoAcceptTrusted(false));
+    b.wait("auto-accept off", |e| match e {
+        Event::Settings(s) if !s.auto_accept_trusted => Some(()),
+        _ => None,
+    })
+    .await;
+    a.send(Command::SendFiles {
+        target: b.target(),
+        paths: vec![src.path().join("3.txt")],
+    });
+    let third = b.wait_request().await;
+    assert_eq!(third.label, "3.txt");
+    assert!(third.trusted);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -866,6 +872,84 @@ async fn resumes_on_its_own_after_the_connection_drops() {
         moved < size + size / 8,
         "{moved} bytes crossed the link for a {size}-byte file"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_connection_takes_over_a_session_whose_link_went_silent() {
+    let mut a = Node::start_with("Alice", |c| {
+        c.chunk_size = 64 * 1024;
+        c.max_send_rate = Some(16_000_000);
+    })
+    .await;
+    let mut b = Node::start("Bob").await;
+    // 8 MB in, the sender's side of the link dies; the receiver's stays
+    // open and silent, so the receiver still thinks its session runs.
+    let proxy = common::CuttingProxy::start_stale(b.addr(), 8 * 1024 * 1024).await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("video.mp4"), 24 * 1024 * 1024, 5);
+    a.send(Command::SendFiles {
+        target: Target::Address {
+            addr: proxy.addr,
+            peer_id: Some(b.status.peer_id),
+        },
+        paths: vec![src.path().join("video.mp4")],
+    });
+    let request = b.wait_request().await;
+    b.send(accept(request.id));
+
+    // The sender reconnects at once; the receiver lets the new connection
+    // take over instead of answering "busy" until its old one times out.
+    let sent = a.wait_state("sender finished", |s| s.is_finished()).await;
+    assert_eq!(sent.state, TransferState::Completed, "{sent:?}");
+    let got = b.wait_state("receiver finished", |s| s.is_finished()).await;
+    assert_eq!(got.state, TransferState::Completed, "{got:?}");
+    assert_eq!(proxy.cuts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        std::fs::read(b.downloads().join("video.mp4")).unwrap(),
+        std::fs::read(src.path().join("video.mp4")).unwrap()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_that_cannot_be_written_fails_alone() {
+    let mut a = Node::start_with("Alice", |c| {
+        c.chunk_size = 64 * 1024;
+        c.max_send_rate = Some(4_000_000);
+    })
+    .await;
+    let mut b = Node::start("Bob").await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("album/a.bin"), 4 * 1024 * 1024, 1);
+    write_file(&src.path().join("album/sub/b.txt"), 1000, 2);
+    a.send(Command::SendFiles {
+        target: b.target(),
+        paths: vec![src.path().join("album")],
+    });
+    let request = b.wait_request().await;
+    b.send(accept(request.id));
+    b.wait("the first file under way", |e| match e {
+        Event::Transfer(t) if t.bytes_done > 0 => Some(()),
+        _ => None,
+    })
+    .await;
+    // Something takes the second file's folder name meanwhile: that file
+    // cannot be written, the rest of the transfer goes on.
+    let album = b.downloads().join("album");
+    assert!(album.is_dir());
+    let _ = std::fs::remove_dir_all(album.join("sub"));
+    std::fs::write(album.join("sub"), b"in the way").unwrap();
+
+    let got = b.wait_state("receiver finished", |s| s.is_finished()).await;
+    assert_eq!(got.state, TransferState::CompletedWithIssues, "{got:?}");
+    assert_eq!((got.files_done, got.files_failed), (1, 1), "{got:?}");
+    assert_eq!(
+        std::fs::read(album.join("a.bin")).unwrap(),
+        std::fs::read(src.path().join("album/a.bin")).unwrap()
+    );
+    // One session, no reconnecting: the sender hears the same outcome.
+    let sent = a.wait_state("sender finished", |s| s.is_finished()).await;
+    assert_eq!(sent.state, TransferState::CompletedWithIssues, "{sent:?}");
+    assert_eq!((sent.files_done, sent.files_failed), (1, 1));
 }
 
 /// A small RAM disk for storage-full tests; `None` where mounting is not

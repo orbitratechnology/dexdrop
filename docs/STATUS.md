@@ -143,18 +143,18 @@ names the test or check; "Gap" is what is still missing.
 |---|---|---|---|---|
 | FR-001 No account | P0 | Done | Starts on the home screen; no sign-in exists | |
 | FR-002 Cryptographic identity | P0 | Done | Ed25519, OS credential store on Windows, Linux, iOS and Android (core unit tests, CI Windows keystore; Android Keystore through `android-native-keyring-store` with the context NSH sets, checked on CI's emulator) | macOS Keychain needs signed builds. The move of an older Android install's key (in its file) into the Keystore runs in CI's emulator: the app restarts on such an identity and keeps it, the key gone from the file |
-| FR-003 Device name | P0 | Done | Generic default (`iPhone DSO6`), rename in Settings (UI test) | |
+| FR-003 Device name | P0 | Done | The system's name where people know it (a computer's name tidied, an Android phone's model), else kind and ID (`iPhone DSO6`); generated host names skipped (engine unit test); rename in Settings (UI test) | |
 | FR-004 Local-network explanation | P0 | Done | iOS/macOS: one screen before discovery starts, then the system prompt (UI test `explains_the_local_network_once`, engine test, seen in the iOS Simulator); plist strings set | Android 17's permission (target API 37) when the target moves |
-| FR-005 Empty states | P0 | Done | Home: looking / blocked network → use a code / after 8 s what to check; History, Trusted devices, browser preview | |
+| FR-005 Empty states | P0 | Done | Home: looking; on a blocked network or after 8 s with nobody, *Show my code* and *Enter a code* buttons (`home_without_devices_offers_codes_and_remembers_one`); History, Trusted devices, browser preview | |
 | FR-010 Discover on LAN | P0 | Done | Bonjour (`dns_sd`) on Apple devices, NsdManager on Android, mdns-sd elsewhere; CI: both directions on Android, iOS, macOS; desktop CLI→app. Apple devices also find and reach each other over peer-to-peer Wi-Fi (AWDL) with no network in common, shown as "Directly over Wi-Fi" (docs/CONNECTIVITY.md 4.2) | Real cross-device pairs (phone ⇄ computer) not run; AWDL not yet run on two devices (CI's Macs have no Wi-Fi) |
 | FR-011 Device info | P0 | Done | Avatar, name, platform badge; no IP or port in the UI | |
 | FR-012 Deduplicate | P0 | Done | Keyed by peer ID (engine) | |
-| FR-013 Network changes | P0 | Done | Re-advertises on address change (5 s poll); after returning from the background or waking from sleep (NSH `lifecycle`, `wake_count`) it looks again and retries at once the transfers that gave up | |
+| FR-013 Network changes | P0 | Done | Re-advertises on address change (5 s poll), refreshes the invitation showing and Iroh's paths, and retries interrupted sends at once; after returning from the background or waking from sleep (NSH `lifecycle`, `wake_count`) the same, and discovery restarts if it stopped; failed discovery retries by itself (2 s to 60 s); a send resumes when its device is seen again (ADR-014) | |
 | FR-014 Denied permission | P0 | Done | Discovery failure says the network blocks it and points to the code; no prompt loop (the app never asks itself) | Done since NSH 0.7.1's `open_app_settings`: on iOS and Android, Home's blocked-network message and the media browser after a refusal offer Open Settings, and Settings › System settings opens DexDrop's page (`tests/device.rs`) |
-| FR-015 Trusted devices | P1 | Done | Trust on accept, list, forget (engine tests) | |
+| FR-015 Trusted devices | P1 | Done | Trust on accept (the request's switch, on by default), list, forget; trusted devices' transfers accepted without asking unless Settings turns it off (engine test `trusted_devices_can_auto_accept`) | |
 | FR-016 Connection quality | P1 | Done | Measured MB/s only, after a transfer | |
 | FR-020 QR invitation | P0 | Done | Receive page: QR + code, single-use tokens (CI iOS/Android: invitation read from the QR) | |
-| FR-021 Join by invitation/code | P0 | Done | Code entry, paste, QR from a picture; SPAKE2 for codes (engine tests, CI on iOS, Android, macOS) | |
+| FR-021 Join by invitation/code | P0 | Done | Code entry (sends on its eighth character), paste, QR from a camera or a picture (sends at once); a code entered before choosing files is kept for Send's button; SPAKE2 for codes, tried against up to 8 nearby devices (engine tests, `app/tests/camera.rs`, CI on iOS, Android, macOS) | |
 | FR-022 Expiry | P0 | Done | 10 min, 5 attempts, replay rejected (engine tests `invitations_are_single_use`, `code_guesses_are_limited…`) | |
 | FR-023 Confirm peer | P0 | Done | Name, platform and the 6-digit verification number on both screens | |
 | FR-024 Camera QR | P1 | Done | Phones: "Scan QR" on Send's code page takes a photo with the system's camera (NSH's `nsh-extra` `camera`) and reads the invitation in it as a picture's (FR-025); shown only where a camera is (`app/tests/camera.rs`, a fake camera with `set_backend`) | No live viewfinder: the user takes one photo of the code. NSH 0.7.1's camera (`nsh-extra`) takes photos only, with no preview to draw in the app; a live scan waits for a camera preview in NSH. Not yet tried on a phone (the simulator and emulator have no real camera) |
@@ -179,13 +179,13 @@ names the test or check; "Gap" is what is still missing.
 | FR-050 Queue states | P0 | Done (adapted) | Preparing, connecting, waiting for an answer, transferring, paused, reconnecting, done, declined, cancelled, failed (History "This session", home "Now") | No separate "Verifying": chunks and files are verified as they arrive |
 | FR-051 Progress | P0 | Done | Bytes, MB/s, time left after a stable sample; ≤ 4 updates/s | |
 | FR-052 Pause/resume | P0 | Done | From the app in CI (Android, macOS): receiver holds still, file arrives intact | |
-| FR-053 Recover after a drop | P0 | Done | Journals every 2 s; reconnect and request what is missing (engine test through a dropping link) | |
+| FR-053 Recover after a drop | P0 | Done | Journals every 2 s; reconnect and request what is missing (engine test through a dropping link); TCP keepalive notices a dead link in about 30 s; a sender back while the receiver still holds the old session takes it over (`a_new_connection_takes_over_a_session_whose_link_went_silent`); retries once a minute for an hour after the quick ones | |
 | FR-054 Cancel | P0 | Done | Confirmed with the system alert; temp files removed | |
-| FR-055 Retry | P0 | Done | Retry with a plain reason; permanent failures not retried | |
+| FR-055 Retry | P0 | Done | Retry with a plain reason; permanent failures not retried; a file that cannot be written fails alone and the rest completes (`a_file_that_cannot_be_written_fails_alone`) | |
 | FR-056 Integrity | P0 | Done | Per-chunk and whole-file BLAKE3 (corruption tests) | |
 | FR-057 Many files | P0 | Done | 250k cap, paged manifest; 20,000 files at 40 MB peak | |
 | FR-058 Concurrency | P1 | Done (adapted) | 64 to 512 pipelined requests on one stream, as the link calls for | |
-| FR-059 Duplicates | P1 | Done | Name and size, then hash, receiver side | |
+| FR-059 Duplicates | P1 | Done | Name and size, then hash, receiver side; browsers answer the hash too (`dexdrop-web` test); a finished transfer offered again moves nothing | |
 | FR-060 History | P1 | Done | Local, capped, Clear, Keep-history switch; hold or right-click one to remove it, after asking (`tests/keys.rs`) | |
 | FR-070 Device name | P0 | Done | | |
 | FR-071 Visibility | P0 | Done | Switch; hidden devices still receive by code | |
