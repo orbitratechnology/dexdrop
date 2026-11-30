@@ -540,19 +540,27 @@ fi
 # 6. The share sheet (FR-035): the system lists DexDrop for one file and for
 #    several, of any type; a photo shared to it from another app opens Send
 #    with the photo chosen, one tap from a device.
+offered=yes
 for action in android.intent.action.SEND android.intent.action.SEND_MULTIPLE; do
   for type in application/pdf image/jpeg; do
-    sh_ cmd package query-activities -a "$action" -t "$type" | tr -d '\r' | grep -qF "$pkg" ||
-      fail "the share sheet does not offer DexDrop for $action $type"
+    q="$out/share-query-${action##*.}-${type%%/*}.txt"
+    sh_ cmd package query-activities --brief -c android.intent.category.DEFAULT -a "$action" -t "$type" >"$q" 2>&1 || true
+    tr -d '\r' <"$q" | grep -qF "$pkg" || offered=no
   done
 done
-note "- The share sheet offers DexDrop for one file and several, any type"
+# What the system says is kept for the artifact; the share below is what
+# fails the check (APK's filters are checked in CI's manifest step).
+if [ "$offered" = yes ]; then
+  note "- The share sheet offers DexDrop for one file and several, any type"
+else
+  warn "the package manager's answer did not name DexDrop (share-query-*.txt)"
+fi
 media_id=$(sh_ "content query --uri content://media/external/images/media --projection _id --where \"_display_name='dexdrop-check.jpg'\"" |
   tr -d '\r' | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1)
 if [ -n "$media_id" ]; then
   sh_ am start -a android.intent.action.SEND -t image/jpeg \
     --eu android.intent.extra.STREAM "content://media/external/images/media/$media_id" \
-    --grant-read-uri-permission -p "$pkg" >/dev/null 2>&1 || true
+    --grant-read-uri-permission -p "$pkg" >"$out/share-am-start.txt" 2>&1 || true
   if ad wait text "Choose device" 20000 >/dev/null 2>&1; then
     step 16-shared-in
     note "- A photo shared from another app opens Send with it chosen"
