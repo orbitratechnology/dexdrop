@@ -45,11 +45,18 @@ mdns-sd = { version = "0.22.0", features = ["async"] }
 # with the Java VM and application Context NSH puts in ndk-context (which
 # Iroh's DNS resolver and network watcher read too).
 # Windows' direct link (src/direct/win.rs): the Wi-Fi Direct publisher in
-# legacy mode (a soft access point) and the WLAN API, with the windows
-# crate the app's NSH backend already builds.
+# legacy mode (a soft access point) and the WLAN API; its Bluetooth
+# (src/ble/win.rs): WinRT's GATT server, advertisement watcher and GATT
+# client. The windows crate is the one the app's NSH backend already builds.
 [target."cfg(windows)".dependencies]
 windows = { version = "0.62", features = [
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_Advertisement",
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Devices_Radios",
     "Devices_WiFiDirect",
+    "Foundation_Collections",
+    "Storage_Streams",
     "Security_Credentials",
     "Win32_Foundation",
     "Win32_NetworkManagement_Ndis",

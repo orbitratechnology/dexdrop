@@ -119,8 +119,8 @@ mod native {
             Ok("none") => None,
             _ => dexdrop_net::direct::platform(),
         };
-        // Bluetooth (ADR-015): the platform's radio (Android for now), the
-        // loopback stand-in for headless tests, or none
+        // Bluetooth (ADR-015): the platform's radio (Android, iPhone, Mac,
+        // Linux), the loopback stand-in for headless tests, or none
         // (`DEXDROP_BLE=none`).
         config.radio = match std::env::var("DEXDROP_BLE").as_deref() {
             Ok("loopback") => Some(std::sync::Arc::new(dexdrop_net::ble::Loopback::default())),

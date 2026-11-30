@@ -34,6 +34,14 @@ use dexdrop_core::PeerId;
 mod android;
 #[cfg(target_os = "android")]
 pub use android::AndroidRadio;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::BlueZRadio;
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+pub use win::WindowsRadio;
 #[cfg(target_vendor = "apple")]
 mod apple;
 #[cfg(target_vendor = "apple")]
@@ -84,8 +92,7 @@ pub trait Radio: Send + Sync + fmt::Debug + 'static {
     fn exchange(&self, handle: &str, request: &[u8]) -> Result<Vec<u8>, String>;
 }
 
-/// This platform's radio, if it has one yet (Android, iPhones and Macs;
-/// Windows and Linux to come).
+/// This platform's radio: Android, iPhones, Macs, Linux and Windows.
 pub fn platform() -> Option<Arc<dyn Radio>> {
     #[cfg(target_os = "android")]
     if crate::jvm::has_context() {
@@ -93,6 +100,10 @@ pub fn platform() -> Option<Arc<dyn Radio>> {
     }
     #[cfg(target_vendor = "apple")]
     return Some(Arc::new(AppleRadio::default()));
+    #[cfg(target_os = "linux")]
+    return Some(Arc::new(BlueZRadio::default()));
+    #[cfg(windows)]
+    return Some(Arc::new(WindowsRadio::default()));
     #[allow(unreachable_code)]
     None
 }

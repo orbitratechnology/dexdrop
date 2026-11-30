@@ -981,15 +981,25 @@ this: discovery and the handover of credentials, nothing more.
   devices" permission asked once at launch (Bluetooth's three, and
   NEARBY_WIFI_DEVICES so a handover can host; location before Android 12),
   BLUETOOTH_SCAN declared never for location, Bluetooth not required to
-  install. Windows (WinRT's advertisement publisher and watcher, GATT
-  service provider) and Linux (BlueZ) implement the same trait next; until then they find devices over the network and
-  QR codes as before (Bluetooth works between devices that both have it).
+  install. Windows (`ble/win.rs`): WinRT's GATT service provider serves
+  and advertises the service, an advertisement watcher filtered on it
+  scans, and `BluetoothLEDevice` reads cards and exchanges; a PC whose
+  adapter cannot take the peripheral role still finds the others and
+  hands over to them; no permission is asked. Linux (`ble/linux.rs`):
+  BlueZ on the system bus (zbus, as the direct link): the service, its two
+  characteristics and an advertisement exported under `/dev/dexdrop/ble`
+  and registered with the adapter's `GattManager1` and
+  `LEAdvertisingManager1`, a discovery filter on the service, and
+  `Device1.Connect` with the characteristics' `ReadValue`/`WriteValue` as
+  the client. A computer with no adapter, or with it off, says so in the
+  log and finds devices over the network and QR codes as before.
 
 **Not done yet.**
 
-- Windows and Linux radios (above).
 - A device that cannot host (an iPhone, a Mac) receiving from one that
   can over Bluetooth alone: the sender hosting (ADR-011 phase 5) from a
   handover. Until then they use the internet when both have it.
-- Real radios are not in CI (the Android emulator has no Bluetooth peer):
-  the engine is tested with the loopback radio, and the bridge on phones.
+- Real radios are not in CI (the Android emulator has no Bluetooth peer,
+  the runners no adapter): the engine is tested with the loopback radio,
+  BlueZ's server side by unit tests, Apple's and Windows' radios are
+  type-checked (on Linux) and compiled (on their CI runners).
