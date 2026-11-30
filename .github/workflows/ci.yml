@@ -787,6 +787,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: App e2e (nsh test, macOS)
         timeout-minutes: 45
+        # No Bluetooth (ADR-015): nothing to find, and the system's prompt
+        # would cover the app.
+        env:
+          DEXDROP_BLE: none
         run: |
           mkdir -p dist/e2e-apple
           rm -rf app/e2e-shots && mkdir -p app/e2e-shots

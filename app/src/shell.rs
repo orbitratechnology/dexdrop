@@ -310,8 +310,9 @@ fn local_network_intro() -> impl IntoElement {
             .child(ui::title("Find your devices").text_center().w_full())
             .child(
                 ui::muted(
-                    "DexDrop finds your devices on this Wi‑Fi and sends files straight to them. \
-                     Allow access to your local network when asked.",
+                    "DexDrop finds your devices nearby, on this Wi‑Fi or by Bluetooth, and sends \
+                     files straight to them. Allow access to your local network and Bluetooth \
+                     when asked.",
                 )
                 .text_center()
                 .w_full(),

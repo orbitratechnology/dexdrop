@@ -370,8 +370,8 @@ section).
 
 ### 4.4 BLE: finding each other and handing over credentials
 
-**Status:** built on Android, the engine tested with a loopback radio
-(ADR-015); Windows, Linux and Apple to come.
+**Status:** built on Android, iPhones and Macs, the engine tested with a
+loopback radio (ADR-015); Windows and Linux to come.
 
 BLE does what the survey assigns it, and nothing more.
 

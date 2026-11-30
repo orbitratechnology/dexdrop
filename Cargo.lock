@@ -1531,6 +1531,7 @@ dependencies = [
  "blake3",
  "block2",
  "dexdrop-core",
+ "dispatch2",
  "futures-util",
  "getrandom 0.4.3",
  "if-addrs",
@@ -1540,6 +1541,7 @@ dependencies = [
  "mdns-sd",
  "ndk-context",
  "objc2",
+ "objc2-core-bluetooth",
  "objc2-foundation",
  "objc2-network-extension",
  "ring",
@@ -4678,6 +4680,18 @@ dependencies = [
  "block2",
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-core-bluetooth"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79b30b9eacc37434a61377866f68b27acef9fa5496f25cc9ca8b2549032e0394"
+dependencies = [
+ "bitflags 2.13.2",
+ "dispatch2",
+ "objc2",
  "objc2-foundation",
 ]
 

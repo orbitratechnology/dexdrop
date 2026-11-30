@@ -60,6 +60,7 @@
         "_dexdrop._tcp"
       ],
       "NSCameraUsageDescription": "DexDrop reads the QR code on your other device's screen to connect to it.",
+      "NSBluetoothAlwaysUsageDescription": "DexDrop finds your devices nearby with Bluetooth, even with no Wi-Fi in common, and sends files to them directly.",
       "UIFileSharingEnabled": true,
       "LSSupportsOpeningDocumentsInPlace": true
     },
@@ -87,6 +88,7 @@
       "NSBonjourServices": [
         "_dexdrop._tcp"
       ],
+      "NSBluetoothAlwaysUsageDescription": "DexDrop finds your devices nearby with Bluetooth, even with no Wi-Fi in common, and sends files to them directly.",
       "LSApplicationCategoryType": "public.app-category.utilities"
     }
   },

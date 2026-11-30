@@ -1742,6 +1742,11 @@ impl Actor {
         let Some(radio) = self.ctx.radio.clone() else {
             return;
         };
+        // Where the system asks first (iPhones, Macs), not before the app
+        // has said why (FR-004): its prompt follows the explanation.
+        if self.awaiting_explanation() {
+            return;
+        }
         let settings = lock(&self.ctx.settings).clone();
         let wanted = settings.visible.then(|| crate::ble::Card {
             peer_id: self.ctx.identity.peer_id(),

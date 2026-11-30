@@ -968,19 +968,26 @@ this: discovery and the handover of credentials, nothing more.
   hidden device neither advertises nor scans), is tried again every 30 s
   when it could not start (off, not allowed), and at once when the app
   comes back. A direct link a handover started stops after 3 idle minutes.
-- *Platforms.* Android first (`android/dev/dexdrop/BleBridge.java`: an LE
+- *Platforms.* iPhones and Macs: CoreBluetooth (`ble/apple.rs`), its
+  peripheral manager serving the card and the handover and its central
+  manager scanning and exchanging, both on a dispatch queue of their own;
+  `NSBluetoothAlwaysUsageDescription` in both Info.plists, the radio
+  started only after the first-launch explanation (whose words now name
+  Bluetooth); CI's Macs run without it (`DEXDROP_BLE=none`: no device to
+  find, and the prompt would cover the app). A Mac App Store build would
+  also need the sandbox's Bluetooth entitlement. Android
+  (`android/dev/dexdrop/BleBridge.java`: an LE
   advertiser and scanner, a GATT server and client), with the "Nearby
   devices" permission asked once at launch (Bluetooth's three, and
   NEARBY_WIFI_DEVICES so a handover can host; location before Android 12),
   BLUETOOTH_SCAN declared never for location, Bluetooth not required to
   install. Windows (WinRT's advertisement publisher and watcher, GATT
-  service provider), Linux (BlueZ) and Apple's (CoreBluetooth) implement
-  the same trait next; until then they find devices over the network and
+  service provider) and Linux (BlueZ) implement the same trait next; until then they find devices over the network and
   QR codes as before (Bluetooth works between devices that both have it).
 
 **Not done yet.**
 
-- Desktop and Apple radios (above).
+- Windows and Linux radios (above).
 - A device that cannot host (an iPhone, a Mac) receiving from one that
   can over Bluetooth alone: the sender hosting (ADR-011 phase 5) from a
   handover. Until then they use the internet when both have it.

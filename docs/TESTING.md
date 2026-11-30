@@ -35,7 +35,7 @@ current whenever tests, selectors, CI jobs or timings change.
 | Cross-app, CI | `scripts/{android-emu,ios-sim,macos-ui}-check.sh` (agent-device) | 5–30 min | system pickers, the CLI as the other device, discovery over the network, the share sheet; Pause from the app (what was in flight lands, a 4 MiB chunk at a time; settled is no change over 6 s, longer than one chunk at the 1 MB/s cap, then the received size must hold for 6 s more) |
 
 The iOS provider (`crates/dexdrop-photos`) and the engine's Apple code
-(`-p dexdrop-net`, the direct link's joiners; `--target
+(`-p dexdrop-net`, the direct link's joiners and CoreBluetooth's radio; `--target
 aarch64-apple-darwin` with `CC_aarch64_apple_darwin` for the Mac's)
 type-check on Linux too,
 with a stand-in SDK for the C builds of `ring` and `blake3` (a

@@ -34,6 +34,10 @@ use dexdrop_core::PeerId;
 mod android;
 #[cfg(target_os = "android")]
 pub use android::AndroidRadio;
+#[cfg(target_vendor = "apple")]
+mod apple;
+#[cfg(target_vendor = "apple")]
+pub use apple::AppleRadio;
 
 /// DexDrop's GATT service.
 pub const SERVICE_UUID: &str = "6f1e0a52-4c1b-4d7e-9a35-0d3a5e8b2c01";
@@ -80,12 +84,16 @@ pub trait Radio: Send + Sync + fmt::Debug + 'static {
     fn exchange(&self, handle: &str, request: &[u8]) -> Result<Vec<u8>, String>;
 }
 
-/// This platform's radio, if it has one yet (Android; the others to come).
+/// This platform's radio, if it has one yet (Android, iPhones and Macs;
+/// Windows and Linux to come).
 pub fn platform() -> Option<Arc<dyn Radio>> {
     #[cfg(target_os = "android")]
     if crate::jvm::has_context() {
         return Some(Arc::new(AndroidRadio::default()));
     }
+    #[cfg(target_vendor = "apple")]
+    return Some(Arc::new(AppleRadio::default()));
+    #[allow(unreachable_code)]
     None
 }
 

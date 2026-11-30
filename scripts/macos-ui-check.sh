@@ -28,6 +28,7 @@ cleanup() {
   osascript -e "tell application \"$app_name\" to quit" >/dev/null 2>&1 || true
   launchctl unsetenv DEXDROP_STATE_DIR
   launchctl unsetenv DEXDROP_DOWNLOAD_DIR
+  launchctl unsetenv DEXDROP_BLE
 }
 fail() {
   note "FAILED: $*"
@@ -87,6 +88,9 @@ rm -rf "$HOME/Applications/$app_name.app"
 cp -R "$app_src" "$HOME/Applications/" || fail "could not install the app"
 launchctl setenv DEXDROP_STATE_DIR "$work/app"
 launchctl setenv DEXDROP_DOWNLOAD_DIR "$work/received"
+# No Bluetooth: CI's Macs have no device to find, and its first use would
+# put the system's permission prompt over the app.
+launchctl setenv DEXDROP_BLE none
 note "- App: \`$(basename "$app_src")\` in ~/Applications, state in a fresh folder"
 
 # agent-device's XCTest runner, as for iOS; its daemon can stall while a CI
