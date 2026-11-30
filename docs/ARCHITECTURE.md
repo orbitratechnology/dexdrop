@@ -1004,11 +1004,28 @@ this: discovery and the handover of credentials, nothing more.
   hardware, asked each time: Aware comes and goes); iOS 26's framework is
   Swift-only.
 
+- *The sender hosts for a device that cannot.* A request says whether
+  its sender can host (flags byte, bit 4). A device that cannot host but
+  can join (an iPhone, a Mac) answers such a request with
+  `ble::host_for_me`: a fresh key, sealed and signed as an invitation
+  would be. The sender then turns the send into one that waits to be
+  dialed (ADR-011 phase 5; no browser invitation is shown for it), hosts,
+  and writes the device an offer over Bluetooth (`ble::offer`: `DXO1`, its
+  peer ID's first 8 bytes, the length, its wait's invitation sealed to
+  that key and signed). The device opens it only with the key it gave,
+  checks it is that sender's, answers `DXA1`, and takes it as a scanned
+  one (`incoming::take`): it joins the network and is asked to accept
+  the files as any. The device that dials in must be the one offered to.
+  If hosting fails, the offer still carries the internet address; if the
+  offer cannot be delivered, the wait ends and the send retries.
+- *Fitting a GATT value.* Invitations sent over Bluetooth (answers,
+  offers) leave out the device's name (its card says it), then addresses,
+  then the relay hint, until sealed they fit 512 bytes (`ble::fit`).
+
 **Not done yet.**
 
-- A device that cannot host (an iPhone, a Mac) receiving from one that
-  can over Bluetooth alone: the sender hosting (ADR-011 phase 5) from a
-  handover. Until then they use the internet when both have it.
+- A transfer taken this way does not resume after its link drops (as for
+  any taken invitation): the send has to be started again.
 - Real radios are not in CI (the Android emulator has no Bluetooth peer,
   the runners no adapter): the engine is tested with the loopback radio,
   BlueZ's server side by unit tests, Apple's and Windows' radios are

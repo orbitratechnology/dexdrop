@@ -162,15 +162,19 @@ pub struct InRange {
 
 /// A handover request: who asks (a claim; TLS checks it when connecting),
 /// whether it can join a network the device hosts for it (and a Wi-Fi
-/// Aware one), and a fresh X25519 key the answer is sealed to.
+/// Aware one), whether it can host one itself, and a fresh X25519 key the
+/// answer is sealed to.
 ///
 /// Bytes: `DXH2`, the peer ID (32), flags (1: a direct link, 2: Wi-Fi
-/// Aware), the key (32).
+/// Aware, 4: it can host), the key (32).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub from: PeerId,
     pub need_direct: bool,
     pub aware: bool,
+    /// The requester can host a network: a device that cannot (an iPhone,
+    /// a Mac) answers with [`host_for_me`] rather than an invitation.
+    pub hosts: bool,
     pub key: [u8; 32],
 }
 
@@ -184,19 +188,22 @@ impl Request {
         let mut out = Vec::with_capacity(69);
         out.extend_from_slice(REQUEST);
         out.extend_from_slice(&self.from.0);
-        out.push(u8::from(self.need_direct) | (u8::from(self.aware) << 1));
+        out.push(
+            u8::from(self.need_direct) | (u8::from(self.aware) << 1) | (u8::from(self.hosts) << 2),
+        );
         out.extend_from_slice(&self.key);
         out
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Request> {
-        if bytes.len() != 69 || &bytes[..4] != REQUEST || bytes[36] > 3 {
+        if bytes.len() != 69 || &bytes[..4] != REQUEST || bytes[36] > 7 {
             return None;
         }
         Some(Request {
             from: PeerId(bytes[4..36].try_into().ok()?),
             need_direct: bytes[36] & 1 == 1,
             aware: bytes[36] & 2 == 2,
+            hosts: bytes[36] & 4 == 4,
             key: bytes[37..69].try_into().ok()?,
         })
     }
@@ -292,6 +299,93 @@ pub fn open_answer(
     let plain =
         open(&key, mine_pub, &theirs, &mut sealed).ok_or("The Bluetooth answer does not open.")?;
     String::from_utf8(plain.to_vec()).map_err(|_| "An unreadable invitation.".into())
+}
+
+/// What a device that cannot host answers a requester that can (in place
+/// of an invitation, sealed and signed as one): "host a network and send
+/// me your invitation, sealed to this key". The requester then hosts, and
+/// writes its [`offer`] back over Bluetooth; the device joins and takes
+/// what it sends (ADR-011 phase 5).
+pub fn host_for_me(key: &[u8; 32]) -> String {
+    format!("{HOST_FOR_ME}{}", hex(key))
+}
+
+/// The key of a [`host_for_me`] answer.
+pub fn wants_host(answer: &str) -> Option<[u8; 32]> {
+    let text = answer.strip_prefix(HOST_FOR_ME)?;
+    if text.len() != 64 {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    for (i, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(key)
+}
+
+const HOST_FOR_ME: &str = "dexdrop-host-for-me:";
+const OFFER: &[u8; 4] = b"DXO1";
+/// What a device answers an offer it took.
+pub const TAKEN: &[u8; 4] = b"DXA1";
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A sender's invitation for a device that asked it to host
+/// ([`host_for_me`]), written to that device: `DXO1`, the first 8 bytes of
+/// the sender's peer ID (which pending ask it answers), the length (2,
+/// big-endian), then the invitation sealed with [`seal_answer`] to the key
+/// the device gave.
+pub fn offer(from: &PeerId, sealed: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(sealed.len()).unwrap_or(u16::MAX);
+    [OFFER.as_slice(), &from.0[..8], &len.to_be_bytes(), sealed].concat()
+}
+
+/// An [`offer`]'s sender prefix and sealed invitation, once all of it came.
+pub fn read_offer(bytes: &[u8]) -> Option<([u8; 8], &[u8])> {
+    let rest = bytes.strip_prefix(OFFER)?;
+    let from: [u8; 8] = rest.get(..8)?.try_into().ok()?;
+    let len = u16::from_be_bytes(rest.get(8..10)?.try_into().ok()?) as usize;
+    let sealed = rest.get(10..)?;
+    (sealed.len() == len).then_some((from, sealed))
+}
+
+/// Whether what a device wrote so far is a whole message (a request, or an
+/// offer with all its bytes): a radio's server hands it to the engine then.
+pub fn is_whole(bytes: &[u8]) -> bool {
+    Request::decode(bytes).is_some() || read_offer(bytes).is_some()
+}
+
+/// Why a device refused an offer, from its answer.
+pub fn open_answer_refusal(answer: &[u8]) -> String {
+    match answer.strip_prefix(REFUSED) {
+        Some(why) => String::from_utf8_lossy(why).into_owned(),
+        None => "The device answered something else.".into(),
+    }
+}
+
+/// An invitation's text made to fit, sealed, in a GATT value (512 bytes,
+/// as an answer or inside an offer): without the device's name (its card
+/// says it), then with fewer addresses, then without its relay hint, until
+/// it does.
+pub fn fit(mut invitation: dexdrop_core::invitation::Invitation) -> String {
+    // The seal's 148 bytes and an offer's 14 around the text.
+    const ROOM: usize = 512 - 148 - 14;
+    invitation.name.clear();
+    loop {
+        let text = invitation.encode();
+        if text.len() <= ROOM {
+            return text;
+        }
+        if invitation.addrs.pop().is_some() {
+            continue;
+        }
+        match invitation.remote.as_mut() {
+            Some(remote) if remote.relay.is_some() => remote.relay = None,
+            _ => return text,
+        }
+    }
 }
 
 /// An answer that says why there is none (nothing secret in it).
@@ -532,17 +626,82 @@ mod tests {
         assert_eq!(Card::decode(b"something else"), None);
 
         let (_, key) = fresh_key().unwrap();
-        for (need_direct, aware) in [(false, false), (true, false), (true, true)] {
+        for (need_direct, aware, hosts) in [
+            (false, false, false),
+            (true, false, true),
+            (true, true, false),
+            (true, true, true),
+        ] {
             let r = Request {
                 from: PeerId([3; 32]),
                 need_direct,
                 aware,
+                hosts,
                 key,
             };
             assert_eq!(r.encode().len(), 69);
             assert_eq!(Request::decode(&r.encode()), Some(r));
         }
         assert_eq!(Request::decode(b"DXH2"), None);
+    }
+
+    /// A device that cannot host asks the requester to; the requester's
+    /// offer, with a real invitation (its network and internet address),
+    /// fits a GATT value, opens only with the key asked for, and is not
+    /// whole before its last byte.
+    #[test]
+    fn offers_go_back_to_the_device_that_asked_for_one() {
+        use dexdrop_core::invitation::{Band, DirectHint, Invitation, RemoteHint};
+        let (secret, key) = fresh_key().unwrap();
+        let answer = host_for_me(&key);
+        assert_eq!(wants_host(&answer), Some(key));
+        assert_eq!(wants_host("DEXDROP1:ABC"), None);
+
+        let sender = dexdrop_core::Identity::generate().unwrap();
+        let invitation = fit(Invitation {
+            peer_id: sender.peer_id(),
+            name: "W".repeat(48),
+            addrs: (1..=4)
+                .map(|i| format!("[2001:db8::{i}]:53318").parse().unwrap())
+                .collect(),
+            token: [7; 16],
+            expires: 1_900_000_000,
+            remote: Some(RemoteHint {
+                key: sender.ed25519_key().unwrap(),
+                relay: Some("https://euw1-1.relay.n0.iroh-canary.iroh.link./".into()),
+            }),
+            direct: Some(DirectHint {
+                ssid: "DIRECT-K7-DexDrop".into(),
+                passphrase: "QX9MK7P2RT4VQX9M".into(),
+                band: Band::Ghz5,
+                host: "192.168.49.1:53318".parse().unwrap(),
+            }),
+            for_browser: true,
+        });
+        // The name went first, then addresses; the network and the
+        // internet address stay.
+        let kept = Invitation::decode(&invitation, 0).unwrap();
+        assert_eq!(kept.name, "");
+        assert!(kept.direct.is_some() && kept.remote.is_some());
+        let request = Request {
+            from: PeerId([2; 32]),
+            need_direct: false,
+            aware: false,
+            hosts: false,
+            key,
+        };
+        let sealed = seal_answer(&sender, &request, &Ok(invitation.clone()));
+        let bytes = offer(&sender.peer_id(), &sealed);
+        assert!(bytes.len() <= 512, "{} bytes", bytes.len());
+        assert!(is_whole(&bytes));
+        assert!(!is_whole(&bytes[..bytes.len() - 1]));
+        let (from, inner) = read_offer(&bytes).unwrap();
+        assert_eq!(from, sender.peer_id().0[..8]);
+        assert_eq!(
+            open_answer(secret, &key, Some(sender.peer_id()), inner).unwrap(),
+            invitation
+        );
+        assert_eq!(open_answer_refusal(&refusal("No.")), "No.");
     }
 
     /// The answer opens for the requester, from the device it expects;
@@ -559,6 +718,7 @@ mod tests {
                 from: PeerId([1; 32]),
                 need_direct: false,
                 aware: false,
+                hosts: false,
                 key,
             };
             let answer = seal_answer(identity, &request, &Ok(invitation.clone()));
@@ -594,6 +754,7 @@ mod tests {
             from: PeerId([1; 32]),
             need_direct: false,
             aware: false,
+            hosts: false,
             key,
         };
         let refused = seal_answer(&device, &request, &Err("The device is hidden.".into()));

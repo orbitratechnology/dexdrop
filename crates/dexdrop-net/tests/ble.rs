@@ -200,3 +200,55 @@ async fn wifi_aware_is_used_only_when_both_can() {
     assert_eq!(bob_link.hosts.load(Ordering::SeqCst), 1);
     assert_eq!(bob_link.aware_hosts.load(Ordering::SeqCst), 0);
 }
+
+/// A receiver that cannot host a network but can join one (an iPhone, a
+/// Mac) asks a sender that can to host: the sender starts its network,
+/// writes its invitation back over Bluetooth, and the receiver joins and
+/// takes the file (asked to accept it as any), over the sender's network.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_cannot_host_is_hosted_for_by_the_sender() {
+    let room = "a_device_that_cannot_host_is_hosted_for";
+    let alice_link = Arc::new(direct::Loopback::default());
+    let mut alice = node_with("Alice", room, alice_link.clone()).await;
+    let bob_link = Arc::new(direct::Loopback::default());
+    bob_link.joins_only.store(true, Ordering::SeqCst);
+    let mut bob = node_with("Bob", room, bob_link.clone()).await;
+    let bob_id = bob.status.peer_id;
+    sees(&mut alice, bob_id, true).await;
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("beach.heic"), 3 * 1024 * 1024, 7);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("beach.heic")],
+    });
+    alice
+        .wait("hosting for the device that asked", |e| match e {
+            Event::Status(s) if matches!(s.direct, DirectState::Hosting { .. }) => Some(()),
+            _ => None,
+        })
+        .await;
+    let request = bob.wait_request().await;
+    assert_eq!(request.peer_name, "Alice");
+    bob.send(Command::Respond {
+        id: request.id,
+        accept: true,
+        trust: false,
+        conflict: ConflictPolicy::KeepBoth,
+    });
+    let got = bob.wait_state("received", |s| s.is_finished()).await;
+    assert_eq!(got.state, TransferState::Completed, "{got:?}");
+    assert_eq!(got.route, Some(Route::PeerToPeer));
+    let sent = alice.wait_state("sent", |s| s.is_finished()).await;
+    assert_eq!(sent.state, TransferState::Completed, "{sent:?}");
+    assert_eq!(sent.route, Some(Route::PeerToPeer));
+    // No browser invitation was shown for it: the offer went over Bluetooth.
+    assert_eq!(sent.browser_invitation, None);
+    assert_eq!(alice_link.hosts.load(Ordering::SeqCst), 1);
+    assert_eq!(bob_link.hosts.load(Ordering::SeqCst), 0);
+    assert_eq!(bob_link.joins.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        std::fs::read(bob.downloads().join("beach.heic")).unwrap(),
+        std::fs::read(src.path().join("beach.heic")).unwrap()
+    );
+}

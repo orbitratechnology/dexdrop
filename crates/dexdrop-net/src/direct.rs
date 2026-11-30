@@ -184,6 +184,8 @@ pub struct Loopback {
     pub joins: AtomicUsize,
     /// When set, hosting fails with this reason.
     pub refuse_host: Mutex<Option<String>>,
+    /// It joins but cannot host (as an iPhone or a Mac).
+    pub joins_only: std::sync::atomic::AtomicBool,
     /// It can do Wi-Fi Aware too; `aware_hosts` counts those hosted.
     pub aware: std::sync::atomic::AtomicBool,
     pub aware_hosts: AtomicUsize,
@@ -191,7 +193,7 @@ pub struct Loopback {
 
 impl DirectLink for Loopback {
     fn can_host(&self) -> bool {
-        true
+        !self.joins_only.load(Ordering::SeqCst)
     }
 
     fn can_join(&self) -> bool {

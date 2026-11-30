@@ -185,8 +185,9 @@ impl Characteristic {
             buffer.clear();
         }
         buffer.extend_from_slice(&value);
-        // A request is whole once it reads as one (they have a fixed size).
-        if super::Request::decode(buffer).is_some() {
+        // A message is whole once it reads as one (a request has a fixed
+        // size; an offer says its length).
+        if super::is_whole(buffer) {
             let request = state.writes.remove(&device).unwrap_or_default();
             state.next_id += 1;
             let id = state.next_id;
@@ -612,6 +613,7 @@ mod tests {
                 .peer_id(),
             need_direct: true,
             aware: false,
+            hosts: false,
             key,
         }
         .encode();

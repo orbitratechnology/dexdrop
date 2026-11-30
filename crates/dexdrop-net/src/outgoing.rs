@@ -68,6 +68,13 @@ enum ConnectError {
     Gone(String),
     /// The user cancelled while it waited.
     Cancelled,
+    /// The device found over Bluetooth cannot host a network but can join
+    /// one (an iPhone, a Mac): this device hosts, sends it an invitation
+    /// sealed to `key` over Bluetooth, and waits for it to dial in.
+    WillDial {
+        handle: String,
+        key: [u8; 32],
+    },
 }
 
 pub(crate) struct Connected {
@@ -213,6 +220,9 @@ pub(crate) async fn dial_invitation(
             Err("The device that answered is not the one expected.".into())
         }
         Err(ConnectError::Cancelled) => Err("Cancelled.".into()),
+        Err(ConnectError::WillDial { .. }) => {
+            Err("The device asked to be sent an invitation instead.".into())
+        }
     }
 }
 
@@ -316,6 +326,21 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
             }
             Err(ConnectError::Gone(why)) => return TransferState::Failed(why),
             Err(ConnectError::Cancelled) => return TransferState::Cancelled { by_peer: false },
+            // It dials in: this device hosts, writes it the invitation of a
+            // wait over Bluetooth, and waits as for a browser.
+            Err(ConnectError::WillDial { handle, key }) => {
+                let token = dexdrop_core::random_bytes::<16>();
+                let _ = ctx.internal.send(Internal::BleOffer {
+                    id: job.id,
+                    handle,
+                    peer: route.pinned,
+                    key,
+                    token,
+                });
+                route.browser = Some((token, None));
+                wait_to_be_dialed(ctx, job.id, &mut route);
+                continue;
+            }
             Err(ConnectError::WrongPeer) => {
                 return TransferState::Failed(
                     "The device that answered is not the one expected.".into(),
@@ -336,6 +361,13 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
             }
         };
 
+        // A device that dialed in for its Bluetooth offer must be the one
+        // offered to (the offer was sealed to it, so this is a backstop).
+        if route.browser.is_some() && route.pinned.is_some_and(|p| p != c.session.peer_id) {
+            return TransferState::Failed(
+                "The device that answered is not the one expected.".into(),
+            );
+        }
         // From now on, always talk to this exact device.
         route.pinned = Some(c.session.peer_id);
         route.pairing = None;
@@ -624,8 +656,11 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
         let in_range = route
             .pinned
             .and_then(|id| lock(&ctx.ble_peers).get(&id).map(|p| p.handle.clone()));
-        if !lan && let (Some(handle), Some(radio)) = (in_range, ctx.radio.clone()) {
-            handover(ctx, radio, handle, route).await?;
+        if !lan
+            && let (Some(handle), Some(radio)) = (in_range, ctx.radio.clone())
+            && let Some(key) = handover(ctx, radio, handle.clone(), route).await?
+        {
+            return Err(ConnectError::WillDial { handle, key });
         }
     }
 
@@ -728,16 +763,19 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
 
 /// Asks the device over Bluetooth how to reach it (ADR-015): its answer is
 /// a single-use invitation, whose way to it the route takes. A network it
-/// hosts is asked for when this device can join one.
+/// hosts is asked for when this device can join one. A device that cannot
+/// host asks this one to, when it can: its key comes back for the offer
+/// (`ConnectError::WillDial`).
 async fn handover(
     ctx: &Ctx,
     radio: Arc<dyn crate::ble::Radio>,
     handle: String,
     route: &mut Route,
-) -> Result<(), ConnectError> {
+) -> Result<Option<[u8; 32]>, ConnectError> {
     let from = ctx.identity.peer_id();
     let need_direct = ctx.direct.as_ref().is_some_and(|d| d.can_join());
     let aware = ctx.direct.as_ref().is_some_and(|d| d.can_aware());
+    let hosts = ctx.direct.as_ref().is_some_and(|d| d.can_host());
     let peer = route.pinned;
     // The fresh key's secret stays on the thread that waits for the answer
     // it opens.
@@ -748,6 +786,7 @@ async fn handover(
             from,
             need_direct,
             aware,
+            hosts,
             key,
         };
         let answer = radio.exchange(&handle, &request.encode())?;
@@ -762,6 +801,9 @@ async fn handover(
             ConnectError::Unreachable(why)
         }
     })?;
+    if let Some(key) = crate::ble::wants_host(&text) {
+        return Ok(Some(key));
+    }
     let inv = Invitation::decode(&text, unix_now())
         .map_err(|e| ConnectError::Unreachable(e.to_string()))?;
     if route.pinned.is_some_and(|id| id != inv.peer_id) {
@@ -774,7 +816,7 @@ async fn handover(
     if fresh.remote.is_some() {
         route.remote = fresh.remote;
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Joins the network the device hosts (once for the transfer: later
