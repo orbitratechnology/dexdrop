@@ -221,7 +221,7 @@ send_with() {
   dexdrop --state "$dev/s" send "$1" "$3" >"$out/cli-send-$2.log" 2>&1 &
   local sender=$! accepted=no connected=no _
   for _ in $(seq 1 30); do
-    if grep -qE 'to accept|^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+    if grep -qE 'to accept|Completed:' "$out/cli-send-$2.log" 2>/dev/null; then
       connected=yes
       break
     fi
@@ -238,7 +238,7 @@ send_with() {
   for _ in $(seq 1 30); do
     # A device accepted before is trusted (the request's default): its
     # next transfers arrive without asking (ADR-014).
-    if grep -q '^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+    if grep -q 'Completed:' "$out/cli-send-$2.log" 2>/dev/null; then
       accepted=trusted
       break
     fi
@@ -250,7 +250,7 @@ send_with() {
     front
     sleep 2
   done
-  if [ "$accepted" = no ] && grep -q '^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+  if [ "$accepted" = no ] && grep -q 'Completed:' "$out/cli-send-$2.log" 2>/dev/null; then
     accepted=trusted
   fi
   if [ "$accepted" = no ]; then

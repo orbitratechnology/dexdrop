@@ -154,7 +154,7 @@ send_with() {
   # The request shows over any page: stay on Receive until it does, as
   # leaving the page ends the code and the invitation.
   for _ in $(seq 1 30); do
-    if grep -qE 'to accept|^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+    if grep -qE 'to accept|Completed:' "$out/cli-send-$2.log" 2>/dev/null; then
       connected=yes
       break
     fi
@@ -169,7 +169,7 @@ send_with() {
   for _ in $(seq 1 30); do
     # A device accepted before is trusted (the request's default): its
     # next transfers arrive without asking (ADR-014).
-    if grep -q '^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+    if grep -q 'Completed:' "$out/cli-send-$2.log" 2>/dev/null; then
       accepted=trusted
       break
     fi
@@ -181,7 +181,7 @@ send_with() {
     sleep 2
   done
   # It may have finished just as the loop gave up on Accept.
-  if [ "$accepted" = no ] && grep -q '^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+  if [ "$accepted" = no ] && grep -q 'Completed:' "$out/cli-send-$2.log" 2>/dev/null; then
     accepted=trusted
   fi
   if [ "$accepted" = no ]; then
