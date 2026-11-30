@@ -119,8 +119,10 @@ jobs:
       - run: cargo run --release -p dexdrop-cli -- bench --mb 512
       # One send to three receivers at once (ADR-003).
       - run: cargo run --release -p dexdrop-cli -- bench --mb 256 --to 3
+      # The network alone (no disk, no hashing), on every OS: Windows
+      # measures far below Linux end to end, and this says whether its
+      # network or its disk is why.
       - name: Transport benchmark (TCP + TLS against QUIC)
-        if: runner.os == 'Linux'
         run: cargo run --release -p dexdrop-bench -- 512 3
 
   # The NSH app's headless UI tests (GTK 4 is needed to link the desktop crate).

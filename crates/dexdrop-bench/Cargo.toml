@@ -14,6 +14,12 @@ path = "src/main.rs"
 anyhow = "1.0.104"
 dexdrop-core = { version = "0.1.0", path = "../dexdrop-core" }
 dexdrop-net = { version = "0.1.0", path = "../dexdrop-net" }
-libc = "0.2.191"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 tokio = { version = "1.54.1", features = ["full"] }
+
+# The process's CPU time: getrusage on Unix, GetProcessTimes on Windows.
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading"] }
