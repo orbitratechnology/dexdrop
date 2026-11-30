@@ -9,7 +9,8 @@
 //!   Wi-Fi does (what mDNS's TXT records say there; claims, which TLS
 //!   checks when connecting);
 //! - the **handover**: a device about to send writes a request, and reads
-//!   back a single-use invitation (what its QR code would carry). When the
+//!   back a single-use invitation (what its QR code would carry), sealed to
+//!   the request's fresh key and signed by the device ([`seal_answer`]). When the
 //!   sender has no network in common with it and it can host, the
 //!   invitation carries a direct link it starts for the transfer (ADR-011).
 //!
@@ -141,53 +142,193 @@ pub struct InRange {
 }
 
 /// A handover request: who asks (a claim; TLS checks it when connecting),
-/// and whether it shares no network with the device, so the device hosts
-/// one if it can.
+/// whether it can join a network the device hosts for it, and a fresh
+/// X25519 key the answer is sealed to.
+///
+/// Bytes: `DXH2`, the peer ID (32), 0 or 1, the key (32).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub from: PeerId,
     pub need_direct: bool,
+    pub key: [u8; 32],
 }
+
+const REQUEST: &[u8; 4] = b"DXH2";
+const SEALED: &[u8; 4] = b"DXI2";
+const REFUSED: &[u8; 4] = b"DXE1";
+const SIGNED: &[u8] = b"dexdrop 2026 ble handover v2";
 
 impl Request {
     pub fn encode(&self) -> Vec<u8> {
-        format!(
-            "DXH1{SEP}{}{SEP}{}",
-            self.from,
-            if self.need_direct { "1" } else { "0" }
-        )
-        .into_bytes()
+        let mut out = Vec::with_capacity(69);
+        out.extend_from_slice(REQUEST);
+        out.extend_from_slice(&self.from.0);
+        out.push(u8::from(self.need_direct));
+        out.extend_from_slice(&self.key);
+        out
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Request> {
-        let text = std::str::from_utf8(bytes).ok()?;
-        let mut fields = text.split(SEP);
-        if fields.next()? != "DXH1" {
+        if bytes.len() != 69 || &bytes[..4] != REQUEST || bytes[36] > 1 {
             return None;
         }
         Some(Request {
-            from: fields.next()?.parse().ok()?,
-            need_direct: fields.next()? == "1",
+            from: PeerId(bytes[4..36].try_into().ok()?),
+            need_direct: bytes[36] == 1,
+            key: bytes[37..69].try_into().ok()?,
         })
     }
 }
 
-/// A handover's answer: an invitation's text, or why there is none.
-pub fn encode_answer(answer: &Result<String, String>) -> Vec<u8> {
-    match answer {
-        Ok(invitation) => format!("DXI1{SEP}{invitation}"),
-        Err(why) => format!("DXE1{SEP}{why}"),
-    }
-    .into_bytes()
+/// The handover's secrets travel over Bluetooth, where anyone in range may
+/// listen and a device in the middle may answer: the invitation (with a
+/// network's passphrase and a single-use token) is sealed to the
+/// requester's fresh key, and the device signs both fresh keys with its
+/// identity, which the requester checks against the peer ID it dials.
+///
+/// Answer bytes: `DXI2`, the device's fresh key (32), its identity's
+/// Ed25519 key (32), the signature (64), then the invitation sealed with
+/// ChaCha20-Poly1305; or `DXE1` and why there is none (no secret in it).
+/// At most about 450 bytes: within a GATT value's 512.
+pub fn seal_answer(
+    identity: &dexdrop_core::Identity,
+    request: &Request,
+    answer: &Result<String, String>,
+) -> Vec<u8> {
+    let refuse = refusal;
+    let invitation = match answer {
+        Ok(invitation) => invitation,
+        Err(why) => return refuse(why),
+    };
+    let sealed = (|| {
+        let rng = ring::rand::SystemRandom::new();
+        let mine =
+            ring::agreement::EphemeralPrivateKey::generate(&ring::agreement::X25519, &rng).ok()?;
+        let mine_pub: [u8; 32] = mine.compute_public_key().ok()?.as_ref().try_into().ok()?;
+        let key = ring::agreement::agree_ephemeral(
+            mine,
+            &ring::agreement::UnparsedPublicKey::new(&ring::agreement::X25519, request.key),
+            |shared| session_key(shared, &request.key, &mine_pub),
+        )
+        .ok()?;
+        let signer =
+            ring::signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(identity.key_pkcs8())
+                .ok()?;
+        let id_key: [u8; 32] = ring::signature::KeyPair::public_key(&signer)
+            .as_ref()
+            .try_into()
+            .ok()?;
+        let signature = signer.sign(&transcript(&request.key, &mine_pub));
+        let mut body = invitation.as_bytes().to_vec();
+        seal(&key, &request.key, &mine_pub, &mut body)?;
+        Some(
+            [
+                SEALED.as_slice(),
+                &mine_pub,
+                &id_key,
+                signature.as_ref(),
+                &body,
+            ]
+            .concat(),
+        )
+    })();
+    sealed.unwrap_or_else(|| refuse("The device could not seal its answer."))
 }
 
-pub fn decode_answer(bytes: &[u8]) -> Result<String, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "An unreadable answer.".to_owned())?;
-    match text.split_once(SEP) {
-        Some(("DXI1", invitation)) => Ok(invitation.to_owned()),
-        Some(("DXE1", why)) => Err(why.to_owned()),
-        _ => Err("The device answered something else.".into()),
+/// What a requester whose fresh key is `secret` makes of the answer of the
+/// device it expects to be `peer`: the invitation, once the signature
+/// proves the device is `peer` and the seal opens; or why not.
+pub fn open_answer(
+    secret: ring::agreement::EphemeralPrivateKey,
+    mine_pub: &[u8; 32],
+    peer: Option<PeerId>,
+    bytes: &[u8],
+) -> Result<String, String> {
+    if let Some(why) = bytes.strip_prefix(REFUSED) {
+        return Err(String::from_utf8_lossy(why).into_owned());
     }
+    let body = bytes
+        .strip_prefix(SEALED)
+        .filter(|b| b.len() > 128 + 16)
+        .ok_or("The device answered something else.")?;
+    let theirs: [u8; 32] = body[..32].try_into().map_err(|_| "A short answer.")?;
+    let id_key: [u8; 32] = body[32..64].try_into().map_err(|_| "A short answer.")?;
+    let signature = &body[64..128];
+    if peer.is_some_and(|p| PeerId::from_ed25519_key(&id_key) != p) {
+        return Err("Another device answered over Bluetooth.".into());
+    }
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, id_key)
+        .verify(&transcript(mine_pub, &theirs), signature)
+        .map_err(|_| "The Bluetooth answer is not the device's.")?;
+    let key = ring::agreement::agree_ephemeral(
+        secret,
+        &ring::agreement::UnparsedPublicKey::new(&ring::agreement::X25519, theirs),
+        |shared| session_key(shared, mine_pub, &theirs),
+    )
+    .map_err(|_| "The Bluetooth answer's key is not one.")?;
+    let mut sealed = body[128..].to_vec();
+    let plain =
+        open(&key, mine_pub, &theirs, &mut sealed).ok_or("The Bluetooth answer does not open.")?;
+    String::from_utf8(plain.to_vec()).map_err(|_| "An unreadable invitation.".into())
+}
+
+/// An answer that says why there is none (nothing secret in it).
+pub fn refusal(why: &str) -> Vec<u8> {
+    [REFUSED.as_slice(), why.as_bytes()].concat()
+}
+
+/// A fresh key pair for a request: the secret, and the public key it sends.
+pub fn fresh_key() -> Option<(ring::agreement::EphemeralPrivateKey, [u8; 32])> {
+    let rng = ring::rand::SystemRandom::new();
+    let secret =
+        ring::agreement::EphemeralPrivateKey::generate(&ring::agreement::X25519, &rng).ok()?;
+    let public = secret.compute_public_key().ok()?.as_ref().try_into().ok()?;
+    Some((secret, public))
+}
+
+/// What the device signs: both fresh keys, the requester's first.
+fn transcript(requester: &[u8; 32], device: &[u8; 32]) -> Vec<u8> {
+    [SIGNED, requester.as_slice(), device.as_slice()].concat()
+}
+
+fn session_key(shared: &[u8], requester: &[u8; 32], device: &[u8; 32]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key("dexdrop 2026 ble handover v2 key");
+    hasher.update(shared);
+    hasher.update(requester);
+    hasher.update(device);
+    *hasher.finalize().as_bytes()
+}
+
+/// Seals in place; the key is used once (fresh keys on both sides), so the
+/// nonce is fixed. Both fresh keys are its associated data.
+fn seal(key: &[u8; 32], requester: &[u8; 32], device: &[u8; 32], body: &mut Vec<u8>) -> Option<()> {
+    let key = ring::aead::LessSafeKey::new(
+        ring::aead::UnboundKey::new(&ring::aead::CHACHA20_POLY1305, key).ok()?,
+    );
+    key.seal_in_place_append_tag(
+        ring::aead::Nonce::assume_unique_for_key([0; 12]),
+        ring::aead::Aad::from([requester.as_slice(), device.as_slice()].concat()),
+        body,
+    )
+    .ok()
+}
+
+fn open<'a>(
+    key: &[u8; 32],
+    requester: &[u8; 32],
+    device: &[u8; 32],
+    body: &'a mut [u8],
+) -> Option<&'a [u8]> {
+    let key = ring::aead::LessSafeKey::new(
+        ring::aead::UnboundKey::new(&ring::aead::CHACHA20_POLY1305, key).ok()?,
+    );
+    key.open_in_place(
+        ring::aead::Nonce::assume_unique_for_key([0; 12]),
+        ring::aead::Aad::from([requester.as_slice(), device.as_slice()].concat()),
+        body,
+    )
+    .ok()
+    .map(|plain| &*plain)
 }
 
 // ---------------------------------------------------------------- loopback
@@ -368,18 +509,71 @@ mod tests {
         assert_eq!(Card::decode(&odd.encode()).unwrap().name, "a b");
         assert_eq!(Card::decode(b"something else"), None);
 
+        let (_, key) = fresh_key().unwrap();
         let r = Request {
             from: PeerId([3; 32]),
             need_direct: true,
+            key,
         };
+        assert_eq!(r.encode().len(), 69);
         assert_eq!(Request::decode(&r.encode()), Some(r));
-        assert_eq!(Request::decode(b"DXH1"), None);
+        assert_eq!(Request::decode(b"DXH2"), None);
+    }
 
-        let ok = Ok("DEXDROP1:ABC".to_owned());
-        assert_eq!(decode_answer(&encode_answer(&ok)), ok);
-        let no = Err("Not visible.".to_owned());
-        assert_eq!(decode_answer(&encode_answer(&no)), no);
-        assert!(decode_answer(b"?").is_err());
+    /// The answer opens for the requester, from the device it expects;
+    /// another device's answer, a changed byte or another requester's key
+    /// do not; a refusal says why; a full invitation fits a GATT value.
+    #[test]
+    fn handover_answers_are_sealed_signed_and_small() {
+        let device = dexdrop_core::Identity::generate().unwrap();
+        let other = dexdrop_core::Identity::generate().unwrap();
+        let invitation = format!("DEXDROP1:{}", "A".repeat(300));
+        let ask = |identity: &dexdrop_core::Identity| {
+            let (secret, key) = fresh_key().unwrap();
+            let request = Request {
+                from: PeerId([1; 32]),
+                need_direct: false,
+                key,
+            };
+            let answer = seal_answer(identity, &request, &Ok(invitation.clone()));
+            (secret, key, answer)
+        };
+
+        let (secret, key, answer) = ask(&device);
+        assert!(answer.len() <= 512, "{} bytes", answer.len());
+        assert_eq!(
+            open_answer(secret, &key, Some(device.peer_id()), &answer).unwrap(),
+            invitation
+        );
+        // Nothing of the invitation shows in what travels.
+        assert!(!answer.windows(9).any(|w| w == b"DEXDROP1:"));
+
+        // Another device answering in its place.
+        let (secret, key, answer) = ask(&other);
+        assert!(open_answer(secret, &key, Some(device.peer_id()), &answer).is_err());
+
+        // A byte changed on the way.
+        let (secret, key, mut answer) = ask(&device);
+        let last = answer.len() - 1;
+        answer[last] ^= 1;
+        assert!(open_answer(secret, &key, Some(device.peer_id()), &answer).is_err());
+
+        // Sealed to someone else's key.
+        let (_, _, answer) = ask(&device);
+        let (secret, key) = fresh_key().unwrap();
+        assert!(open_answer(secret, &key, Some(device.peer_id()), &answer).is_err());
+
+        let (secret, key) = fresh_key().unwrap();
+        let request = Request {
+            from: PeerId([1; 32]),
+            need_direct: false,
+            key,
+        };
+        let refused = seal_answer(&device, &request, &Err("The device is hidden.".into()));
+        assert_eq!(
+            open_answer(secret, &key, Some(device.peer_id()), &refused),
+            Err("The device is hidden.".into())
+        );
     }
 
     #[test]

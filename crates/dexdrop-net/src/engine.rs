@@ -796,7 +796,7 @@ struct Actor {
     radio_polling: bool,
     /// Handover requests waiting for the direct link this device starts
     /// for them.
-    pending_handovers: Vec<u64>,
+    pending_handovers: Vec<(u64, crate::ble::Request)>,
     /// When a handover last started the direct link: stopped once idle.
     handover_hosted: Option<Instant>,
 }
@@ -1829,16 +1829,16 @@ impl Actor {
     /// with this device and this device can host one (once it is up).
     fn handover(&mut self, id: u64, request: &[u8]) {
         let Some(request) = crate::ble::Request::decode(request) else {
-            self.answer_handover(id, Err("An unreadable request.".into()));
+            self.respond_ble(id, crate::ble::refusal("An unreadable request."));
             return;
         };
         if !lock(&self.ctx.settings).visible {
-            self.answer_handover(id, Err("The device is hidden.".into()));
+            self.answer_handover(id, &request, Err("The device is hidden.".into()));
             return;
         }
         let can_host = self.ctx.direct.as_ref().is_some_and(|d| d.can_host());
         if request.need_direct && can_host && lock(&self.ctx.hosted).is_none() {
-            self.pending_handovers.push(id);
+            self.pending_handovers.push((id, request));
             self.handover_hosted = Some(Instant::now());
             if self.direct_state != DirectState::Starting {
                 self.host_direct_link();
@@ -1849,14 +1849,25 @@ impl Actor {
             self.handover_hosted = Some(Instant::now());
         }
         let answer = self.handover_invitation();
-        self.answer_handover(id, answer);
+        self.answer_handover(id, &request, answer);
     }
 
-    fn answer_handover(&self, id: u64, answer: Result<String, String>) {
+    /// Answers a handover sealed to its requester's key and signed by this
+    /// device (`ble::seal_answer`).
+    fn answer_handover(
+        &self,
+        id: u64,
+        request: &crate::ble::Request,
+        answer: Result<String, String>,
+    ) {
+        let bytes = crate::ble::seal_answer(&self.ctx.identity, request, &answer);
+        self.respond_ble(id, bytes);
+    }
+
+    fn respond_ble(&self, id: u64, bytes: Vec<u8>) {
         let Some(radio) = self.ctx.radio.clone() else {
             return;
         };
-        let bytes = crate::ble::encode_answer(&answer);
         tokio::task::spawn_blocking(move || radio.respond(id, &bytes));
     }
 
@@ -1930,9 +1941,9 @@ impl Actor {
         self.direct_hosted_inner(result);
         // Handovers that waited for the network: answered with it, or
         // without it when it could not start (the internet may still do).
-        for id in std::mem::take(&mut self.pending_handovers) {
+        for (id, request) in std::mem::take(&mut self.pending_handovers) {
             let answer = self.handover_invitation();
-            self.answer_handover(id, answer);
+            self.answer_handover(id, &request, answer);
         }
     }
 

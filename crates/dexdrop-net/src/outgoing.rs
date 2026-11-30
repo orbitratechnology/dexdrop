@@ -735,16 +735,31 @@ async fn handover(
     handle: String,
     route: &mut Route,
 ) -> Result<(), ConnectError> {
-    let request = crate::ble::Request {
-        from: ctx.identity.peer_id(),
-        need_direct: ctx.direct.as_ref().is_some_and(|d| d.can_join()),
-    }
-    .encode();
-    let answer = tokio::task::spawn_blocking(move || radio.exchange(&handle, &request))
-        .await
-        .map_err(|_| ConnectError::Unreachable("Bluetooth stopped.".into()))?
-        .map_err(ConnectError::Unreachable)?;
-    let text = crate::ble::decode_answer(&answer).map_err(ConnectError::Unreachable)?;
+    let from = ctx.identity.peer_id();
+    let need_direct = ctx.direct.as_ref().is_some_and(|d| d.can_join());
+    let peer = route.pinned;
+    // The fresh key's secret stays on the thread that waits for the answer
+    // it opens.
+    let text = tokio::task::spawn_blocking(move || {
+        let (secret, key) =
+            crate::ble::fresh_key().ok_or("Bluetooth: no fresh key could be made.")?;
+        let request = crate::ble::Request {
+            from,
+            need_direct,
+            key,
+        };
+        let answer = radio.exchange(&handle, &request.encode())?;
+        crate::ble::open_answer(secret, &key, peer, &answer)
+    })
+    .await
+    .map_err(|_| ConnectError::Unreachable("Bluetooth stopped.".into()))?
+    .map_err(|why: String| {
+        if why.starts_with("Another device") {
+            ConnectError::WrongPeer
+        } else {
+            ConnectError::Unreachable(why)
+        }
+    })?;
     let inv = Invitation::decode(&text, unix_now())
         .map_err(|e| ConnectError::Unreachable(e.to_string()))?;
     if route.pinned.is_some_and(|id| id != inv.peer_id) {

@@ -948,6 +948,16 @@ this: discovery and the handover of credentials, nothing more.
     the direct link it starts for it is up (a few seconds), and carries it.
   Bluetooth carries a few hundred bytes; the files go over the network in
   common, the direct link or the internet, as from a scanned invitation.
+- *The handover is sealed and signed* (`ble::seal_answer`,
+  `ble::open_answer`): anyone in range may listen, and a device may answer
+  in another's place. The request carries a fresh X25519 key; the answer
+  carries the device's fresh key, its identity's Ed25519 key and its
+  signature over both fresh keys, then the invitation sealed with
+  ChaCha20-Poly1305 under a key from their agreement. The sender takes it
+  only when that identity key is the peer ID it dials and the signature
+  holds: a listener learns neither the network's passphrase nor the
+  token, and a device in the middle cannot answer for another. Binary,
+  about 450 bytes: within a GATT value's 512.
 - *In the engine.* `ble::Radio` is the platform's Bluetooth (advertise,
   scan, serve, exchange); `ble::Loopback` connects the radios of one
   process for tests (`tests/ble.rs`: two engines with no discovery and no
