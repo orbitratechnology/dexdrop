@@ -27,6 +27,7 @@ pub fn watch() {
     transfer_service();
     badge();
     keep_picked();
+    #[cfg(not(target_arch = "wasm32"))]
     take_shared_files();
     allow_bluetooth();
 }
@@ -46,7 +47,9 @@ fn allow_bluetooth() {
 /// Android: files shared to DexDrop from another app (its own share-sheet
 /// entry, dexdrop-net's `ShareActivity`) come when the app is brought
 /// forward, at launch or later: they join the selection, read where they
-/// are whatever their size, and Send shows them.
+/// are whatever their size, and Send shows them. (Not on the web page,
+/// which has no engine of its own.)
+#[cfg(not(target_arch = "wasm32"))]
 fn take_shared_files() {
     if os() != nsh_core::platform::Os::Android {
         return;
