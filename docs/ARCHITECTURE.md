@@ -435,6 +435,14 @@ Rust. Tests:
 the packaged APK's manifest back (permissions, queries, the share-sheet
 filters, the icon, the bridges' classes).
 
+### 0.7.2 (patch release)
+
+NSH 0.7.2 changes only how TSX places text written straight in a
+component's children (`<Button>Open</Button>`); `nsh-base`, `nsh-engine`,
+`nsh-testing` and `nsh-extra` are unchanged. DexDrop is Rust only, so it
+takes the release as is: the pins, CI's `NSH_VERSION` and the agent skills
+(`skills-lock.json`) move to 0.7.2 together.
+
 ### 0.7.1 (patch release)
 
 NSH 0.7.1 (https://github.com/longbridge/nsh/releases/tag/v0.7.1) changes
