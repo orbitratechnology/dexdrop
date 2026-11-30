@@ -611,6 +611,7 @@ mod tests {
                 .unwrap()
                 .peer_id(),
             need_direct: true,
+            aware: false,
             key,
         }
         .encode();

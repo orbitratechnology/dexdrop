@@ -50,6 +50,7 @@ cat >"$work/aar/AndroidManifest.xml" <<'XML'
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30"/>
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
+    <uses-feature android:name="android.hardware.wifi.aware" android:required="false"/>
 </manifest>
 XML
 mkdir -p "$work/empty/META-INF"

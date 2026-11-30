@@ -161,14 +161,16 @@ pub struct InRange {
 }
 
 /// A handover request: who asks (a claim; TLS checks it when connecting),
-/// whether it can join a network the device hosts for it, and a fresh
-/// X25519 key the answer is sealed to.
+/// whether it can join a network the device hosts for it (and a Wi-Fi
+/// Aware one), and a fresh X25519 key the answer is sealed to.
 ///
-/// Bytes: `DXH2`, the peer ID (32), 0 or 1, the key (32).
+/// Bytes: `DXH2`, the peer ID (32), flags (1: a direct link, 2: Wi-Fi
+/// Aware), the key (32).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub from: PeerId,
     pub need_direct: bool,
+    pub aware: bool,
     pub key: [u8; 32],
 }
 
@@ -182,18 +184,19 @@ impl Request {
         let mut out = Vec::with_capacity(69);
         out.extend_from_slice(REQUEST);
         out.extend_from_slice(&self.from.0);
-        out.push(u8::from(self.need_direct));
+        out.push(u8::from(self.need_direct) | (u8::from(self.aware) << 1));
         out.extend_from_slice(&self.key);
         out
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Request> {
-        if bytes.len() != 69 || &bytes[..4] != REQUEST || bytes[36] > 1 {
+        if bytes.len() != 69 || &bytes[..4] != REQUEST || bytes[36] > 3 {
             return None;
         }
         Some(Request {
             from: PeerId(bytes[4..36].try_into().ok()?),
-            need_direct: bytes[36] == 1,
+            need_direct: bytes[36] & 1 == 1,
+            aware: bytes[36] & 2 == 2,
             key: bytes[37..69].try_into().ok()?,
         })
     }
@@ -529,13 +532,16 @@ mod tests {
         assert_eq!(Card::decode(b"something else"), None);
 
         let (_, key) = fresh_key().unwrap();
-        let r = Request {
-            from: PeerId([3; 32]),
-            need_direct: true,
-            key,
-        };
-        assert_eq!(r.encode().len(), 69);
-        assert_eq!(Request::decode(&r.encode()), Some(r));
+        for (need_direct, aware) in [(false, false), (true, false), (true, true)] {
+            let r = Request {
+                from: PeerId([3; 32]),
+                need_direct,
+                aware,
+                key,
+            };
+            assert_eq!(r.encode().len(), 69);
+            assert_eq!(Request::decode(&r.encode()), Some(r));
+        }
         assert_eq!(Request::decode(b"DXH2"), None);
     }
 
@@ -552,6 +558,7 @@ mod tests {
             let request = Request {
                 from: PeerId([1; 32]),
                 need_direct: false,
+                aware: false,
                 key,
             };
             let answer = seal_answer(identity, &request, &Ok(invitation.clone()));
@@ -586,6 +593,7 @@ mod tests {
         let request = Request {
             from: PeerId([1; 32]),
             need_direct: false,
+            aware: false,
             key,
         };
         let refused = seal_answer(&device, &request, &Err("The device is hidden.".into()));

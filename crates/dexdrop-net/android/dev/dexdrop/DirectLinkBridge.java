@@ -6,17 +6,35 @@ import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.LinkProperties;
 import android.net.NetworkRequest;
+import android.net.TransportInfo;
 import android.net.wifi.WifiManager;
+import android.net.wifi.aware.AttachCallback;
+import android.net.wifi.aware.DiscoverySessionCallback;
+import android.net.wifi.aware.PeerHandle;
+import android.net.wifi.aware.PublishConfig;
+import android.net.wifi.aware.PublishDiscoverySession;
+import android.net.wifi.aware.SubscribeConfig;
+import android.net.wifi.aware.SubscribeDiscoverySession;
+import android.net.wifi.aware.WifiAwareManager;
+import android.net.wifi.aware.WifiAwareNetworkInfo;
+import android.net.wifi.aware.WifiAwareNetworkSpecifier;
+import android.net.wifi.aware.WifiAwareSession;
 import android.net.wifi.WifiNetworkSpecifier;
 import android.net.wifi.p2p.WifiP2pConfig;
 import android.net.wifi.p2p.WifiP2pGroup;
 import android.net.wifi.p2p.WifiP2pInfo;
 import android.net.wifi.p2p.WifiP2pManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import java.net.Inet6Address;
+import java.net.NetworkInterface;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -25,7 +43,9 @@ import java.util.concurrent.TimeUnit;
  * DexDrop's direct link on Android (docs/CONNECTIVITY.md 4.3): hosting a
  * Wi-Fi Direct group with credentials made for one transfer, which other
  * devices join as an ordinary WPA2 network, and joining such a network with
- * {@link WifiNetworkSpecifier}.
+ * {@link WifiNetworkSpecifier}; and Wi-Fi Aware (Android 10+ with the
+ * hardware): publishing a service for one transfer, and finding one and
+ * opening a data path to it, with no access point and no system prompt.
  *
  * <p>Made by the Rust side (crates/dexdrop-net/src/direct/android.rs), which
  * calls these methods from its own threads; they block until Android
@@ -49,6 +69,13 @@ public final class DirectLinkBridge {
     private WifiP2pManager.Channel channel;
     /** Joined networks by their handle, with the request that holds each. */
     private final Map<String, ConnectivityManager.NetworkCallback> joined = new HashMap<>();
+    /** Wi-Fi Aware: the attached session, the service published, the data
+     *  paths it serves, and the subscriptions of joined data paths. */
+    private WifiAwareSession aware;
+    private PublishDiscoverySession publishing;
+    private final List<ConnectivityManager.NetworkCallback> served = new ArrayList<>();
+    private final Map<String, SubscribeDiscoverySession> subscriptions = new HashMap<>();
+    private final Handler main = new Handler(Looper.getMainLooper());
 
     /** {@code context}: the application's, which NSH gives the Rust side. */
     public DirectLinkBridge(Context context) {
@@ -202,8 +229,13 @@ public final class DirectLinkBridge {
     /** Leaves a network {@link #join} joined. */
     public String leave(String handle) {
         ConnectivityManager.NetworkCallback callback;
+        SubscribeDiscoverySession subscription;
         synchronized (lock) {
             callback = joined.remove(handle);
+            subscription = subscriptions.remove(handle);
+        }
+        if (subscription != null) {
+            subscription.close();
         }
         if (callback != null) {
             ConnectivityManager cm =
@@ -215,6 +247,275 @@ public final class DirectLinkBridge {
             }
         }
         return "ok";
+    }
+
+    // ------------------------------------------------------------ Wi-Fi Aware
+
+    /** {@code yes} when Wi-Fi Aware can be used now (Android 10+, the
+     *  hardware, and Aware available: Wi-Fi on, no hotspot in the way). */
+    public String awareAvailable() {
+        if (Build.VERSION.SDK_INT < 29
+                || !context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE)) {
+            return "no";
+        }
+        WifiAwareManager manager =
+                (WifiAwareManager) context.getSystemService(Context.WIFI_AWARE_SERVICE);
+        return manager != null && manager.isAvailable() && permitted() ? "yes" : "no";
+    }
+
+    /**
+     * Publishes the Wi-Fi Aware service {@code service}: each device that
+     * finds it and says so gets a data path secured with {@code passphrase}.
+     * Returns {@code ok}, the service, the passphrase, {@code aware} and
+     * {@code fe80::} (the data paths' addresses are link-local).
+     */
+    public String hostAware(String service, String passphrase) {
+        if (Build.VERSION.SDK_INT < 29) {
+            return "error\nWi-Fi Aware needs Android 10 or later.";
+        }
+        try {
+            if (!permitted()) {
+                return "error\npermission";
+            }
+            stopAware();
+            WifiAwareSession session = attach();
+            if (session == null) {
+                return "error\nWi-Fi Aware is not available now.";
+            }
+            final PublishDiscoverySession[] got = {null};
+            final CountDownLatch done = new CountDownLatch(1);
+            PublishConfig config = new PublishConfig.Builder().setServiceName(service).build();
+            session.publish(config, new DiscoverySessionCallback() {
+                @Override public void onPublishStarted(PublishDiscoverySession started) {
+                    got[0] = started;
+                    done.countDown();
+                }
+
+                @Override public void onSessionConfigFailed() {
+                    done.countDown();
+                }
+
+                @Override public void onMessageReceived(PeerHandle peer, byte[] message) {
+                    serve(got[0], peer, passphrase);
+                }
+            }, main);
+            if (!done.await(10, TimeUnit.SECONDS) || got[0] == null) {
+                return "error\nWi-Fi Aware did not publish.";
+            }
+            synchronized (lock) {
+                publishing = got[0];
+            }
+            Log.i(TAG, "publishing " + service + " over Wi-Fi Aware");
+            return "ok\n" + service + "\n" + passphrase + "\naware\nfe80::";
+        } catch (SecurityException e) {
+            return "error\npermission";
+        } catch (Exception e) {
+            Log.w(TAG, "hostAware", e);
+            return "error\n" + e;
+        }
+    }
+
+    /** A data path for a device that found the published service. */
+    private void serve(PublishDiscoverySession session, PeerHandle peer, String passphrase) {
+        if (session == null || Build.VERSION.SDK_INT < 29) {
+            return;
+        }
+        try {
+            ConnectivityManager cm =
+                    (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
+                    .setNetworkSpecifier(new WifiAwareNetworkSpecifier.Builder(session, peer)
+                            .setPskPassphrase(passphrase)
+                            .build())
+                    .build();
+            ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback();
+            cm.requestNetwork(request, callback);
+            synchronized (lock) {
+                served.add(callback);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "serve", e);
+        }
+    }
+
+    /** Stops publishing, and the data paths it served. */
+    public String stopAware() {
+        ConnectivityManager cm =
+                (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        List<ConnectivityManager.NetworkCallback> callbacks;
+        PublishDiscoverySession session;
+        synchronized (lock) {
+            callbacks = new ArrayList<>(served);
+            served.clear();
+            session = publishing;
+            publishing = null;
+        }
+        for (ConnectivityManager.NetworkCallback callback : callbacks) {
+            try {
+                cm.unregisterNetworkCallback(callback);
+            } catch (Exception ignored) {
+                // Already released.
+            }
+        }
+        if (session != null) {
+            session.close();
+        }
+        return "ok";
+    }
+
+    /**
+     * Finds the Wi-Fi Aware service {@code service}, says so to it, and
+     * opens a data path secured with {@code passphrase}. Returns {@code ok},
+     * the network's handle (sockets are bound to it; {@link #leave} closes
+     * it), the host's link-local IPv6 address and its interface's index.
+     */
+    public String joinAware(String service, String passphrase) {
+        if (Build.VERSION.SDK_INT < 29) {
+            return "error\nWi-Fi Aware needs Android 10 or later.";
+        }
+        SubscribeDiscoverySession subscription = null;
+        try {
+            if (!permitted()) {
+                return "error\npermission";
+            }
+            WifiAwareSession session = attach();
+            if (session == null) {
+                return "error\nWi-Fi Aware is not available now.";
+            }
+            final SubscribeDiscoverySession[] sub = {null};
+            final PeerHandle[] peer = {null};
+            final CountDownLatch found = new CountDownLatch(1);
+            SubscribeConfig config = new SubscribeConfig.Builder().setServiceName(service).build();
+            session.subscribe(config, new DiscoverySessionCallback() {
+                @Override public void onSubscribeStarted(SubscribeDiscoverySession started) {
+                    sub[0] = started;
+                }
+
+                @Override public void onServiceDiscovered(
+                        PeerHandle handle, byte[] info, List<byte[]> filter) {
+                    peer[0] = handle;
+                    found.countDown();
+                }
+
+                @Override public void onSessionConfigFailed() {
+                    found.countDown();
+                }
+            }, main);
+            if (!found.await(20, TimeUnit.SECONDS) || peer[0] == null || sub[0] == null) {
+                if (sub[0] != null) {
+                    sub[0].close();
+                }
+                return "error\nThe device's Wi-Fi Aware service was not found.";
+            }
+            subscription = sub[0];
+            subscription.sendMessage(peer[0], 1, "join".getBytes());
+            ConnectivityManager cm =
+                    (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
+                    .setNetworkSpecifier(new WifiAwareNetworkSpecifier.Builder(subscription, peer[0])
+                            .setPskPassphrase(passphrase)
+                            .build())
+                    .build();
+            final Network[] network = {null};
+            final Inet6Address[] address = {null};
+            final String[] iface = {null};
+            final CountDownLatch up = new CountDownLatch(1);
+            ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+                private void check() {
+                    if (network[0] != null && address[0] != null && iface[0] != null) {
+                        up.countDown();
+                    }
+                }
+
+                @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities caps) {
+                    TransportInfo info = caps.getTransportInfo();
+                    if (info instanceof WifiAwareNetworkInfo) {
+                        network[0] = n;
+                        address[0] = ((WifiAwareNetworkInfo) info).getPeerIpv6Addr();
+                        check();
+                    }
+                }
+
+                @Override public void onLinkPropertiesChanged(Network n, LinkProperties props) {
+                    iface[0] = props.getInterfaceName();
+                    check();
+                }
+
+                @Override public void onUnavailable() {
+                    up.countDown();
+                }
+            };
+            cm.requestNetwork(request, callback, 30_000);
+            if (!up.await(35, TimeUnit.SECONDS) || network[0] == null || address[0] == null
+                    || iface[0] == null) {
+                try {
+                    cm.unregisterNetworkCallback(callback);
+                } catch (Exception ignored) {
+                    // Already released by the timeout.
+                }
+                subscription.close();
+                return "error\nThe Wi-Fi Aware data path did not come up.";
+            }
+            NetworkInterface nic = NetworkInterface.getByName(iface[0]);
+            int scope = nic != null ? nic.getIndex() : 0;
+            String handle = Long.toString(network[0].getNetworkHandle());
+            synchronized (lock) {
+                joined.put(handle, callback);
+                subscriptions.put(handle, subscription);
+            }
+            Log.i(TAG, "joined " + service + " over Wi-Fi Aware on " + iface[0]);
+            return "ok\n" + handle + "\n" + address[0].getHostAddress().split("%")[0] + "\n" + scope;
+        } catch (SecurityException e) {
+            if (subscription != null) {
+                subscription.close();
+            }
+            return "error\npermission";
+        } catch (Exception e) {
+            if (subscription != null) {
+                subscription.close();
+            }
+            Log.w(TAG, "joinAware", e);
+            return "error\n" + e;
+        }
+    }
+
+    /** The Wi-Fi Aware session, attached once and kept. */
+    private WifiAwareSession attach() throws InterruptedException {
+        synchronized (lock) {
+            if (aware != null) {
+                return aware;
+            }
+        }
+        WifiAwareManager manager =
+                (WifiAwareManager) context.getSystemService(Context.WIFI_AWARE_SERVICE);
+        if (manager == null || !manager.isAvailable()) {
+            return null;
+        }
+        final WifiAwareSession[] got = {null};
+        final CountDownLatch done = new CountDownLatch(1);
+        manager.attach(new AttachCallback() {
+            @Override public void onAttached(WifiAwareSession session) {
+                got[0] = session;
+                done.countDown();
+            }
+
+            @Override public void onAttachFailed() {
+                done.countDown();
+            }
+
+            @Override public void onAwareSessionTerminated() {
+                synchronized (lock) {
+                    aware = null;
+                }
+            }
+        }, main);
+        done.await(10, TimeUnit.SECONDS);
+        synchronized (lock) {
+            aware = got[0];
+            return aware;
+        }
     }
 
     // ------------------------------------------------------------ helpers

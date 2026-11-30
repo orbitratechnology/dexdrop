@@ -993,6 +993,16 @@ this: discovery and the handover of credentials, nothing more.
   `Device1.Connect` with the characteristics' `ReadValue`/`WriteValue` as
   the client. A computer with no adapter, or with it off, says so in the
   log and finds devices over the network and QR codes as before.
+- *Wi-Fi Aware* (CONNECTIVITY 4.4a). A request says whether its sender
+  can join a Wi-Fi Aware data path (flags byte, bit 2); a receiver that
+  can too publishes an Aware service for the handover
+  (`DirectLink::host_aware`, `Band::Aware`) rather than a Wi-Fi Direct
+  group: no prompt on the sender, and both stay on their Wi-Fi. The
+  sender finds the service, opens the data path and connects to the
+  receiver's link-local address on it (`Joined::host`). Only handover
+  answers carry it; QR codes never do. Android only (10+, with the
+  hardware, asked each time: Aware comes and goes); iOS 26's framework is
+  Swift-only.
 
 **Not done yet.**
 

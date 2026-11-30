@@ -737,6 +737,7 @@ async fn handover(
 ) -> Result<(), ConnectError> {
     let from = ctx.identity.peer_id();
     let need_direct = ctx.direct.as_ref().is_some_and(|d| d.can_join());
+    let aware = ctx.direct.as_ref().is_some_and(|d| d.can_aware());
     let peer = route.pinned;
     // The fresh key's secret stays on the thread that waits for the answer
     // it opens.
@@ -746,6 +747,7 @@ async fn handover(
         let request = crate::ble::Request {
             from,
             need_direct,
+            aware,
             key,
         };
         let answer = radio.exchange(&handle, &request.encode())?;
@@ -810,7 +812,9 @@ async fn connect_direct(
             joined
         }
     };
-    let tcp = tcp_through(hint.host, joined.as_ref()).await.map_err(|e| {
+    // A Wi-Fi Aware host's address is known once its data path is up.
+    let host = joined.host(hint.host.port()).unwrap_or(hint.host);
+    let tcp = tcp_through(host, joined.as_ref()).await.map_err(|e| {
         ConnectError::Unreachable(format!(
             "The device could not be reached on the direct link ({e})."
         ))

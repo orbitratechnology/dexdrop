@@ -1597,15 +1597,7 @@ impl Actor {
             .take(4)
             .map(|ip| SocketAddr::new(*ip, self.port))
             .collect();
-        let direct =
-            lock(&self.ctx.hosted)
-                .as_ref()
-                .map(|h| dexdrop_core::invitation::DirectHint {
-                    ssid: h.ssid.clone(),
-                    passphrase: h.passphrase.clone(),
-                    band: h.band,
-                    host: SocketAddr::new(h.ip, self.port),
-                });
+        let direct = self.direct_hint(false);
         if addrs.is_empty() && self.ctx.remote.is_none() && direct.is_none() {
             self.notice(
                 NoticeKind::Error,
@@ -1675,15 +1667,7 @@ impl Actor {
             .take(4)
             .map(|ip| SocketAddr::new(*ip, self.port))
             .collect();
-        let direct =
-            lock(&self.ctx.hosted)
-                .as_ref()
-                .map(|h| dexdrop_core::invitation::DirectHint {
-                    ssid: h.ssid.clone(),
-                    passphrase: h.passphrase.clone(),
-                    band: h.band,
-                    host: SocketAddr::new(h.ip, self.port),
-                });
+        let direct = self.direct_hint(false);
         let remote = self.ctx.remote.as_ref().and_then(|endpoint| {
             Some(dexdrop_core::invitation::RemoteHint {
                 key: self.ctx.identity.ed25519_key()?,
@@ -1842,18 +1826,22 @@ impl Actor {
             return;
         }
         let can_host = self.ctx.direct.as_ref().is_some_and(|d| d.can_host());
-        if request.need_direct && can_host && lock(&self.ctx.hosted).is_none() {
+        // Wi-Fi Aware when both can: no prompt on the joiner, and both keep
+        // their Wi-Fi network.
+        let aware = request.aware && self.ctx.direct.as_ref().is_some_and(|d| d.can_aware());
+        if request.need_direct && (can_host || aware) && lock(&self.ctx.hosted).is_none() {
+            let starting = self.direct_state == DirectState::Starting;
             self.pending_handovers.push((id, request));
             self.handover_hosted = Some(Instant::now());
-            if self.direct_state != DirectState::Starting {
-                self.host_direct_link();
+            if !starting {
+                self.start_hosting(aware);
             }
             return;
         }
         if lock(&self.ctx.hosted).is_some() {
             self.handover_hosted = Some(Instant::now());
         }
-        let answer = self.handover_invitation();
+        let answer = self.handover_invitation(request.aware);
         self.answer_handover(id, &request, answer);
     }
 
@@ -1876,24 +1864,31 @@ impl Actor {
         tokio::task::spawn_blocking(move || radio.respond(id, &bytes));
     }
 
+    /// The network this device hosts, for an invitation. A Wi-Fi Aware
+    /// service only for a device that said it can join one (`aware`): no
+    /// QR code carries it, as versions before it could not read the code.
+    fn direct_hint(&self, aware: bool) -> Option<dexdrop_core::invitation::DirectHint> {
+        lock(&self.ctx.hosted)
+            .as_ref()
+            .filter(|h| aware || h.band != dexdrop_core::invitation::Band::Aware)
+            .map(|h| dexdrop_core::invitation::DirectHint {
+                ssid: h.ssid.clone(),
+                passphrase: h.passphrase.clone(),
+                band: h.band,
+                host: SocketAddr::new(h.ip, self.port),
+            })
+    }
+
     /// A new single-use invitation to this device: its addresses, the
     /// network it hosts, its internet address.
-    fn handover_invitation(&self) -> Result<String, String> {
+    fn handover_invitation(&self, aware: bool) -> Result<String, String> {
         let addrs: Vec<SocketAddr> = self
             .addrs
             .iter()
             .take(4)
             .map(|ip| SocketAddr::new(*ip, self.port))
             .collect();
-        let direct =
-            lock(&self.ctx.hosted)
-                .as_ref()
-                .map(|h| dexdrop_core::invitation::DirectHint {
-                    ssid: h.ssid.clone(),
-                    passphrase: h.passphrase.clone(),
-                    band: h.band,
-                    host: SocketAddr::new(h.ip, self.port),
-                });
+        let direct = self.direct_hint(aware);
         let remote = self.ctx.remote.as_ref().and_then(|endpoint| {
             Some(dexdrop_core::invitation::RemoteHint {
                 key: self.ctx.identity.ed25519_key()?,
@@ -1919,7 +1914,17 @@ impl Actor {
     /// Starts hosting a network for one transfer (off the engine's thread:
     /// the platform's call blocks); a new invitation carries it once up.
     fn host_direct_link(&mut self) {
-        let Some(link) = self.ctx.direct.clone().filter(|d| d.can_host()) else {
+        self.start_hosting(false);
+    }
+
+    /// Hosts a network (`aware`: a Wi-Fi Aware service) for one transfer.
+    fn start_hosting(&mut self, aware: bool) {
+        let Some(link) = self
+            .ctx
+            .direct
+            .clone()
+            .filter(|d| if aware { d.can_aware() } else { d.can_host() })
+        else {
             self.notice(NoticeKind::Error, "This device cannot host a direct link.");
             return;
         };
@@ -1938,7 +1943,12 @@ impl Actor {
         self.emit_status();
         let internal = self.ctx.internal.clone();
         tokio::task::spawn_blocking(move || {
-            let _ = internal.send(Internal::DirectHosted(link.host()));
+            let hosted = if aware {
+                link.host_aware()
+            } else {
+                link.host()
+            };
+            let _ = internal.send(Internal::DirectHosted(hosted));
         });
     }
 
@@ -1947,7 +1957,7 @@ impl Actor {
         // Handovers that waited for the network: answered with it, or
         // without it when it could not start (the internet may still do).
         for (id, request) in std::mem::take(&mut self.pending_handovers) {
-            let answer = self.handover_invitation();
+            let answer = self.handover_invitation(request.aware);
             self.answer_handover(id, &request, answer);
         }
     }
