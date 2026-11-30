@@ -154,7 +154,7 @@ send_with() {
   # The request shows over any page: stay on Receive until it does, as
   # leaving the page ends the code and the invitation.
   for _ in $(seq 1 30); do
-    if grep -q 'to accept' "$out/cli-send-$2.log" 2>/dev/null; then
+    if grep -qE 'to accept|^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
       connected=yes
       break
     fi
@@ -167,6 +167,12 @@ send_with() {
     return 2
   fi
   for _ in $(seq 1 30); do
+    # A device accepted before is trusted (the request's default): its
+    # next transfers arrive without asking (ADR-014).
+    if grep -q '^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+      accepted=trusted
+      break
+    fi
     if tap Accept; then
       accepted=yes
       break
@@ -174,7 +180,11 @@ send_with() {
     kill -0 "$sender" 2>/dev/null || break # the CLI gave up
     sleep 2
   done
-  if [ "$accepted" != yes ]; then
+  # It may have finished just as the loop gave up on Accept.
+  if [ "$accepted" = no ] && grep -q '^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+    accepted=trusted
+  fi
+  if [ "$accepted" = no ]; then
     kill "$sender" 2>/dev/null
     wait "$sender" 2>/dev/null
     return 2
@@ -212,7 +222,8 @@ code=$(grep -oE 'Pairing code: [0-9A-Z ,]+' "$out/03-receive-code.txt" | head -1
 [ ${#code} -ge 8 ] || fail "the pairing code is not readable by screen readers"
 code="${code:0:4}-${code:4:4}"
 note "- Receive page shows code $code, readable by screen readers"
-name=$(grep -oE 'iPhone [A-Z0-9]{4}' "$out/01-nearby.txt" | head -1)
+# The name the app shows for itself.
+name=$(grep -oE '"This device: Visible as [^"]+"' "$out/01-nearby.txt" | head -1 | sed -e 's/^"This device: Visible as //' -e 's/"$//')
 "$cli" --state "$state" peers --wait 5 >"$out/cli-peers.log" 2>&1 || true
 if [ -n "$name" ] && grep -q "$name" "$out/cli-peers.log"; then
   note "- Discovery: the Mac sees $name"
@@ -234,7 +245,7 @@ note2="$out/note.bin"
 head -c 200000 /dev/urandom >"$note2"
 send_with "$invitation" invitation "$note2" ||
   fail "sending with the invitation link did not reach the app (cli-send-invitation.log)"
-note "- 200 KB sent with the invitation link, accepted, received byte-identical (\`$(received_intact "$note2")\`)"
+note "- 200 KB sent with the invitation link, accepted without a prompt (trusted since the first), received byte-identical (\`$(received_intact "$note2")\`)"
 
 # 3. The media browser (ADR-009, docs/FILE_SELECTION.md): the app says why
 #    it reads the photo library; allowed, Photos lists the simulator's

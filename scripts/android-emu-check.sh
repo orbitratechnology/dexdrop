@@ -221,7 +221,7 @@ send_with() {
   dexdrop --state "$dev/s" send "$1" "$3" >"$out/cli-send-$2.log" 2>&1 &
   local sender=$! accepted=no connected=no _
   for _ in $(seq 1 30); do
-    if grep -q 'to accept' "$out/cli-send-$2.log" 2>/dev/null; then
+    if grep -qE 'to accept|^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
       connected=yes
       break
     fi
@@ -236,6 +236,12 @@ send_with() {
   fi
   # The request shows over any page; leaving Receive would end the code.
   for _ in $(seq 1 30); do
+    # A device accepted before is trusted (the request's default): its
+    # next transfers arrive without asking (ADR-014).
+    if grep -q '^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+      accepted=trusted
+      break
+    fi
     if tap_only Accept; then
       accepted=yes
       break
@@ -244,7 +250,10 @@ send_with() {
     front
     sleep 2
   done
-  if [ "$accepted" != yes ]; then
+  if [ "$accepted" = no ] && grep -q '^Completed' "$out/cli-send-$2.log" 2>/dev/null; then
+    accepted=trusted
+  fi
+  if [ "$accepted" = no ]; then
     sh_ "pkill -f '$dev/dexdrop'" >/dev/null 2>&1 || true
     kill "$sender" 2>/dev/null
     wait "$sender" 2>/dev/null
@@ -298,7 +307,8 @@ code=$(grep -oE 'Pairing code: [0-9A-Z ,]+' "$out/04-receive-code.txt" | head -1
 [ ${#code} -ge 8 ] || fail "the pairing code is not readable by screen readers"
 code="${code:0:4}-${code:4:4}"
 note "- Receive page shows code $code, readable by screen readers"
-name=$(grep -oE 'Android device [A-Z0-9]{4}' "$out/01-nearby.txt" | head -1)
+# The name the app shows for itself (its model on Android: "Pixel 8").
+name=$(grep -oE '"This device: Visible as [^"]+"' "$out/01-nearby.txt" | head -1 | sed -e 's/^"This device: Visible as //' -e 's/"$//')
 dexdrop --state "$dev/s" peers --wait 6 >"$out/cli-peers.log" 2>&1 || true
 if [ -n "$name" ] && grep -q "$name" "$out/cli-peers.log"; then
   note "- Discovery: the CLI sees $name (advertised by NsdManager)"
@@ -333,7 +343,7 @@ fi
 note "- Invitation $how"
 send_with "$invitation" invitation "$dev/note.bin" ||
   fail "sending with the invitation link did not reach the app (cli-send-invitation.log)"
-note "- 200 KB sent with the invitation link, accepted, $(received_intact "$dev/note.bin")"
+note "- 200 KB sent with the invitation link, accepted without a prompt (trusted since the first), $(received_intact "$dev/note.bin")"
 
 # 2b. The direct link (docs/CONNECTIVITY.md 4.3) through Android's Wi-Fi
 #     Direct bridge. An emulator image may have no Wi-Fi Direct; then
