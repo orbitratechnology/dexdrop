@@ -105,6 +105,11 @@ permissions = [
     "READ_MEDIA_AUDIO",
     "READ_MEDIA_VISUAL_USER_SELECTED",
     "READ_EXTERNAL_STORAGE",
+    # Bluetooth (src/ble.rs): advertising and connecting, Android 12+
+    # ("Nearby devices", asked with NEARBY_WIFI_DEVICES); BLUETOOTH_SCAN
+    # comes with its attribute from android/direct-link.aar.
+    "BLUETOOTH_ADVERTISE",
+    "BLUETOOTH_CONNECT",
 ]
 # The service the system starts (src/android_service.rs): not exported, of
 # the data-sync type a file transfer is; the document picker's activity.
@@ -112,6 +117,11 @@ application = [
     '<service android:name="dev.dexdrop.TransferService" android:exported="false" android:foregroundServiceType="dataSync"/>',
     # The document picker's host (src/assets.rs): invisible, not exported.
     '<activity android:name="dev.dexdrop.PickerActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true"/>',
+    # DexDrop in the share sheet (android/dev/dexdrop/ShareActivity.java):
+    # one file or several, any type, read where they are. NSH's own entry
+    # (from nsh.json's MIME types, which the app no longer lists) copies
+    # each file and leaves out those over 256 MB.
+    '<activity android:name="dev.dexdrop.ShareActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true"><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter><intent-filter><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter></activity>',
 ]
 
 [lints.rust]

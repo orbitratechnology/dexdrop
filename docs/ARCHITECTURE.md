@@ -898,6 +898,20 @@ going back keeps the page, opening another forgets it), with the
 platform's own Cmd+[ / Cmd+] (Apple) or Alt+← / Alt+→ too. A focused text
 field keeps its arrows (NSH's `KeyOptions::when` default).
 
+*From the first real devices* (an Android phone and a Windows PC):
+sharing a 3 GB file to DexDrop did nothing, because NSH's share receiver
+copies each shared file into the app's cache and leaves out those over
+256 MB (512 MB a share, 16 files). DexDrop now has its own share-sheet
+activity (`ShareActivity`, dexdrop-net's Android bridges), which keeps the
+`content://` references and hands them, with the read permission, to the
+app's single-task activity: the files are read where they are, as picked
+documents are (ADR-009), whatever their size. NSH's receiver is off
+(`nsh.json` lists no MIME types), so the sheet lists DexDrop once; the cost
+is Linux's Open With, which NSH builds from the same MIME types. URIs of
+DexDrop's own providers are refused (another app could otherwise make it
+send its private files). And Windows refused files dropped on Send: the
+drop target is now the whole window.
+
 **Not done, and why.**
 
 - *An internet→LAN upgrade in the middle of a transfer* (CONNECTIVITY
@@ -910,3 +924,55 @@ field keeps its arrows (NSH's `KeyOptions::when` default).
   negotiate already gates new messages.
 - *Sending without choosing a device when only one is nearby*: a wrong
   guess sends files to the wrong device; the list takes one tap.
+
+## ADR-015: Bluetooth finds devices and hands over the way to them
+
+**Context.** Two devices with no Wi-Fi in common (a phone on mobile data
+beside a laptop on Ethernet, a café, a car, a field) found each other only
+through a code or a QR code, and the direct link (ADR-011) needed the
+receiver to start it by hand. CONNECTIVITY 4.4 planned BLE for exactly
+this: discovery and the handover of credentials, nothing more.
+
+**Decision.**
+
+- *What goes over Bluetooth.* Each visible device advertises DexDrop's
+  service (`ble::SERVICE_UUID`) with no name in the advertisement, and
+  serves a GATT service with two characteristics:
+  - the **card** (read): peer ID, name, platform, avatar, so a device in
+    range shows in Nearby as one on the same Wi-Fi does (claims, as mDNS's
+    TXT records are: TLS checks the peer ID when connecting);
+  - the **handover** (write a request, read the answer): the sender says
+    who it is and whether it can join a network; the device answers with
+    a single-use invitation, the one its QR code would carry. When the
+    sender can join one and this device can host, the answer waits until
+    the direct link it starts for it is up (a few seconds), and carries it.
+  Bluetooth carries a few hundred bytes; the files go over the network in
+  common, the direct link or the internet, as from a scanned invitation.
+- *In the engine.* `ble::Radio` is the platform's Bluetooth (advertise,
+  scan, serve, exchange); `ble::Loopback` connects the radios of one
+  process for tests (`tests/ble.rs`: two engines with no discovery and no
+  address in common find each other, and the file goes over the network
+  the receiver hosts for the handover). Devices in range are in
+  `Ctx::ble_peers`; a send to one with no address on a network starts with
+  the handover (`outgoing::handover`). The radio follows visibility (a
+  hidden device neither advertises nor scans), is tried again every 30 s
+  when it could not start (off, not allowed), and at once when the app
+  comes back. A direct link a handover started stops after 3 idle minutes.
+- *Platforms.* Android first (`android/dev/dexdrop/BleBridge.java`: an LE
+  advertiser and scanner, a GATT server and client), with the "Nearby
+  devices" permission asked once at launch (Bluetooth's three, and
+  NEARBY_WIFI_DEVICES so a handover can host; location before Android 12),
+  BLUETOOTH_SCAN declared never for location, Bluetooth not required to
+  install. Windows (WinRT's advertisement publisher and watcher, GATT
+  service provider), Linux (BlueZ) and Apple's (CoreBluetooth) implement
+  the same trait next; until then they find devices over the network and
+  QR codes as before (Bluetooth works between devices that both have it).
+
+**Not done yet.**
+
+- Desktop and Apple radios (above).
+- A device that cannot host (an iPhone, a Mac) receiving from one that
+  can over Bluetooth alone: the sender hosting (ADR-011 phase 5) from a
+  handover. Until then they use the internet when both have it.
+- Real radios are not in CI (the Android emulator has no Bluetooth peer):
+  the engine is tested with the loopback radio, and the bridge on phones.

@@ -74,6 +74,10 @@ pub struct EngineConfig {
     /// Hosting and joining a network for one transfer (the direct link,
     /// docs/CONNECTIVITY.md 4.3); `None` where the platform has none yet.
     pub direct_link: Option<Arc<dyn crate::direct::DirectLink>>,
+    /// Bluetooth Low Energy: finding devices with no network in common and
+    /// handing over what connects them (ADR-015); `None` where the
+    /// platform has none yet.
+    pub radio: Option<Arc<dyn crate::ble::Radio>>,
 }
 
 impl EngineConfig {
@@ -97,6 +101,7 @@ impl EngineConfig {
             max_receive_rate: None,
             key_storage: dexdrop_core::keystore::KeyStorage::platform_default(),
             direct_link: None,
+            radio: None,
         }
     }
 }
@@ -256,6 +261,8 @@ pub async fn spawn(
         remote: remote.clone(),
         known: Mutex::new(dexdrop_core::store::KnownPeers::load(&state.known())),
         direct: config.direct_link.clone(),
+        radio: config.radio.clone(),
+        ble_peers: Mutex::new(HashMap::new()),
         hosted: Mutex::new(None),
         browsers: Default::default(),
     });
@@ -385,6 +392,11 @@ pub async fn spawn(
         showing_invitation: false,
         discovery_retry: None,
         fading: HashMap::new(),
+        radio_card: None,
+        radio_failed: None,
+        radio_polling: false,
+        pending_handovers: Vec::new(),
+        handover_hosted: None,
     };
     if actor.ctx.direct.as_ref().is_some_and(|d| d.can_host()) {
         actor.direct_state = DirectState::Off;
@@ -529,6 +541,11 @@ pub(crate) struct Ctx {
     pub hosted: Mutex<Option<crate::direct::Hosted>>,
     /// Transfers waiting for a browser to open their invitation.
     pub browsers: crate::browser::Waiting,
+    /// The platform's Bluetooth, if it has one.
+    pub radio: Option<Arc<dyn crate::ble::Radio>>,
+    /// Devices in Bluetooth range, by peer ID: their cards and how to
+    /// reach them.
+    pub ble_peers: Mutex<HashMap<PeerId, crate::ble::InRange>>,
 }
 
 impl Ctx {
@@ -624,6 +641,10 @@ pub(crate) enum Internal {
     DirectStopped,
     /// The internet endpoint reached its home relay (or gave up waiting).
     RelayKnown,
+    /// What the Bluetooth radio saw and was asked.
+    Ble(Vec<crate::ble::RadioEvent>),
+    /// The radio started, or why not.
+    RadioStarted(Result<(), String>),
     /// A transfer to a browser: the invitation to open there, or none once
     /// a browser came or the wait ended.
     /// A transfer waits to be dialed with this token (`None`: no longer):
@@ -766,10 +787,28 @@ struct Actor {
     /// seconds, so one lost announcement (a phone's Wi-Fi napping, a busy
     /// network dropping multicast) does not make them blink out and back.
     fading: HashMap<PeerId, Instant>,
+    /// The card the radio serves now (`None`: off).
+    radio_card: Option<crate::ble::Card>,
+    /// When the radio last could not start (Bluetooth off, not allowed):
+    /// tried again a while later.
+    radio_failed: Option<Instant>,
+    /// Whether the radio's events are being read.
+    radio_polling: bool,
+    /// Handover requests waiting for the direct link this device starts
+    /// for them.
+    pending_handovers: Vec<u64>,
+    /// When a handover last started the direct link: stopped once idle.
+    handover_hosted: Option<Instant>,
 }
 
 /// How long a device discovery lost stays listed, unless it is seen again.
 const FADE: Duration = Duration::from_secs(8);
+
+/// How long a direct link a handover started stays up unused.
+const HANDOVER_HOSTING: Duration = Duration::from_secs(180);
+
+/// How long a radio that could not start waits to be tried again.
+const RADIO_RETRY: Duration = Duration::from_secs(30);
 
 /// How long an invitation waits for its home relay before it stays as it
 /// is (devices on the same network or with a direct path still use it).
@@ -1222,6 +1261,8 @@ impl Actor {
                 }
             }
             Command::RefreshDiscovery => {
+                // Bluetooth may have been turned on or allowed meanwhile.
+                self.radio_failed = None;
                 // The app came back (from the background, from sleep) or
                 // the user asked: discovery runs again if it had stopped,
                 // the network is read anew, and what stalled tries again.
@@ -1693,6 +1734,170 @@ impl Actor {
         }
     }
 
+    // ------------------------------------------------------------ Bluetooth
+
+    /// Serves this device's card over Bluetooth while it is visible, and
+    /// scans; stops when hidden. Reads the radio's events from then on.
+    fn sync_radio(&mut self) {
+        let Some(radio) = self.ctx.radio.clone() else {
+            return;
+        };
+        let settings = lock(&self.ctx.settings).clone();
+        let wanted = settings.visible.then(|| crate::ble::Card {
+            peer_id: self.ctx.identity.peer_id(),
+            name: settings.device_name.clone(),
+            platform: self.ctx.platform.clone(),
+            avatar: settings.avatar.clone(),
+        });
+        if wanted == self.radio_card {
+            return;
+        }
+        if wanted.is_some()
+            && self.radio_card.is_none()
+            && self
+                .radio_failed
+                .is_some_and(|at| at.elapsed() < RADIO_RETRY)
+        {
+            return;
+        }
+        self.radio_card = wanted.clone();
+        let internal = self.ctx.internal.clone();
+        let starting = radio.clone();
+        tokio::task::spawn_blocking(move || match wanted {
+            Some(card) => {
+                let _ = internal.send(Internal::RadioStarted(starting.start(&card)));
+            }
+            None => starting.stop(),
+        });
+        if !self.radio_polling {
+            self.radio_polling = true;
+            let internal = self.ctx.internal.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(500));
+                loop {
+                    tick.tick().await;
+                    let polling = radio.clone();
+                    let Ok(events) = tokio::task::spawn_blocking(move || polling.poll()).await
+                    else {
+                        return;
+                    };
+                    if !events.is_empty() && internal.send(Internal::Ble(events)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    }
+
+    fn ble_events(&mut self, events: Vec<crate::ble::RadioEvent>) {
+        use crate::ble::RadioEvent;
+        let me = self.ctx.identity.peer_id();
+        let mut changed = false;
+        let mut found = Vec::new();
+        for event in events {
+            match event {
+                RadioEvent::Seen { handle, card } => {
+                    if card.peer_id == me {
+                        continue;
+                    }
+                    found.push(card.peer_id);
+                    lock(&self.ctx.ble_peers)
+                        .insert(card.peer_id, crate::ble::InRange { handle, card });
+                    changed = true;
+                }
+                RadioEvent::Lost { handle } => {
+                    let mut peers = lock(&self.ctx.ble_peers);
+                    let before = peers.len();
+                    peers.retain(|_, p| p.handle != handle);
+                    changed |= peers.len() != before;
+                }
+                RadioEvent::Request { id, request, .. } => self.handover(id, &request),
+            }
+        }
+        if changed {
+            self.emit_peers();
+        }
+        // In range again: a send to it that stopped for want of a link
+        // starts again.
+        for peer in found {
+            self.nudge(Some(peer));
+        }
+    }
+
+    /// A device asks over Bluetooth how to reach this one: a single-use
+    /// invitation, carrying a direct link when it has no network in common
+    /// with this device and this device can host one (once it is up).
+    fn handover(&mut self, id: u64, request: &[u8]) {
+        let Some(request) = crate::ble::Request::decode(request) else {
+            self.answer_handover(id, Err("An unreadable request.".into()));
+            return;
+        };
+        if !lock(&self.ctx.settings).visible {
+            self.answer_handover(id, Err("The device is hidden.".into()));
+            return;
+        }
+        let can_host = self.ctx.direct.as_ref().is_some_and(|d| d.can_host());
+        if request.need_direct && can_host && lock(&self.ctx.hosted).is_none() {
+            self.pending_handovers.push(id);
+            self.handover_hosted = Some(Instant::now());
+            if self.direct_state != DirectState::Starting {
+                self.host_direct_link();
+            }
+            return;
+        }
+        if lock(&self.ctx.hosted).is_some() {
+            self.handover_hosted = Some(Instant::now());
+        }
+        let answer = self.handover_invitation();
+        self.answer_handover(id, answer);
+    }
+
+    fn answer_handover(&self, id: u64, answer: Result<String, String>) {
+        let Some(radio) = self.ctx.radio.clone() else {
+            return;
+        };
+        let bytes = crate::ble::encode_answer(&answer);
+        tokio::task::spawn_blocking(move || radio.respond(id, &bytes));
+    }
+
+    /// A new single-use invitation to this device: its addresses, the
+    /// network it hosts, its internet address.
+    fn handover_invitation(&self) -> Result<String, String> {
+        let addrs: Vec<SocketAddr> = self
+            .addrs
+            .iter()
+            .take(4)
+            .map(|ip| SocketAddr::new(*ip, self.port))
+            .collect();
+        let direct =
+            lock(&self.ctx.hosted)
+                .as_ref()
+                .map(|h| dexdrop_core::invitation::DirectHint {
+                    ssid: h.ssid.clone(),
+                    passphrase: h.passphrase.clone(),
+                    band: h.band,
+                    host: SocketAddr::new(h.ip, self.port),
+                });
+        let remote = self.ctx.remote.as_ref().and_then(|endpoint| {
+            Some(dexdrop_core::invitation::RemoteHint {
+                key: self.ctx.identity.ed25519_key()?,
+                relay: crate::remote::home_relay(endpoint),
+            })
+        });
+        if addrs.is_empty() && remote.is_none() && direct.is_none() {
+            return Err("The device is on no network and cannot host one.".into());
+        }
+        let mut inv = lock(&self.ctx.invitations).create(
+            self.ctx.identity.peer_id(),
+            &self.ctx.device_name(),
+            addrs,
+            remote,
+            DEFAULT_TTL_SECS,
+        );
+        inv.direct = direct;
+        Ok(inv.encode())
+    }
+
     // ------------------------------------------------------------ direct link
 
     /// Starts hosting a network for one transfer (off the engine's thread:
@@ -1722,6 +1927,16 @@ impl Actor {
     }
 
     fn direct_hosted(&mut self, result: Result<crate::direct::Hosted, String>) {
+        self.direct_hosted_inner(result);
+        // Handovers that waited for the network: answered with it, or
+        // without it when it could not start (the internet may still do).
+        for id in std::mem::take(&mut self.pending_handovers) {
+            let answer = self.handover_invitation();
+            self.answer_handover(id, answer);
+        }
+    }
+
+    fn direct_hosted_inner(&mut self, result: Result<crate::direct::Hosted, String>) {
         match result {
             // Stopped while it started: it ends at once.
             Ok(_) if self.direct_stop || self.direct_state != DirectState::Starting => {
@@ -1827,6 +2042,15 @@ impl Actor {
                 }
             }
             Internal::DirectHosted(result) => self.direct_hosted(result),
+            Internal::Ble(events) => self.ble_events(events),
+            Internal::RadioStarted(result) => match result {
+                Ok(()) => self.radio_failed = None,
+                Err(why) => {
+                    tracing::info!("Bluetooth: {why}");
+                    self.radio_card = None;
+                    self.radio_failed = Some(Instant::now());
+                }
+            },
             Internal::RelayKnown => {
                 self.waiting_for_relay = false;
                 let known = self
@@ -2350,6 +2574,17 @@ impl Actor {
     }
 
     fn housekeeping(&mut self) {
+        // A direct link a handover started, unused for a while: stopped
+        // (a transfer over it keeps it until it ends).
+        if self
+            .handover_hosted
+            .is_some_and(|at| at.elapsed() > HANDOVER_HOSTING)
+        {
+            self.handover_hosted = None;
+            if !self.showing_invitation {
+                self.stop_hosting_when_idle();
+            }
+        }
         // Devices lost a while ago and not seen since go from the list.
         let now = Instant::now();
         let gone: Vec<PeerId> = self
@@ -2437,6 +2672,7 @@ impl Actor {
     }
 
     fn readvertise(&mut self) {
+        self.sync_radio();
         let settings = lock(&self.ctx.settings).clone();
         let wanted = settings.visible.then(|| Advertisement {
             peer_id: self.ctx.identity.peer_id(),
@@ -2543,6 +2779,25 @@ impl Actor {
                 avatar: d.avatar.clone(),
             })
             .collect();
+        // Devices in Bluetooth range only: nearby too, reached through a
+        // handover.
+        for (id, in_range) in lock(&self.ctx.ble_peers).iter() {
+            if peers.iter().any(|p| p.peer_id == *id) {
+                continue;
+            }
+            let card = &in_range.card;
+            peers.push(PeerInfo {
+                peer_id: *id,
+                name: card.name.clone(),
+                platform: card.platform.clone(),
+                fingerprint: id.fingerprint(),
+                trusted: self.trust.get(id).is_some(),
+                code_open: false,
+                last_rate: self.last_rate(id),
+                nearby: true,
+                avatar: card.avatar.clone(),
+            });
+        }
         // Known devices not on this network: over the internet.
         if self.ctx.remote.is_some() {
             for k in &lock(&self.ctx.known).peers {

@@ -186,7 +186,14 @@ pub fn register_platform(cache: &Path) {
 }
 
 #[cfg(target_os = "android")]
-pub use android::{pick_documents, register_platform};
+pub use android::{pick_documents, register_platform, take_shared};
+
+/// Files shared to the app from other apps (Android's share sheet): none
+/// elsewhere.
+#[cfg(not(target_os = "android"))]
+pub fn take_shared() -> std::io::Result<Vec<MediaItem>> {
+    Ok(Vec::new())
+}
 
 #[cfg(target_os = "android")]
 mod android {
@@ -380,6 +387,14 @@ mod android {
             ANDROID_DOC,
             &call("pickDocuments", &[&mime_types.join(",")])?,
         ))
+    }
+
+    /// The files shared to DexDrop from other apps since the last call
+    /// (its share-sheet entry, `ShareActivity`), as items to send in place:
+    /// nothing copied, whatever their size. Blocks briefly (each item's
+    /// provider is asked its name and size): call it off the UI thread.
+    pub fn take_shared() -> io::Result<Vec<MediaItem>> {
+        Ok(parse(ANDROID_DOC, &call("takeShared", &[])?))
     }
 }
 

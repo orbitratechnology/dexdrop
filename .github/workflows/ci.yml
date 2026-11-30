@@ -458,13 +458,19 @@ jobs:
           done
           # The media browser's granular permissions (ADR-009): photos,
           # videos and audio, Android 14's partial access; never all files.
-          for want in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_AUDIO READ_MEDIA_VISUAL_USER_SELECTED dev.dexdrop.PickerActivity; do
+          for want in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_AUDIO READ_MEDIA_VISUAL_USER_SELECTED dev.dexdrop.PickerActivity BLUETOOTH_ADVERTISE BLUETOOTH_CONNECT android.hardware.bluetooth_le; do
             grep -q "$want" <<<"$manifest" || { echo "::error::the manifest lacks $want"; exit 1; }
           done
           ! grep -q 'android.permission.MANAGE_EXTERNAL_STORAGE"' <<<"$manifest" || { echo "::error::the manifest asks for MANAGE_EXTERNAL_STORAGE"; exit 1; }
-          # The share sheet (FR-035): one file as well as several, any type.
+          # The share sheet (FR-035): one file as well as several, any type,
+          # through DexDrop's own activity (read in place, any size), and
+          # only it: NSH's main activity must not also take shares (it
+          # copies them and leaves out files over 256 MB), or the sheet
+          # would list DexDrop twice.
           grep -q 'android.intent.action.SEND"' <<<"$manifest" || { echo "::error::the manifest lacks the share sheet's SEND"; exit 1; }
           grep -q '"\*/\*"' <<<"$manifest" || { echo "::error::the share filters do not take any type"; exit 1; }
+          share=$(awk '/E: (activity|service|provider|receiver)/{owner=""} /android:name\(0x01010003\)="(dev\.dexdrop|com\.longbridge)[^"]*Activity"/{match($0,/"[^"]*"/); owner=substr($0,RSTART+1,RLENGTH-2)} /android.intent.action.SEND"/{print owner}' <<<"$manifest" | sort -u)
+          [ "$share" = "dev.dexdrop.ShareActivity" ] || { echo "::error::the activities taking shares are not DexDrop's alone: ${share:-none}"; exit 1; }
           # The direct link (docs/CONNECTIVITY.md 4.3): Wi-Fi Direct and
           # network requests; NEARBY_WIFI_DEVICES never for location and
           # fine location only up to Android 12 (android/direct-link.aar),
@@ -473,6 +479,8 @@ jobs:
             grep -q "$want" <<<"$manifest" || { echo "::error::the manifest lacks $want"; exit 1; }
           done
           grep -A3 'NEARBY_WIFI_DEVICES"' <<<"$manifest" | grep -q usesPermissionFlags || { echo "::error::NEARBY_WIFI_DEVICES lost its neverForLocation flag"; exit 1; }
+          # Bluetooth (ADR-015): scanning declared never for location.
+          grep -A3 'BLUETOOTH_SCAN"' <<<"$manifest" | grep -q usesPermissionFlags || { echo "::error::BLUETOOTH_SCAN lacks its neverForLocation flag"; exit 1; }
           if grep -q 'ACCESS_FINE_LOCATION"' <<<"$manifest"; then
             grep -A3 'ACCESS_FINE_LOCATION"' <<<"$manifest" | grep -q maxSdkVersion || { echo "::error::ACCESS_FINE_LOCATION is not limited to Android 12"; exit 1; }
           fi

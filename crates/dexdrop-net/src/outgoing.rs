@@ -613,6 +613,22 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
         });
     }
 
+    // A device in Bluetooth range and nowhere else this device knows of:
+    // it hands over an invitation (its addresses, a network it hosts for
+    // this, its internet address), which is dialed as a scanned one is.
+    if route.pairing.is_none() && route.direct.is_none() && route.known.is_empty() {
+        let lan = route
+            .pinned
+            .and_then(|id| lock(&ctx.peers).get(&id).map(|p| !p.addrs.is_empty()))
+            .unwrap_or(false);
+        let in_range = route
+            .pinned
+            .and_then(|id| lock(&ctx.ble_peers).get(&id).map(|p| p.handle.clone()));
+        if !lan && let (Some(handle), Some(radio)) = (in_range, ctx.radio.clone()) {
+            handover(ctx, radio, handle, route).await?;
+        }
+    }
+
     let mut addrs: Vec<SocketAddr> = route
         .pinned
         .and_then(|id| lock(&ctx.peers).get(&id).map(|p| p.addrs.clone()))
@@ -708,6 +724,40 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
             },
         },
     }
+}
+
+/// Asks the device over Bluetooth how to reach it (ADR-015): its answer is
+/// a single-use invitation, whose way to it the route takes. A network it
+/// hosts is asked for when this device can join one.
+async fn handover(
+    ctx: &Ctx,
+    radio: Arc<dyn crate::ble::Radio>,
+    handle: String,
+    route: &mut Route,
+) -> Result<(), ConnectError> {
+    let request = crate::ble::Request {
+        from: ctx.identity.peer_id(),
+        need_direct: ctx.direct.as_ref().is_some_and(|d| d.can_join()),
+    }
+    .encode();
+    let answer = tokio::task::spawn_blocking(move || radio.exchange(&handle, &request))
+        .await
+        .map_err(|_| ConnectError::Unreachable("Bluetooth stopped.".into()))?
+        .map_err(ConnectError::Unreachable)?;
+    let text = crate::ble::decode_answer(&answer).map_err(ConnectError::Unreachable)?;
+    let inv = Invitation::decode(&text, unix_now())
+        .map_err(|e| ConnectError::Unreachable(e.to_string()))?;
+    if route.pinned.is_some_and(|id| id != inv.peer_id) {
+        return Err(ConnectError::WrongPeer);
+    }
+    let fresh = invitation_route(inv);
+    route.known = fresh.known;
+    route.pairing = fresh.pairing;
+    route.direct = fresh.direct;
+    if fresh.remote.is_some() {
+        route.remote = fresh.remote;
+    }
+    Ok(())
 }
 
 /// Joins the network the device hosts (once for the transfer: later

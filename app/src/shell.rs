@@ -200,15 +200,57 @@ pub(crate) fn quit_guard() {
 /// and effects"), and the menu-bar extra keeps the app running.
 pub fn shell() -> impl IntoElement {
     shortcuts();
+    let dragging = crate::state::dragging;
+    // Files dropped anywhere in the window go to Send: one target around
+    // everything, so whatever is under the pointer leads to it (Windows
+    // looks for the nearest target above the view under the pointer and
+    // refuses the drop when there is none on the way).
     view()
         .flex_1()
         .bg(move || theme().background)
+        .on_file_drag_enter(move |_: &FileDragEvent| dragging().set(crate::state::Dragging(true)))
+        .on_file_drag_leave(move || dragging().set(crate::state::Dragging(false)))
+        .on_file_drop(move |event: &FileDropEvent| {
+            dragging().set(crate::state::Dragging(false));
+            let paths = pages::send::file_paths(&event.uris);
+            if paths.is_empty() {
+                return;
+            }
+            pages::send::select(paths);
+            if !crate::state::showing(Tab::Share, |r| *r == Route::Send) {
+                crate::state::open(Tab::Share, Route::Send);
+            }
+        })
         .child(when(wide, desktop).otherwise(phone))
+        // Send shows its own drop zone; elsewhere, what dropping does.
+        .child(when(
+            move || dragging().get().0 && !crate::state::showing(Tab::Share, |r| *r == Route::Send),
+            drop_hint,
+        ))
         .child(pages::transfer::request_overlay())
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
         .child(toast_stack())
         .child(when(nothing_over_the_page, escape_goes_back))
+}
+
+/// The overlay while files are dragged over the window.
+fn drop_hint() -> impl IntoElement {
+    view()
+        .absolute()
+        .top(px(space::L))
+        .left(px(space::L))
+        .right(px(space::L))
+        .bottom(px(space::L))
+        .rounded(px(ui::radius::xxl()))
+        .bg(move || theme().card.opacity(0.92))
+        .shadow_xl()
+        .items_center()
+        .justify_center()
+        .gap(px(space::M))
+        .pointer_events(PointerEvents::None)
+        .child(ui::art(ui::Art::Drop, 180.0))
+        .child(ui::strong("Drop to send"))
 }
 
 /// Whether the page is all there is: no request's sheet, dialog or toast

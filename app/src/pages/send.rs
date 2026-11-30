@@ -574,16 +574,9 @@ fn picked_peer() -> Option<PeerInfo> {
 pub fn page() -> impl IntoElement {
     let has = move || selection().with(|s| !s.paths.is_empty());
     let busy = move || loading().with(|l| l.0.clone());
-    let dropping = signal(false);
     let phone = !desktop_platform();
     view()
         .flex_1()
-        .on_file_drag_enter(move |_: &FileDragEvent| dropping.set(true))
-        .on_file_drag_leave(move || dropping.set(false))
-        .on_file_drop(move |event: &FileDropEvent| {
-            dropping.set(false);
-            select(file_paths(&event.uris));
-        })
         .child(body(
             view()
                 .gap(px(space::XL))
@@ -596,7 +589,7 @@ pub fn page() -> impl IntoElement {
                     move || phone && !has() && busy().is_none(),
                     empty_hero,
                 ))
-                .child(when(move || !phone && !has(), move || drop_zone(dropping)))
+                .child(when(move || !phone && !has(), drop_zone))
                 // The newest files, a tap away (computers).
                 .child(crate::pages::recent::section())
                 // Room for what floats over the bottom.
@@ -1072,7 +1065,8 @@ fn kinds() -> impl IntoElement {
 }
 
 /// Computers: a place to drop files and folders, lit while they hover.
-fn drop_zone(dropping: Signal<bool>) -> impl IntoElement {
+fn drop_zone() -> impl IntoElement {
+    let dropping = || crate::state::dragging().get().0;
     view()
         .items_center()
         .justify_center()
@@ -1080,13 +1074,13 @@ fn drop_zone(dropping: Signal<bool>) -> impl IntoElement {
         .py(px(space::XXL))
         .rounded(px(ui::radius::xl()))
         .bg(move || {
-            if dropping.get() {
+            if dropping() {
                 theme().primary.opacity(0.08)
             } else {
                 theme().muted.opacity(0.5)
             }
         })
-        .style_when(move || dropping.get(), |s| s.shadow_lg())
+        .style_when(dropping, |s| s.shadow_lg())
         .child(ui::art(ui::Art::Drop, 150.0))
         .child(ui::strong("Drop files or folders here"))
         .child(muted("Or choose them above. Photos show as previews."))

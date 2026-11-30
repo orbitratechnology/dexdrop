@@ -333,6 +333,26 @@ public final class AssetsBridge {
         return out.toString();
     }
 
+    /**
+     * The files shared to DexDrop from other apps since the last call
+     * ({@link ShareActivity}), as documents' lines: read where they are,
+     * whatever their size.
+     */
+    public String takeShared() {
+        StringBuilder out = new StringBuilder();
+        for (Uri uri : ShareActivity.take()) {
+            try {
+                context.getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception e) {
+                // Most shares grant for the app's task only: readable while
+                // the app runs, which is when it sends them.
+            }
+            out.append(docMeta(uri.toString()));
+        }
+        return out.toString();
+    }
+
     /** A document's line (its size from the provider, else its descriptor). */
     public String docMeta(String token) {
         Uri uri = Uri.parse(token);

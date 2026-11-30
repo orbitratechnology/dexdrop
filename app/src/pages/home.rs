@@ -18,16 +18,8 @@ use crate::{
 };
 
 pub fn page() -> impl IntoElement {
-    let dropping = signal(false);
     view()
         .flex_1()
-        .on_file_drag_enter(move |_: &FileDragEvent| dropping.set(true))
-        .on_file_drag_leave(move || dropping.set(false))
-        .on_file_drop(move |event: &FileDropEvent| {
-            dropping.set(false);
-            send::select(send::file_paths(&event.uris));
-            push(Route::Send);
-        })
         .child(body(
             view()
                 .gap(px(space::XXL))
@@ -47,7 +39,6 @@ pub fn page() -> impl IntoElement {
                 .child(view().h(move || -> Length { px(actions_height()).into() })),
         ))
         .child(actions())
-        .child(when(move || dropping.get(), drop_hint))
 }
 
 /// The height the floating actions take: both side by side, or one above
@@ -470,25 +461,6 @@ fn recent() -> impl IntoElement {
                 )))
         },
     )
-}
-
-/// The overlay while files are dragged over the window.
-fn drop_hint() -> impl IntoElement {
-    view()
-        .absolute()
-        .top(px(space::L))
-        .left(px(space::L))
-        .right(px(space::L))
-        .bottom(px(space::L))
-        .rounded(px(ui::radius::xxl()))
-        .bg(move || theme().card.opacity(0.92))
-        .shadow_xl()
-        .items_center()
-        .justify_center()
-        .gap(px(space::M))
-        .pointer_events(PointerEvents::None)
-        .child(ui::art(ui::Art::Drop, 180.0))
-        .child(ui::strong("Drop to send"))
 }
 
 /// What a past transfer says in one line.

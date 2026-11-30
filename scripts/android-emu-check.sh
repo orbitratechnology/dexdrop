@@ -571,6 +571,33 @@ if [ -n "$media_id" ]; then
 else
   warn "the check's photo is not in MediaStore; the share was not tried"
 fi
+# A file larger than NSH's own share receiver takes (256 MB), shared the
+# way the Files app does: Send shows it, read where it is, not copied
+# into the app.
+sh_ "dd if=/dev/zero of=/sdcard/Download/dexdrop-big.bin bs=1048576 count=300" >/dev/null 2>&1 || true
+sh_ "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/dexdrop-big.bin" >/dev/null 2>&1 || true
+sh_ "content call --uri content://media --method scan_volume --arg external_primary" >/dev/null 2>&1 || true
+big_id=$(sh_ "content query --uri content://media/external/file --projection _id --where \"_display_name='dexdrop-big.bin'\"" |
+  tr -d '\r' | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1)
+if [ -n "$big_id" ]; then
+  tap_only Share || true
+  tap_only "Navigate up" || true
+  sh_ am start -a android.intent.action.SEND -t application/octet-stream \
+    --eu android.intent.extra.STREAM "content://media/external/file/$big_id" \
+    --grant-read-uri-permission -p "$pkg" >"$out/share-big-am-start.txt" 2>&1 || true
+  if ad wait text "dexdrop-big.bin" 20000 >/dev/null 2>&1; then
+    step 17-shared-big
+    copies=$(app_sh "find /data/data/$pkg /data/user/0/$pkg -name 'dexdrop-big*' -type f 2>/dev/null" | tr -d '\r')
+    [ -z "$copies" ] || fail "the shared 300 MB file was copied into the app: $copies"
+    note "- A 300 MB file shared from another app (over NSH's 256 MB copy limit) opens Send with it, not copied"
+  else
+    step 17-not-shared-big
+    fail "a 300 MB file shared to DexDrop did not reach Send"
+  fi
+else
+  warn "the 300 MB file is not in MediaStore; its share was not tried"
+fi
+sh_ "rm -f /sdcard/Download/dexdrop-big.bin" >/dev/null 2>&1 || true
 
 # A crash the steps above did not notice (the app restarted) fails too.
 crash=$(app_crash)

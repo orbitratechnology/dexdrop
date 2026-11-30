@@ -399,6 +399,15 @@ pub fn picked() -> Signal<Picked> {
     global::<Picked>()
 }
 
+/// Files are being dragged over the window (desktops): Send's drop zone
+/// lights up, other pages show the drop hint.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Dragging(pub bool);
+
+pub fn dragging() -> Signal<Dragging> {
+    global::<Dragging>()
+}
+
 /// A code or invitation entered before choosing files (Home's "Enter a
 /// code"): Send's button sends to it once something is chosen.
 #[derive(Clone, Default, PartialEq)]
