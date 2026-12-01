@@ -101,7 +101,7 @@ pub trait Radio: Send + Sync + fmt::Debug + 'static {
 pub fn platform() -> Option<Arc<dyn Radio>> {
     #[cfg(target_os = "android")]
     if crate::jvm::has_context() {
-        return Some(Arc::new(AndroidRadio::default()));
+        return Some(Arc::new(AndroidRadio));
     }
     #[cfg(target_vendor = "apple")]
     return Some(Arc::new(AppleRadio::default()));
