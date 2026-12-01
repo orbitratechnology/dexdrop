@@ -1857,6 +1857,15 @@ impl Actor {
                     peers.retain(|_, p| p.handle != handle);
                     changed |= peers.len() != before;
                 }
+                // On: started again now, not at the next retry; off: what it
+                // found is gone (the radio said so), and it starts once on.
+                RadioEvent::Switched { on } => {
+                    self.radio_card = None;
+                    self.radio_failed = (!on).then(Instant::now);
+                    if on {
+                        self.sync_radio();
+                    }
+                }
                 RadioEvent::Request { id, request, .. } => {
                     if crate::ble::read_offer(&request).is_some() {
                         self.take_offer(id, &request);

@@ -3,7 +3,16 @@
 ## The other device does not appear in Nearby
 
 DexDrop finds devices with mDNS/DNS-SD (the same mechanism as AirPlay and
-network printers) on the local network. Check, in this order:
+network printers) on the local network, and with Bluetooth when they are
+on no network in common. Check, in this order:
+
+0. **Not on the same network? Bluetooth on.** Devices on different
+   networks, or on none, find each other over Bluetooth. With Bluetooth
+   off, Android asks once (*Allow*) when DexDrop starts; after that it is
+   not asked again for a day. Turn it on in Quick Settings and the device
+   list fills at once. To then send directly, both phones need **Wi-Fi
+   on** (no network has to be joined): when it is off, DexDrop opens
+   Android's Wi-Fi switch and goes on as soon as it is turned on.
 
 1. **Both devices run DexDrop and are visible.** Settings → *Visible to nearby
    devices* must be on for the device you want to send *to*. Sending works

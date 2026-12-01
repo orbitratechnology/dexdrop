@@ -20,7 +20,12 @@ import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
+import android.bluetooth.BluetoothAdapter;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.ParcelUuid;
@@ -81,6 +86,8 @@ public final class BleBridge {
     private BluetoothLeScanner scanner;
     private AdvertiseCallback advertising;
     private ScanCallback scanning;
+    /** Bluetooth turning on or off, followed once the radio was started. */
+    private BroadcastReceiver adapterWatch;
 
     // What the scanner knows, by device address.
     private final Map<String, Long> lastSeen = new HashMap<>();
@@ -145,9 +152,13 @@ public final class BleBridge {
     /** Advertises and serves the card, and scans; empty, or why it cannot. */
     public synchronized String start(String serviceUuid, String cardId, String handoverId, String cardHex) {
         card = unhex(cardHex);
+        watchAdapter();
         String why = unusable();
         if (why != null) {
             stop();
+            if (manager != null && manager.getAdapter() != null && !manager.getAdapter().isEnabled()) {
+                askToEnable();
+            }
             return why;
         }
         service = UUID.fromString(serviceUuid);
@@ -196,6 +207,61 @@ public final class BleBridge {
             failedAt.clear();
         }
         return "";
+    }
+
+    /** How long after asking to turn Bluetooth on DexDrop does not ask again. */
+    private static final long ASK_AGAIN_MS = 20L * 60 * 60 * 1000;
+
+    /**
+     * Asks Android to turn Bluetooth on: its own dialog, one tap ("Allow").
+     * Apps cannot turn it on themselves since Android 13. Asked when the
+     * radio starts with Bluetooth off, at most once in {@link #ASK_AGAIN_MS},
+     * so someone who keeps it off is not asked at every launch.
+     */
+    private void askToEnable() {
+        if (Build.VERSION.SDK_INT >= 31 && !allowed(Manifest.permission.BLUETOOTH_CONNECT)) {
+            return;
+        }
+        SharedPreferences prefs = context.getSharedPreferences("dexdrop.ble", Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        if (now - prefs.getLong("askedToEnable", 0) < ASK_AGAIN_MS) {
+            return;
+        }
+        prefs.edit().putLong("askedToEnable", now).apply();
+        try {
+            context.startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Log.i(TAG, "asked to turn Bluetooth on");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not ask to turn Bluetooth on: " + e);
+        }
+    }
+
+    /**
+     * Follows Bluetooth turning on and off: the engine is told at once
+     * ({@code on} / {@code off} lines), rather than on its next retry, and
+     * what the radio held is let go when it goes off.
+     */
+    private void watchAdapter() {
+        if (adapterWatch != null) {
+            return;
+        }
+        adapterWatch = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent intent) {
+                int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+                if (state == BluetoothAdapter.STATE_ON) {
+                    events.offer("on");
+                } else if (state == BluetoothAdapter.STATE_OFF) {
+                    stop();
+                    events.offer("off");
+                }
+            }
+        };
+        try {
+            context.registerReceiver(adapterWatch, new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot follow Bluetooth's state: " + e);
+        }
     }
 
     /** What happened since the last call, one event a line. */

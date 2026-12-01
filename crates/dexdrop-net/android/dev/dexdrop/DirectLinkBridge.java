@@ -26,8 +26,12 @@ import android.net.wifi.p2p.WifiP2pConfig;
 import android.net.wifi.p2p.WifiP2pGroup;
 import android.net.wifi.p2p.WifiP2pInfo;
 import android.net.wifi.p2p.WifiP2pManager;
+import android.content.Intent;
 import android.os.Build;
 import android.os.Handler;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.widget.Toast;
 import android.os.Looper;
 import android.util.Log;
 import java.net.Inet6Address;
@@ -102,13 +106,14 @@ public final class DirectLinkBridge {
             if (p2p == null) {
                 return "error\nThis device has no Wi-Fi Direct.";
             }
-            WifiManager wifi = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
-            if (wifi != null && !wifi.isWifiEnabled()) {
-                return "error\nTurn on Wi-Fi first.";
+            String off = wifiReady();
+            if (off != null) {
+                return "error\n" + off;
             }
             if (!permitted()) {
                 return "error\npermission";
             }
+            long began = SystemClock.elapsedRealtime();
             final WifiP2pManager.Channel ch = channel();
             // A group left from before (this app's) goes first.
             await(l -> p2p.removeGroup(ch, l), 5);
@@ -134,13 +139,17 @@ public final class DirectLinkBridge {
                 Log.w(TAG, "createGroup on " + band + ": " + failure);
                 return "error\n" + failure;
             }
-            // The group forms moments after Android accepted it.
-            for (int i = 0; i < 40; i++) {
+            // The group forms moments after Android accepted it (a second
+            // or two); a 5 GHz group that has not formed in 8 s will not,
+            // and 2.4 GHz is tried then.
+            int tries = "5".equals(band) ? 32 : 40;
+            for (int i = 0; i < tries; i++) {
                 WifiP2pGroup group = groupInfo(ch);
                 WifiP2pInfo info = connectionInfo(ch);
                 if (group != null && group.isGroupOwner() && info != null && info.groupFormed
                         && info.groupOwnerAddress != null) {
-                    Log.i(TAG, "hosting " + group.getNetworkName() + " on " + used);
+                    Log.i(TAG, "hosting " + group.getNetworkName() + " on " + used + " after "
+                            + (SystemClock.elapsedRealtime() - began) + " ms");
                     return "ok\n" + group.getNetworkName() + "\n" + group.getPassphrase() + "\n"
                             + used + "\n" + info.groupOwnerAddress.getHostAddress();
                 }
@@ -179,6 +188,11 @@ public final class DirectLinkBridge {
             return "error\nJoining a direct link needs Android 10 or later.";
         }
         try {
+            String off = wifiReady();
+            if (off != null) {
+                return "error\n" + off;
+            }
+            long began = SystemClock.elapsedRealtime();
             ConnectivityManager cm =
                     (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
             WifiNetworkSpecifier spec = new WifiNetworkSpecifier.Builder()
@@ -216,7 +230,8 @@ public final class DirectLinkBridge {
             synchronized (lock) {
                 joined.put(handle, callback);
             }
-            Log.i(TAG, "joined " + ssid);
+            Log.i(TAG, "joined " + ssid + " after " + (SystemClock.elapsedRealtime() - began)
+                    + " ms (with the system's dialog)");
             return "ok\n" + handle;
         } catch (SecurityException e) {
             return "error\npermission";
@@ -224,6 +239,111 @@ public final class DirectLinkBridge {
             Log.w(TAG, "join", e);
             return "error\n" + e;
         }
+    }
+
+    /**
+     * Joins another phone's Wi-Fi Direct group {@code ssid} as a Wi-Fi Direct
+     * client, with the credentials its invitation carries (Android 10+): no
+     * system dialog and no scan for a network to pick, unlike
+     * {@link #join}. {@code band} ({@code 5}, {@code 2.4} or empty) is where
+     * to look for it. Returns {@code ok}, {@code group} and the group
+     * owner's address; {@link #leaveGroup} leaves it. An error lets the
+     * caller fall back to {@link #join}.
+     */
+    public String joinGroup(String ssid, String passphrase, String band) {
+        if (Build.VERSION.SDK_INT < 29 || p2p == null) {
+            return "error\nThis device cannot join a Wi-Fi Direct group by its name.";
+        }
+        try {
+            String off = wifiReady();
+            if (off != null) {
+                return "error\n" + off;
+            }
+            if (!permitted()) {
+                return "error\npermission";
+            }
+            long began = SystemClock.elapsedRealtime();
+            final WifiP2pManager.Channel ch = channel();
+            WifiP2pConfig.Builder builder = new WifiP2pConfig.Builder()
+                    .setNetworkName(ssid)
+                    .setPassphrase(passphrase)
+                    .enablePersistentMode(false);
+            if ("5".equals(band)) {
+                builder.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ);
+            } else if ("2.4".equals(band)) {
+                builder.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ);
+            }
+            final WifiP2pConfig config = builder.build();
+            String failure = await(l -> p2p.connect(ch, config, l), 15);
+            if (failure != null) {
+                Log.w(TAG, "joinGroup " + ssid + ": " + failure);
+                return "error\n" + failure;
+            }
+            for (int i = 0; i < 100; i++) {
+                WifiP2pInfo info = connectionInfo(ch);
+                if (info != null && info.groupFormed && !info.isGroupOwner
+                        && info.groupOwnerAddress != null) {
+                    Log.i(TAG, "joined " + ssid + " as a Wi-Fi Direct client after "
+                            + (SystemClock.elapsedRealtime() - began) + " ms");
+                    return "ok\ngroup\n" + info.groupOwnerAddress.getHostAddress();
+                }
+                Thread.sleep(250);
+            }
+            await(l -> p2p.cancelConnect(ch, l), 5);
+            await(l -> p2p.removeGroup(ch, l), 5);
+            return "error\nThe Wi-Fi Direct group was not joined (out of range?).";
+        } catch (SecurityException e) {
+            return "error\npermission";
+        } catch (Exception e) {
+            Log.w(TAG, "joinGroup", e);
+            return "error\n" + e;
+        }
+    }
+
+    /** Leaves a group {@link #joinGroup} joined. */
+    public String leaveGroup() {
+        try {
+            if (p2p != null) {
+                final WifiP2pManager.Channel ch = channel();
+                await(l -> p2p.removeGroup(ch, l), 5);
+            }
+            return "ok";
+        } catch (Exception e) {
+            return "error\n" + e;
+        }
+    }
+
+    /**
+     * Null when Wi-Fi is on. Otherwise Android's Wi-Fi panel (Android 10+:
+     * one switch, over the app; apps cannot turn Wi-Fi on themselves), with
+     * a line saying why, and a wait of up to a minute for it to come on:
+     * the transfer then goes on by itself. Else why not.
+     */
+    private String wifiReady() throws InterruptedException {
+        WifiManager wifi = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
+        if (wifi == null || wifi.isWifiEnabled()) {
+            return null;
+        }
+        main.post(() -> Toast.makeText(context,
+                "Turn on Wi-Fi so DexDrop can connect directly. No Wi-Fi network is needed.",
+                Toast.LENGTH_LONG).show());
+        try {
+            Intent panel = Build.VERSION.SDK_INT >= 29
+                    ? new Intent(Settings.Panel.ACTION_WIFI)
+                    : new Intent(Settings.ACTION_WIFI_SETTINGS);
+            context.startActivity(panel.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not show the Wi-Fi panel: " + e);
+        }
+        for (int i = 0; i < 240; i++) {
+            if (wifi.isWifiEnabled()) {
+                // Wi-Fi Direct is ready a moment after Wi-Fi.
+                Thread.sleep(1500);
+                return null;
+            }
+            Thread.sleep(250);
+        }
+        return "Turn on Wi-Fi to connect directly.";
     }
 
     /** Leaves a network {@link #join} joined. */

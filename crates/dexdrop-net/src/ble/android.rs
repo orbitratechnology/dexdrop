@@ -38,7 +38,8 @@ impl Radio for AndroidRadio {
         let _ = BRIDGE.call("stop", &[]);
     }
 
-    /// Lines: `seen␁handle␁card`, `lost␁handle`, `req␁id␁handle␁bytes`.
+    /// Lines: `seen␁handle␁card`, `lost␁handle`, `req␁id␁handle␁bytes`,
+    /// `on` and `off` (Bluetooth switched).
     fn poll(&self) -> Vec<RadioEvent> {
         let Ok(text) = BRIDGE.call("poll", &[]) else {
             return Vec::new();
@@ -59,6 +60,8 @@ impl Radio for AndroidRadio {
                         from: (*from).to_owned(),
                         request: unhex(bytes)?,
                     }),
+                    ["on"] => Some(RadioEvent::Switched { on: true }),
+                    ["off"] => Some(RadioEvent::Switched { on: false }),
                     _ => None,
                 }
             })

@@ -86,6 +86,10 @@ note ""
 note "- Emulator: $(sh_ getprop ro.product.model | tr -d '\r'), Android $(sh_ getprop ro.build.version.release | tr -d '\r') (API $(sh_ getprop ro.build.version.sdk | tr -d '\r')), $(sh_ getprop ro.product.cpu.abi | tr -d '\r')"
 t0=$(date +%s)
 adb -s "$serial" logcat -c || true
+# Bluetooth and Wi-Fi on, as on most phones: with Bluetooth off, the app
+# asks Android to turn it on (a dialog over the app at launch).
+sh_ svc bluetooth enable >/dev/null 2>&1 || true
+sh_ svc wifi enable >/dev/null 2>&1 || true
 
 # The CLI inside the emulator.
 sh_ "rm -rf $dev && mkdir -p $dev" || fail "could not prepare $dev"

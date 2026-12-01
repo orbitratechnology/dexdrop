@@ -54,8 +54,10 @@ pub const CARD_UUID: &str = "6f1e0a52-4c1b-4d7e-9a35-0d3a5e8b2c02";
 /// Its handover characteristic (write a request, read the answer).
 pub const HANDOVER_UUID: &str = "6f1e0a52-4c1b-4d7e-9a35-0d3a5e8b2c03";
 
-/// How long a handover may take: hosting a direct link takes seconds.
-pub const HANDOVER_TIMEOUT: Duration = Duration::from_secs(25);
+/// How long a handover may take: hosting a direct link takes seconds, and
+/// a receiver whose Wi-Fi is off is first asked to turn it on (Android
+/// waits up to a minute for that).
+pub const HANDOVER_TIMEOUT: Duration = Duration::from_secs(75);
 
 const SEP: char = '\u{1}';
 
@@ -73,6 +75,9 @@ pub enum RadioEvent {
         from: String,
         request: Vec<u8>,
     },
+    /// Bluetooth was turned on or off (where the system says so): the
+    /// radio is started again at once, or stopped until it is back.
+    Switched { on: bool },
 }
 
 /// A platform's Bluetooth: advertising, scanning, and the GATT exchanges.

@@ -19,6 +19,21 @@ use super::{Band, Hosted};
 #[cfg(target_os = "android")]
 pub use device::AndroidLink;
 
+/// The end of the name of a Wi-Fi Direct group an Android phone hosts:
+/// another Android phone joins it as a Wi-Fi Direct client, with its name
+/// and passphrase, which needs no system dialog (a joiner that sees no
+/// such end joins it as any network, with `WifiNetworkSpecifier`).
+pub(crate) const ANDROID_GROUP: &str = "-Android";
+
+/// The band a hint names, as the bridge takes it.
+fn band_arg(band: Band) -> &'static str {
+    match band {
+        Band::Ghz5 => "5",
+        Band::Ghz2_4 => "2.4",
+        _ => "",
+    }
+}
+
 /// What the bridge answered: `ok` and fields, or `error` and why.
 fn answer(reply: Result<String, String>) -> Result<Vec<String>, String> {
     let reply = reply?;
@@ -79,7 +94,7 @@ mod device {
 
     use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
 
-    use super::{answer, aware_path, hosted};
+    use super::{ANDROID_GROUP, answer, aware_path, band_arg, hosted};
     use crate::direct::{
         Band, DirectHint, DirectLink, Hosted, Joined, new_aware_credentials, new_credentials,
     };
@@ -122,6 +137,7 @@ mod device {
 
         fn host(&self) -> Result<Hosted, String> {
             let (ssid, passphrase) = new_credentials();
+            let ssid = format!("{ssid}{ANDROID_GROUP}");
             // 5 GHz first: faster, and a phone's 2.4 GHz is often crowded; a
             // device or country that does not allow it gets 2.4 GHz.
             let mut why = String::new();
@@ -151,6 +167,21 @@ mod device {
                     peer: Some((ip, scope)),
                 }));
             }
+            // Another Android phone's group: joined as a Wi-Fi Direct client,
+            // with no system dialog; as any network when that fails.
+            if hint.ssid.ends_with(ANDROID_GROUP) {
+                let band = band_arg(hint.band);
+                match answer(BRIDGE.call("joinGroup", &[&hint.ssid, &hint.passphrase, band])) {
+                    Ok(_) => {
+                        return Ok(Box::new(AndroidJoined {
+                            handle: 0,
+                            peer: None,
+                        }));
+                    }
+                    Err(err) if err.starts_with("Turn on Wi-Fi") => return Err(err),
+                    Err(err) => tracing::info!("direct link: as a Wi-Fi Direct client: {err}"),
+                }
+            }
             let fields = answer(BRIDGE.call("join", &[&hint.ssid, &hint.passphrase]))?;
             let handle = fields
                 .first()
@@ -172,7 +203,8 @@ mod device {
 
     /// A network joined for one transfer; dropping it leaves the network.
     struct AndroidJoined {
-        /// `Network.getNetworkHandle()`.
+        /// `Network.getNetworkHandle()`; 0 for a Wi-Fi Direct group joined
+        /// as a client, whose interface the system routes to as it is.
         handle: u64,
         /// A Wi-Fi Aware host's link-local address and interface index.
         peer: Option<(Ipv6Addr, u32)>,
@@ -186,6 +218,9 @@ mod device {
 
     impl Joined for AndroidJoined {
         fn prepare(&self, socket: &socket2::Socket) -> std::io::Result<()> {
+            if self.handle == 0 {
+                return Ok(());
+            }
             // SAFETY: a valid socket and a handle Android gave for a network
             // this process requested.
             if unsafe { android_setsocknetwork(self.handle, socket.as_raw_fd()) } == 0 {
@@ -203,7 +238,11 @@ mod device {
 
     impl Drop for AndroidJoined {
         fn drop(&mut self) {
-            let _ = BRIDGE.call("leave", &[&self.handle.to_string()]);
+            if self.handle == 0 {
+                let _ = BRIDGE.call("leaveGroup", &[]);
+            } else {
+                let _ = BRIDGE.call("leave", &[&self.handle.to_string()]);
+            }
         }
     }
 }
@@ -227,6 +266,20 @@ mod tests {
             answer(Ok("error\nTurn on Wi-Fi first.".into())).unwrap_err(),
             "Turn on Wi-Fi first."
         );
+    }
+
+    /// An Android phone's group name ends so another knows it can join it as
+    /// a Wi-Fi Direct client, and stays a valid network name; bands go to
+    /// the bridge as it takes them.
+    #[test]
+    fn android_groups_say_so() {
+        let (ssid, _) = crate::direct::new_credentials();
+        let named = format!("{ssid}{ANDROID_GROUP}");
+        assert!(named.starts_with("DIRECT-") && named.ends_with("-Android"));
+        assert!(named.len() <= 32, "{named}");
+        assert_eq!(band_arg(Band::Ghz5), "5");
+        assert_eq!(band_arg(Band::Ghz2_4), "2.4");
+        assert_eq!(band_arg(Band::Auto), "");
     }
 
     /// Wi-Fi Aware: the published service is link-local, and a data path

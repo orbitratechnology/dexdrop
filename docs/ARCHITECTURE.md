@@ -664,7 +664,15 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
 - **Android** (phase 2): a Wi-Fi Direct group the phone owns, which any
   device joins as an ordinary WPA2 network, so one host serves every
   platform; `WifiNetworkSpecifier` to join, with the engine's sockets
-  bound to the joined network. Its runtime permission is asked only when
+  bound to the joined network. Another Android phone's group (its name
+  ends in `-Android`) is joined as a Wi-Fi Direct client with its name
+  and passphrase (`WifiP2pConfig.Builder`, Android 10+): no system dialog
+  and no scan for a network to pick, which on real phones took 20 s and
+  more before the "Connect" dialog came up, at every transfer;
+  `WifiNetworkSpecifier` remains the fallback and the way to join other
+  platforms' networks. Wi-Fi off: Android's Wi-Fi panel (apps cannot
+  switch it on), with a line saying why, and the transfer goes on as soon
+  as it is on. Hosting and joining log how long they took (`DexDropDirect`). Its runtime permission is asked only when
   the user starts a direct link. The permissions that need manifest
   attributes come from a small `.aar` (`android/direct-link.aar`),
   because NSH's manifest keys take names only.
@@ -993,6 +1001,12 @@ this: discovery and the handover of credentials, nothing more.
   `Device1.Connect` with the characteristics' `ReadValue`/`WriteValue` as
   the client. A computer with no adapter, or with it off, says so in the
   log and finds devices over the network and QR codes as before.
+- *Bluetooth off.* Android asks to turn it on (its own dialog, one tap)
+  when the radio starts with it off, at most once a day; the bridge
+  follows the adapter, and the engine starts the radio the moment it is
+  on (`RadioEvent::Switched`) rather than at its next 30 s retry. A
+  handover waits up to 75 s for its answer, as a receiver whose Wi-Fi is
+  off is first asked to turn it on.
 - *Wi-Fi Aware* (CONNECTIVITY 4.4a). A request says whether its sender
   can join a Wi-Fi Aware data path (flags byte, bit 2); a receiver that
   can too publishes an Aware service for the handover
