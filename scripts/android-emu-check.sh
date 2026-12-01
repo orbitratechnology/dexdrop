@@ -588,7 +588,9 @@ sh_ "content call --uri content://media --method scan_volume --arg external_prim
 big_doc="content://com.android.externalstorage.documents/document/primary%3ADownload%2Fdexdrop-big.bin"
 tap_only Share || true
 tap_only "Navigate up" || true
-log_from=$(adb -s "$serial" logcat -d 2>/dev/null | wc -l)
+# The log since now (by the device's clock: its buffer is a ring, so a
+# count of lines would not do, run 46547529682).
+log_from=$(sh_ date +'%m-%d %H:%M:%S.000' | tr -d '\r')
 sh_ am start -a android.intent.action.SEND -t application/octet-stream \
   --eu android.intent.extra.STREAM "$big_doc" \
   --grant-read-uri-permission -p "$pkg" >"$out/share-big-am-start.txt" 2>&1 || true
@@ -599,7 +601,7 @@ elif ad wait text "dexdrop-big.bin" 20000 >/dev/null 2>&1; then
   copies=$(app_sh "find /data/data/$pkg /data/user/0/$pkg -name 'dexdrop-big*' -type f 2>/dev/null" | tr -d '\r')
   [ -z "$copies" ] || fail "the shared 300 MB file was copied into the app: $copies"
   note "- A 300 MB file shared as the Files app shares it (over NSH's 256 MB copy limit) opens Send with it, not copied"
-elif adb -s "$serial" logcat -d 2>/dev/null | tail -n +"$((log_from + 1))" |
+elif adb -s "$serial" logcat -d -T "$log_from" 2>/dev/null |
   grep -qE "Permission Denial: opening provider com.android.externalstorage|No item at content://"; then
   step 17-shell-grant-refused
   warn "the shared 300 MB file reached DexDrop, but the emulator's shell could not grant it (the provider refused the app); check it from the Files app on a device"
