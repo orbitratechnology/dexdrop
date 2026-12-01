@@ -486,7 +486,7 @@ jobs:
           fi
           "$aapt2" dump resources "$apk" | grep -q "ic_launcher" || { echo "::error::no launcher icon"; exit 1; }
           unzip -o -q "$apk" 'classes*.dex' -d "$RUNNER_TEMP/dex"
-          for class in NsdBridge TransferService AssetsBridge PickerActivity DirectLinkBridge; do
+          for class in NsdBridge TransferService AssetsBridge PickerActivity DirectLinkBridge BleBridge ShareActivity BarPaint; do
             grep -qa "Ldev/dexdrop/$class;" "$RUNNER_TEMP"/dex/classes*.dex || { echo "::error::dev.dexdrop.$class (dexdrop-net's nsd.dex) is not in the APK"; exit 1; }
           done
       - uses: actions/upload-artifact@v4

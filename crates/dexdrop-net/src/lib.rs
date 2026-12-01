@@ -23,6 +23,7 @@ mod outgoing;
 pub mod pairing;
 pub mod remote;
 pub mod session;
+pub mod system_bars;
 pub mod tls;
 pub mod wire;
 

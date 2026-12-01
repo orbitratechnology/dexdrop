@@ -1,5 +1,5 @@
-//! Home: send or receive, nearby devices, what is moving now, and recent
-//! transfers.
+//! Home: send or receive, nearby devices (centered), and what is moving
+//! now. Past transfers are in History.
 
 use dexdrop_core::{
     api::{Command, PeerInfo, TransferSnapshot},
@@ -34,7 +34,6 @@ pub fn page() -> impl IntoElement {
                 ))
                 .child(nearby())
                 .child(far_devices())
-                .child(recent())
                 // Room for the actions floating over the bottom.
                 .child(view().h(move || -> Length { px(actions_height()).into() })),
         ))
@@ -75,13 +74,12 @@ fn status() -> impl IntoElement {
         })
     };
     ui::pressable()
+        .test_id("status")
         .accessibility_label(move || Some(SharedString::from(format!("This device: {}", line()))))
         .on_press(|| set_tab(Tab::Settings))
+        // A pill as wide as its words, centered (its words end in a thin
+        // space, `ui::fit`, so a rounded measure does not cut the name).
         .self_center()
-        // As wide as it may be, the words taking the room beside the dot: a
-        // pill hugging its words was cut short on phones whose system font
-        // is wider than the one measured.
-        .w_full()
         .max_w(px(360.0))
         .min_h(px(ui::hit()))
         .flex_row()
@@ -97,8 +95,8 @@ fn status() -> impl IntoElement {
         })
         .child(ui::dot(tone))
         .child(
-            text(line)
-                .flex_1()
+            text(move || ui::fit(&line()))
+                .flex_shrink(1.0)
                 .number_of_lines(1)
                 .text_size(px(ui::size::SMALL))
                 .font_weight(FontWeight::MEDIUM)
@@ -241,15 +239,11 @@ fn nearby() -> impl IntoElement {
                     },
                 )),
         )
-        .child(when(empty, looking).otherwise(move || {
-            ui::side_scroll(
-                view()
-                    .flex_row()
-                    .gap(px(space::L))
-                    .py(px(space::XS))
-                    .child(each(peers, |p: &PeerInfo| p.peer_id, |p, _| bubble(p))),
-            )
-        }))
+        .child(
+            when(empty, looking).otherwise(move || {
+                devices(each(peers, |p: &PeerInfo| p.peer_id, |p, _| bubble(p)))
+            }),
+        )
 }
 
 /// Devices this one exchanged files with, not on this network: reached over
@@ -269,16 +263,28 @@ fn far_devices() -> impl IntoElement {
         move || {
             view()
                 .gap(px(space::M))
-                .child(ui::section("Your devices"))
-                .child(ui::side_scroll(
-                    view()
-                        .flex_row()
-                        .gap(px(space::L))
-                        .py(px(space::XS))
-                        .child(each(far, |p: &PeerInfo| p.peer_id, |p, _| known_bubble(p))),
-                ))
+                .child(ui::section("Your devices").w_full().text_center())
+                .child(devices(each(
+                    far,
+                    |p: &PeerInfo| p.peer_id,
+                    |p, _| known_bubble(p),
+                )))
         },
     )
+}
+
+/// Devices, centered under their heading, in rows that wrap: one device
+/// sits in the middle, more spread from it.
+fn devices(each: impl IntoElement) -> impl IntoElement {
+    view()
+        .test_id("devices")
+        .w_full()
+        .flex_row()
+        .flex_wrap()
+        .justify_center()
+        .gap(px(space::L))
+        .py(px(space::XS))
+        .child(each)
 }
 
 /// A nearby device: tap to send to it.
@@ -378,9 +384,10 @@ fn looking() -> impl IntoElement {
         }
     };
     // The radar centered, the Wi‑Fi mark large in it (dimmed while this
-    // network keeps devices apart), a few words below; a plain card.
-    ui::tile()
-        .shadow_none()
+    // network keeps devices apart), a few words below, on the page itself
+    // (no card).
+    view()
+        .test_id("looking")
         .items_center()
         .gap(px(space::M))
         .py(px(space::XL))
@@ -428,39 +435,6 @@ fn looking() -> impl IntoElement {
                     .on_press(crate::device::open_settings)
             },
         ))
-}
-
-// ---------------------------------------------------------------- recent
-
-fn recent() -> impl IntoElement {
-    let entries =
-        move || crate::state::history().with(|h| h.0.iter().take(4).cloned().collect::<Vec<_>>());
-    when(
-        move || crate::state::history().with(|h| !h.0.is_empty()),
-        move || {
-            view()
-                .gap(px(space::M))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(ui::section("Recent").flex_1())
-                        .child(
-                            ui::link_btn("See all").on_press(|| open(Tab::History, Route::Root)),
-                        ),
-                )
-                .child(ui::group().child(each(
-                    entries,
-                    |h: &HistoryEntry| h.transfer_id.clone(),
-                    |h, i| {
-                        view()
-                            .child(when(move || i.get() > 0, || ui::separator(68.0)))
-                            .child(history::row(move || Some(h.get())))
-                    },
-                )))
-        },
-    )
 }
 
 /// What a past transfer says in one line.
