@@ -168,6 +168,15 @@ pub const HERO: f32 = 64.0;
 /// and Receive), a capsule `HERO` tall on a shadow, filled with the main
 /// action's gradient (`filled`) or the card's color.
 pub fn hero_btn(i: Icon, label: &'static str, filled: bool) -> ButtonElement {
+    hero_btn_with(i, move || label.to_owned(), filled)
+}
+
+/// [`hero_btn`] whose words follow what it does ("Send to 3 devices").
+pub fn hero_btn_with(
+    i: Icon,
+    label: impl Fn() -> String + Copy + 'static,
+    filled: bool,
+) -> ButtonElement {
     let fg = move || {
         if filled {
             theme().primary_foreground
@@ -176,7 +185,7 @@ pub fn hero_btn(i: Icon, label: &'static str, filled: bool) -> ButtonElement {
         }
     };
     pressable()
-        .accessibility_label(label)
+        .accessibility_label(move || Some(SharedString::from(label())))
         .min_h(px(HERO))
         .rounded(px(radius::FULL))
         .flex_row()
@@ -210,7 +219,7 @@ pub fn hero_btn(i: Icon, label: &'static str, filled: bool) -> ButtonElement {
         .disabled_style(|s| s.opacity(0.4))
         .child(icon(i, 24.0, fg))
         .child(
-            text(label)
+            text(move || fit(&label()))
                 .text_size(px(size::SECTION))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(fg),

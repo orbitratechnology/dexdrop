@@ -123,11 +123,83 @@ fn actions() -> impl IntoElement {
                 .flex_row()
                 .gap(px(space::M))
                 .style_when(ui::large_text, |s| s.flex_col())
-                .child(action(Icon::Send, "Send", true, || push(Route::Send)))
-                .child(action(Icon::Receive, "Receive", false, || {
-                    push(Route::Receive)
-                })),
+                .child(
+                    when(choosing, || {
+                        // Choosing devices: put the choice away, or send
+                        // to them (now, with files chosen; else choose).
+                        view()
+                            .flex_1()
+                            .flex_row()
+                            .gap(px(space::M))
+                            .style_when(ui::large_text, |s| s.flex_col())
+                            .child(action(Icon::ArrowRight, "Cancel", false, || {
+                                picked().set(Picked::default())
+                            }))
+                            .child(
+                                ui::hero_btn_with(Icon::Send, send_to_chosen_label, true)
+                                    .test_id("send-chosen")
+                                    .on_press(send_to_chosen)
+                                    .flex_1(),
+                            )
+                    })
+                    .otherwise(|| {
+                        view()
+                            .flex_1()
+                            .flex_row()
+                            .gap(px(space::M))
+                            .style_when(ui::large_text, |s| s.flex_col())
+                            .child(action(Icon::Send, "Send", true, || push(Route::Send)))
+                            .child(action(Icon::Receive, "Receive", false, || {
+                                push(Route::Receive)
+                            }))
+                    }),
+                ),
         )
+}
+
+/// Several devices are being chosen (a long press on one started it).
+fn choosing() -> bool {
+    picked().with(|p| p.choosing)
+}
+
+fn send_to_chosen_label() -> String {
+    match picked().with(|p| p.ids.len()) {
+        1 => "Send to 1 device".to_owned(),
+        n => format!("Send to {n} devices"),
+    }
+}
+
+/// Sends to the chosen devices: at once when files are chosen already,
+/// else on to choose them (Send's button then sends to all).
+fn send_to_chosen() {
+    let ids = picked().with_untracked(|p| p.ids.clone());
+    if send::has_selection() {
+        send::send_to_many(ids);
+    } else {
+        picked().update(|p| p.choosing = false);
+        push(Route::Send);
+    }
+}
+
+/// Adds a device to the devices being chosen, or takes it out (starting
+/// the choice with it); none left ends the choice.
+fn toggle_chosen(id: dexdrop_core::identity::PeerId) {
+    crate::device::buzz(crate::device::Buzz::Tap);
+    picked().update(|p| {
+        if !p.choosing {
+            p.ids.clear();
+            p.choosing = true;
+        }
+        match p.ids.iter().position(|x| *x == id) {
+            Some(i) => {
+                p.ids.remove(i);
+            }
+            None => p.ids.push(id),
+        }
+        if p.ids.is_empty() {
+            p.choosing = false;
+        }
+    });
 }
 
 /// One of the two actions: a hero button, filled (Send) or on the card
@@ -287,24 +359,48 @@ fn devices(each: impl IntoElement) -> impl IntoElement {
         .child(each)
 }
 
-/// A nearby device: tap to send to it.
+/// A nearby device: tap to send to it. A long press (Shift-, Ctrl- or
+/// Cmd-click on a computer) starts choosing several: taps then add or take
+/// one out, each chosen with a ring and a check.
 fn bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
+    let b = device_bubble(peer, true);
+    let id = peer.with_untracked(|p| p.peer_id);
+    b.on_long_press(move || toggle_chosen(id))
+}
+
+/// A device's bubble; `choosable`: a nearby device, which a long press or
+/// a modified click adds to the devices being chosen (a device known from
+/// before keeps its long press for its menu).
+fn device_bubble(peer: ReadSignal<PeerInfo>, choosable: bool) -> View {
     let name = move || peer.with(|p| p.name.clone());
     let platform = move || peer.with(|p| p.platform.clone());
+    let id = peer.with_untracked(|p| p.peer_id);
+    let chosen = move || picked().with(|p| p.choosing && p.ids.contains(&id));
     view()
+        .test_id("device")
         .role(nsh_core::element::AccessibilityRole::Button)
         .focusable(true)
         .focus_visible(ui::ring)
-        .label(format!(
-            "Send to {}",
-            peer.with_untracked(|p| p.name.clone())
-        ))
-        .on_press(move || {
-            let id = peer.with_untracked(|p| p.peer_id);
-            if send::has_selection() {
+        .label(move || {
+            let name = peer.with(|p| p.name.clone());
+            match (choosing(), chosen()) {
+                (true, true) => format!("{name}, chosen"),
+                (true, false) => format!("Choose {name}"),
+                _ => format!("Send to {name}"),
+            }
+        })
+        .accessibility_state(move || AccessibilityState {
+            selected: chosen(),
+            ..Default::default()
+        })
+        .on_press(move |e: &PressEvent| {
+            let m = e.modifiers;
+            if choosable && (choosing() || m.shift || m.ctrl || m.cmd) {
+                toggle_chosen(id);
+            } else if send::has_selection() {
                 send::send_to(dexdrop_core::api::Target::Peer(id));
             } else {
-                picked().set(Picked(Some(id)));
+                picked().set(Picked::one(id));
                 crate::state::picked_code().set(crate::state::PickedCode(None));
                 push(Route::Send);
             }
@@ -313,13 +409,42 @@ fn bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
         .items_center()
         .gap(px(space::S))
         .active(|s| s.scale(ui::pressed(ui::motion::PRESS_ICON)))
-        .child(ui::far_avatar(
-            name,
-            platform,
-            move || peer.with(|p| p.avatar.clone()),
-            60.0,
-            move || !peer.with(|p| p.nearby),
-        ))
+        .child(
+            view()
+                .p(px(3.0))
+                .rounded(px(ui::radius::FULL))
+                .border(px(2.0))
+                .border_color(move || {
+                    if chosen() {
+                        theme().primary
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .child(ui::far_avatar(
+                    name,
+                    platform,
+                    move || peer.with(|p| p.avatar.clone()),
+                    60.0,
+                    move || !peer.with(|p| p.nearby),
+                ))
+                .child(when(chosen, || {
+                    view()
+                        .absolute()
+                        .right(px(-2.0))
+                        .top(px(-2.0))
+                        .size(px(22.0))
+                        .rounded(px(ui::radius::FULL))
+                        .items_center()
+                        .justify_center()
+                        .bg(move || theme().primary)
+                        .border(px(2.0))
+                        .border_color(move || theme().background)
+                        .child(ui::icon(Icon::Check, 12.0, move || {
+                            theme().primary_foreground
+                        }))
+                })),
+        )
         .child(
             text(name)
                 .text_size(px(ui::size::CAPTION))
@@ -335,7 +460,7 @@ fn bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
 /// click, a held finger, Shift+F10 or the Menu key) offers Forget.
 fn known_bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
     let forget = ui::Action::new("Forget", move || ask_forget(peer.get_untracked())).destructive();
-    ui::context_menu(bubble(peer), vec![forget])
+    ui::context_menu(device_bubble(peer, false), vec![forget])
 }
 
 /// Asks, then forgets a device known from before: it leaves Your devices

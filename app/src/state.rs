@@ -391,9 +391,24 @@ mod toast_tests {
     }
 }
 
-/// The device picked before choosing files (a tap on a nearby device).
-#[derive(Clone, Copy, Default, PartialEq)]
-pub struct Picked(pub Option<PeerId>);
+/// The devices picked before choosing files: a tap on a nearby device
+/// picks it alone; a long press (Shift-, Ctrl- or Cmd-click on a computer)
+/// starts choosing several (`choosing`), and taps then add or take one out.
+#[derive(Clone, Default, PartialEq)]
+pub struct Picked {
+    pub ids: Vec<PeerId>,
+    pub choosing: bool,
+}
+
+impl Picked {
+    /// One device, picked alone.
+    pub fn one(id: PeerId) -> Self {
+        Picked {
+            ids: vec![id],
+            choosing: false,
+        }
+    }
+}
 
 pub fn picked() -> Signal<Picked> {
     global::<Picked>()

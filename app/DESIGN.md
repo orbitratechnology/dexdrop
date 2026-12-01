@@ -125,6 +125,7 @@ remaining check.
 | Looking for devices | Radar pings every `ping`, three rings a third apart | Three still circles |
 | Nobody found (8 s) or the network keeps devices apart | *Show my code* and *Enter a code* appear under the radar; the Wi‑Fi mark dims while the network blocks discovery | Instant |
 | A device appears | Bubble enters with its list; the centered row spreads around it | Instant |
+| Long press on a device: choosing several | A selection haptic; the chosen one gets a primary ring and a check badge (`fast`); Send and Receive give way to Cancel and "Send to N devices", whose words follow the count | Instant |
 | Device row: hover and press | Wash `instant`; press wash | Same |
 
 ### Send
