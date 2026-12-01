@@ -12,8 +12,8 @@ use nsh_core::prelude::*;
 use crate::state::engine;
 use crate::{
     bridge,
-    pages::{body, history, send, transfer},
-    state::{Picked, Route, Tab, open, picked, push, set_tab},
+    pages::{body, send, transfer},
+    state::{Picked, Route, Tab, picked, push, set_tab},
     ui::{self, Icon, Tone, Variant, muted, space},
 };
 

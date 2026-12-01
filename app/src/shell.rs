@@ -610,6 +610,7 @@ fn drawn_tab_bar() -> impl IntoElement {
 /// wallpaper's; `dexdrop_net::system_bars`), again when light and dark
 /// change.
 fn native_tab_bar() -> impl IntoElement {
+    #[cfg(not(target_arch = "wasm32"))]
     if os() == nsh_core::platform::Os::Android {
         effect(move || {
             let background = nsh_core::element::color(theme().background);
