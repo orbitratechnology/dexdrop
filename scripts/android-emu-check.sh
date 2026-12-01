@@ -590,7 +590,7 @@ tap_only Share || true
 tap_only "Navigate up" || true
 # The log since now (by the device's clock: its buffer is a ring, so a
 # count of lines would not do, run 46547529682).
-log_from=$(sh_ date +'%m-%d %H:%M:%S.000' | tr -d '\r')
+log_from=$(sh_ "date +'%m-%d %H:%M:%S.000'" | tr -d '\r')
 sh_ am start -a android.intent.action.SEND -t application/octet-stream \
   --eu android.intent.extra.STREAM "$big_doc" \
   --grant-read-uri-permission -p "$pkg" >"$out/share-big-am-start.txt" 2>&1 || true
