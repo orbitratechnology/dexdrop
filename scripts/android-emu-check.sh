@@ -580,11 +580,15 @@ sh_ "content call --uri content://media --method scan_volume --arg external_prim
 # Shared as the Files app shares it: a document of the external storage
 # provider, with a read grant. (MediaProvider's own URIs, from the shell,
 # show DexDrop no item, grant or not: "No item at content://media/external/
-# downloads/…", runs 46519955299 and 46526739282.) A shell that may not
-# grant the document skips the step with a warning.
+# downloads/…", runs 46519955299 and 46526739282.) The emulator's shell
+# cannot really grant a document either: am accepts the flag, and the
+# provider then refuses the app ("requires that you obtain access using
+# ACTION_OPEN_DOCUMENT", run 46538184880), where the Files app's grant
+# lets it read. A refusal of that kind skips the step with a warning.
 big_doc="content://com.android.externalstorage.documents/document/primary%3ADownload%2Fdexdrop-big.bin"
 tap_only Share || true
 tap_only "Navigate up" || true
+log_from=$(adb -s "$serial" logcat -d 2>/dev/null | wc -l)
 sh_ am start -a android.intent.action.SEND -t application/octet-stream \
   --eu android.intent.extra.STREAM "$big_doc" \
   --grant-read-uri-permission -p "$pkg" >"$out/share-big-am-start.txt" 2>&1 || true
@@ -595,6 +599,10 @@ elif ad wait text "dexdrop-big.bin" 20000 >/dev/null 2>&1; then
   copies=$(app_sh "find /data/data/$pkg /data/user/0/$pkg -name 'dexdrop-big*' -type f 2>/dev/null" | tr -d '\r')
   [ -z "$copies" ] || fail "the shared 300 MB file was copied into the app: $copies"
   note "- A 300 MB file shared as the Files app shares it (over NSH's 256 MB copy limit) opens Send with it, not copied"
+elif adb -s "$serial" logcat -d 2>/dev/null | tail -n +"$((log_from + 1))" |
+  grep -qE "Permission Denial: opening provider com.android.externalstorage|No item at content://"; then
+  step 17-shell-grant-refused
+  warn "the shared 300 MB file reached DexDrop, but the emulator's shell could not grant it (the provider refused the app); check it from the Files app on a device"
 else
   step 17-not-shared-big
   fail "a 300 MB file shared to DexDrop did not reach Send"
