@@ -93,6 +93,11 @@ pub struct Settings {
     /// (Windows) or the panel (Linux), and closing the window leaves the
     /// app running there, receiving.
     pub menu_bar: bool,
+    /// Phones (Android): DexDrop stays reachable while it is closed: a
+    /// foreground service, with its notification, keeps the engine running
+    /// and receiving (docs/BACKGROUND.md). Transfers keep going after the
+    /// app closes either way.
+    pub background: bool,
 }
 
 impl Default for Settings {
@@ -109,6 +114,7 @@ impl Default for Settings {
             internet: true,
             avatar: None,
             menu_bar: false,
+            background: true,
         }
     }
 }

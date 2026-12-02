@@ -372,7 +372,7 @@ section).
 ### 4.4 BLE: finding each other and handing over credentials
 
 **Status:** built on Android, iPhones, Macs, Windows and Linux, the
-engine tested with a loopback radio (ADR-015).
+engine tested with a loopback radio (ADR-018).
 
 BLE does what the survey assigns it, and nothing more.
 
@@ -400,7 +400,7 @@ BLE does what the survey assigns it, and nothing more.
 
 ### 4.4a Wi-Fi Aware between two Android phones
 
-**Status:** built on Android (ADR-015), the engine tested with the
+**Status:** built on Android (ADR-018), the engine tested with the
 loopback link; not yet run between two real phones.
 
 Two phones that both have Wi-Fi Aware hand over to it instead of a Wi-Fi

@@ -1,4 +1,4 @@
-//! Bluetooth on Linux (ADR-015), through BlueZ on the system bus: DexDrop
+//! Bluetooth on Linux (ADR-018), through BlueZ on the system bus: DexDrop
 //! exports its GATT service (the card and the handover) and an
 //! advertisement, and registers them with the adapter's `GattManager1` and
 //! `LEAdvertisingManager1`; it scans with a discovery filter on its

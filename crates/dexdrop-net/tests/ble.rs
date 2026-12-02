@@ -1,4 +1,4 @@
-//! Bluetooth (ADR-015) between two engines, with loopback radios standing
+//! Bluetooth (ADR-018) between two engines, with loopback radios standing
 //! in for Bluetooth and the loopback direct link for Wi-Fi: no discovery on
 //! a network, no address in common. The devices find each other over the
 //! radio, and the sender's handover gets an invitation carrying the network

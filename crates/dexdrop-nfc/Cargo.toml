@@ -1,0 +1,47 @@
+[package]
+name = "dexdrop-nfc"
+description = "One-tap sharing over NFC: Android's host card emulation and reader mode, and iOS's Core NFC reader, handing an invitation from phone to phone."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dexdrop-core = { path = "../dexdrop-core" }
+log = "0.4"
+
+# The Java bridge and the card's service (android/, scripts/build-aar.sh nfc),
+# reached with the Java VM and application Context NSH sets in ndk-context.
+# No C build step, so it type-checks for Android on any host.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1.1"
+
+# Core NFC through objc2 (no C build step either: `cargo check -p
+# dexdrop-nfc --target aarch64-apple-ios` on any host).
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSError", "NSString"] }
+objc2-core-nfc = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2"] }
+
+# What the packaged app needs for this crate's code; `nsh` adds it to every
+# package of an app that links this crate
+# (https://nsh.dev/docs/nshm.md#what-the-packaged-app-needs).
+#
+# Android: nfc.aar carries the bridge's classes, the card's service
+# (HostApduService, bound by the system with BIND_NFC_SERVICE) with its
+# application ID in res/xml, the NFC permission and the NFC features as not
+# required, all of which join the app's package and manifest.
+[package.metadata.nsh.android]
+libraries = ["android/nfc.aar"]
+
+# iOS: why DexDrop reads NFC, and the application ID it may select (Core
+# NFC selects it itself when an Android phone's card answers). The Core NFC
+# entitlement (`com.apple.developer.nfc.readersession.formats` = ["TAG"]) is
+# added for device packages only, as the Hotspot one is
+# (docs/PACKAGING.md, Signing): simulators have no NFC.
+[package.metadata.nsh.ios.infoPlist]
+NFCReaderUsageDescription = "DexDrop reads the invitation of a phone you hold to this iPhone, to send or receive files."
+"com.apple.developer.nfc.readersession.iso7816.select-identifiers" = ["F0444558445250"]

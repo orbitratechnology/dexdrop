@@ -17,12 +17,34 @@ mod native {
     use dexdrop_net::{Engine, EngineConfig, EngineHandle};
     use nsh_core::prelude::*;
 
-    /// The running engine, kept for the life of the surface.
+    /// The running engine: this surface's, or the process's (Android).
     #[derive(Clone, Default)]
-    pub struct Slot(pub Option<Rc<Engine>>);
+    pub struct Slot(pub Option<Running>);
+
+    #[derive(Clone)]
+    pub enum Running {
+        /// Started by this surface, which stops it.
+        Here(Rc<Engine>),
+        /// Kept for the process (`dexdrop_net::keep`): the surface can
+        /// close while it runs on.
+        Kept(EngineHandle),
+    }
 
     pub fn handle() -> Option<EngineHandle> {
-        global::<Slot>().with_untracked(|s| s.0.as_ref().map(|e| e.handle()))
+        global::<Slot>().with_untracked(|s| match s.0.as_ref()? {
+            Running::Here(engine) => Some(engine.handle()),
+            Running::Kept(handle) => Some(handle.clone()),
+        })
+    }
+
+    /// Whether the engine outlives the surface, with the background driver
+    /// beside it (docs/BACKGROUND.md): on Android, whose screen closes while
+    /// the process runs on with the transfer service; on iOS, where the
+    /// driver keeps transfers going after the user leaves; anywhere with
+    /// `DEXDROP_KEEP_ENGINE` (headless tests of a screen opened again).
+    fn kept() -> bool {
+        cfg!(any(target_os = "android", target_os = "ios"))
+            || std::env::var_os("DEXDROP_KEEP_ENGINE").is_some()
     }
 
     fn home() -> Option<PathBuf> {
@@ -83,7 +105,12 @@ mod native {
         // ndk-context before this code runs: discovery, internet transfers,
         // the apps list and the foreground service reach Java through it.
         #[cfg(target_os = "android")]
-        dexdrop_net::use_android_context();
+        {
+            dexdrop_net::use_android_context();
+            // Follows the activity in front from now on, for reading by
+            // tapping phones (docs/NFC.md).
+            dexdrop_nfc::use_android_context();
+        }
         let platform = os().name();
         let (state, downloads) = dirs(platform);
         // The device's media and documents, sent from where they are
@@ -119,7 +146,7 @@ mod native {
             Ok("none") => None,
             _ => dexdrop_net::direct::platform(),
         };
-        // Bluetooth (ADR-015): the platform's radio (Android, iPhone, Mac,
+        // Bluetooth (ADR-018): the platform's radio (Android, iPhone, Mac,
         // Linux), the loopback stand-in for headless tests, or none
         // (`DEXDROP_BLE=none`).
         config.radio = match std::env::var("DEXDROP_BLE").as_deref() {
@@ -141,11 +168,23 @@ mod native {
     pub async fn start() -> Result<dexdrop_net::Events, String> {
         let platform = os().name();
         let config = config();
-        let started = crate::bridge::off_thread(move || Engine::start(config))
-            .await
-            .ok_or_else(|| "cancelled".to_owned())?;
-        let (engine, events) = started.map_err(|e| e.to_string())?;
-        global::<Slot>().set(Slot(Some(Rc::new(engine))));
+        let events = if kept() {
+            // Running already when the screen was closed and opened again:
+            // its events start from where things stand.
+            let started = crate::bridge::off_thread(move || dexdrop_net::keep::start(config))
+                .await
+                .ok_or_else(|| "cancelled".to_owned())?;
+            let (handle, events, _running) = started.map_err(|e| e.to_string())?;
+            global::<Slot>().set(Slot(Some(Running::Kept(handle))));
+            events
+        } else {
+            let started = crate::bridge::off_thread(move || Engine::start(config))
+                .await
+                .ok_or_else(|| "cancelled".to_owned())?;
+            let (engine, events) = started.map_err(|e| e.to_string())?;
+            global::<Slot>().set(Slot(Some(Running::Here(Rc::new(engine)))));
+            events
+        };
         if matches!(platform, "android" | "ios") {
             move_old_received(platform);
         }
@@ -155,10 +194,18 @@ mod native {
     /// Stops the running engine, off the UI thread: stopping waits for its
     /// thread to finish.
     pub async fn stop() {
-        let engine = global::<Slot>().with_untracked(|s| s.0.clone());
+        let running = global::<Slot>().with_untracked(|s| s.0.clone());
         global::<Slot>().set(Slot(None));
-        if let Some(engine) = engine.and_then(|e| Rc::try_unwrap(e).ok()) {
-            crate::bridge::off_thread(move || drop(engine)).await;
+        match running {
+            Some(Running::Here(engine)) => {
+                if let Ok(engine) = Rc::try_unwrap(engine) {
+                    crate::bridge::off_thread(move || drop(engine)).await;
+                }
+            }
+            Some(Running::Kept(_)) => {
+                crate::bridge::off_thread(dexdrop_net::keep::stop).await;
+            }
+            None => {}
         }
     }
 
@@ -393,14 +440,17 @@ fn apply(event: Event) {
             crate::device::buzz(crate::device::Buzz::Request);
             // A system notification, for when the window is in the background.
             // The notification is posted now; the answer (whether the system
-            // showed it) is not needed.
-            drop(show_notification(
-                nsh_core::notifications::Notification::new(
-                    "dexdrop-request",
-                    "Incoming transfer",
-                    text,
-                ),
-            ));
+            // showed it) is not needed. Android's comes from the background
+            // driver instead, with Accept and Decline (docs/BACKGROUND.md).
+            if os() != nsh_core::platform::Os::Android {
+                drop(show_notification(
+                    nsh_core::notifications::Notification::new(
+                        "dexdrop-request",
+                        "Incoming transfer",
+                        text,
+                    ),
+                ));
+            }
         }
         Event::RequestClosed(id) => {
             engine::requests().update(|engine::Requests(all)| all.retain(|r| r.id != id))
@@ -462,7 +512,11 @@ fn notify_finished(t: &dexdrop_core::api::TransferSnapshot) {
         other => (format!("Transfer of {} stopped", t.label), other.label()),
     };
     // The notification is posted now; the answer (whether the system
-    // showed it) is not needed.
+    // showed it) is not needed. Android's comes from the background driver
+    // instead, which posts it only while DexDrop is not in front.
+    if os() == nsh_core::platform::Os::Android {
+        return;
+    }
     drop(show_notification(
         nsh_core::notifications::Notification::new(
             format!("dexdrop-{}", dexdrop_core::hex(&t.id)),

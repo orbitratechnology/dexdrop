@@ -10,6 +10,7 @@
 //! - [`naming`]: "keep both" names for destination conflicts.
 //! - [`journal`]: the persisted resume state of incoming transfers.
 //! - [`invitation`]: QR/link invitations and short pairing codes.
+//! - [`nfc`]: the tap that hands an invitation from phone to phone.
 //! - [`store`]: settings, trusted devices and history, stored locally.
 //! - [`avatar`]: a device's chosen emoji and color.
 //! - [`format`]: human-readable sizes, rates and durations.
@@ -28,6 +29,7 @@ pub mod journal;
 pub mod keystore;
 pub mod manifest;
 pub mod naming;
+pub mod nfc;
 pub mod pathsafe;
 pub mod protocol;
 pub mod source;

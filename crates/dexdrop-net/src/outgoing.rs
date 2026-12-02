@@ -761,7 +761,7 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
     }
 }
 
-/// Asks the device over Bluetooth how to reach it (ADR-015): its answer is
+/// Asks the device over Bluetooth how to reach it (ADR-018): its answer is
 /// a single-use invitation, whose way to it the route takes. A network it
 /// hosts is asked for when this device can join one. A device that cannot
 /// host asks this one to, when it can: its key comes back for the offer

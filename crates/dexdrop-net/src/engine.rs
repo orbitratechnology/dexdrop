@@ -75,7 +75,7 @@ pub struct EngineConfig {
     /// docs/CONNECTIVITY.md 4.3); `None` where the platform has none yet.
     pub direct_link: Option<Arc<dyn crate::direct::DirectLink>>,
     /// Bluetooth Low Energy: finding devices with no network in common and
-    /// handing over what connects them (ADR-015); `None` where the
+    /// handing over what connects them (ADR-018); `None` where the
     /// platform has none yet.
     pub radio: Option<Arc<dyn crate::ble::Radio>>,
 }
@@ -127,6 +127,11 @@ impl EngineHandle {
     /// Sends a command; ignored once the engine stopped.
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
+    }
+
+    /// Whether the engine stopped (it takes no more commands).
+    pub fn is_closed(&self) -> bool {
+        self.commands.is_closed()
     }
 }
 
@@ -1259,6 +1264,7 @@ impl Actor {
             }
             Command::SetAllowMetered(on) => self.update_settings(|s| s.allow_metered = on),
             Command::SetMenuBar(on) => self.update_settings(|s| s.menu_bar = on),
+            Command::SetBackground(on) => self.update_settings(|s| s.background = on),
             Command::SetPeerAutoAccept {
                 peer_id,
                 auto_accept,
@@ -3163,7 +3169,7 @@ impl Actor {
     }
 }
 
-fn blank_snapshot(id: TransferId, direction: Direction) -> TransferSnapshot {
+pub(crate) fn blank_snapshot(id: TransferId, direction: Direction) -> TransferSnapshot {
     TransferSnapshot {
         id,
         direction,

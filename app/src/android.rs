@@ -49,7 +49,7 @@ fn direct_link_permissions() -> &'static [&'static str] {
 
 /// Asks for what hosting a direct link needs, unless it is allowed
 /// already; whether it is allowed now.
-/// What Bluetooth needs (ADR-015): finding, advertising to and connecting
+/// What Bluetooth needs (ADR-018): finding, advertising to and connecting
 /// to nearby devices from Android 12 ("Nearby devices", asked with hosting a
 /// direct link, which a handover starts), location before.
 fn bluetooth_permissions() -> &'static [&'static str] {
@@ -98,5 +98,21 @@ pub async fn ask_direct_link() -> bool {
             log::warn!("direct link: {err}");
             false
         }
+    }
+}
+
+/// Android 13+: asks to show notifications (the transfer service's
+/// progress and buttons, requests while DexDrop is closed), unless the
+/// user answered already; earlier versions need no asking.
+pub async fn ask_notifications() {
+    if assets::android_api_level() < 33 {
+        return;
+    }
+    let name = ["android.permission.POST_NOTIFICATIONS"];
+    if permissions::states(&name).is_ok_and(|s| s[0] != Permission::Default) {
+        return;
+    }
+    if let Err(err) = permissions::request(&name).await {
+        log::warn!("notifications: {err}");
     }
 }

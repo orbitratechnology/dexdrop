@@ -200,6 +200,8 @@ pub(crate) fn quit_guard() {
 /// and effects"), and the menu-bar extra keeps the app running.
 pub fn shell() -> impl IntoElement {
     shortcuts();
+    // Android: a phone held to this one can send to it (docs/NFC.md).
+    pages::tap::keep_sharing();
     let dragging = crate::state::dragging;
     // Files dropped anywhere in the window go to Send: one target around
     // everything, so whatever is under the pointer leads to it (Windows
@@ -228,6 +230,7 @@ pub fn shell() -> impl IntoElement {
             drop_hint,
         ))
         .child(pages::transfer::request_overlay())
+        .child(pages::tap::overlay())
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
         .child(toast_stack())

@@ -33,6 +33,14 @@ nsh-extra = { version = "=0.8.0", features = ["camera", "share"] }
 # `nsh_core::mobile` into this module.
 nsh-system-controls = "0.2"
 dexdrop-core = { path = "../crates/dexdrop-core" }
+# One-tap sharing over NFC (docs/NFC.md): Android's card and reader, iOS's
+# reader; none elsewhere. Its [package.metadata.nsh] adds nfc.aar (Android)
+# and the Core NFC usage text and application ID (iOS) to the packages.
+dexdrop-nfc = { path = "../crates/dexdrop-nfc" }
+# Live QR scanning (docs/SCANNING.md): the camera full screen until it sees
+# an invitation; Android's activity (scan.aar) and iOS's AVFoundation, none
+# elsewhere (the photo of nsh-extra's camera then).
+dexdrop-scan = { path = "../crates/dexdrop-scan" }
 log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 env_logger = "0.11"

@@ -64,6 +64,20 @@ state changes, update `docs/STATUS.md`; when a design decision changes,
   Keystore) read it from then on. After changing the Java in
   `crates/dexdrop-net/android/`, run `scripts/build-nsd-dex.sh` and commit
   `nsd.dex` (and `direct-link.aar`, which it writes too).
+- Tapping phones (`crates/dexdrop-nfc`, `docs/NFC.md`, ADR-015) has its own
+  Java in `crates/dexdrop-nfc/android/` (the card's `HostApduService`,
+  reader mode), its resources and manifest: after changing any of it run
+  `scripts/build-aar.sh nfc` and commit `nfc.aar`. The exchange itself is
+  `dexdrop_core::nfc`; Android's service only looks responses up.
+- Android keeps working with its screen closed, and iOS finishes
+  transfers after the user leaves (`docs/BACKGROUND.md`, ADR-017; iOS:
+  `dexdrop_net::ios_background`, a continued processing task on iOS 26): the engine is kept for the process (`dexdrop_net::keep`; the
+  NSH surface is destroyed when the app closes) and a screen made again
+  attaches to it, its state replayed by `dexdrop_net::hub`. What shows
+  outside the app (the foreground service, notifications and their
+  buttons) is `dexdrop_net::background` and `android_service`, beside the
+  engine, never a UI effect. Headless tests keep the engine with
+  `DEXDROP_KEEP_ENGINE` (`tests/background.rs`).
 - Phones browse their media in the app and send items in place
   (`docs/ARCHITECTURE.md` ADR-009, `docs/FILE_SELECTION.md`): the granular
   `READ_MEDIA_*` on Android (never `MANAGE_EXTERNAL_STORAGE`) and PhotoKit
@@ -73,7 +87,14 @@ state changes, update `docs/STATUS.md`; when a design decision changes,
   check and the simulator check expect the permissions. Google Play needs
   the photo and video permission declaration accepted before a release.
 - System features with an NSH fake are tested headless through it
-  (`nsh_extra::camera::set_backend` in `tests/camera.rs`).
+  (`nsh_extra::camera::set_backend` in `tests/camera.rs`); DexDrop's own
+  (`dexdrop_nfc`, `dexdrop_scan`) offer `set_backend` the same way
+  (`tests/nfc.rs`, `tests/scan.rs`).
+- Live QR scanning (`crates/dexdrop-scan`, `docs/SCANNING.md`, ADR-016):
+  Android's scanner activity in `crates/dexdrop-scan/android/` (run
+  `scripts/build-aar.sh scan` and commit `scan.aar` after changing it),
+  iOS's AVFoundation in `src/ios.rs`. Frames are read in Rust with
+  `dexdrop_core::invitation::read_qr_luma`; the Java knows no invitations.
 - On the desktops the root declares its window (`window().id("main")`);
   `main_window()` is the invisible app host, so per-window things (taskbar
   progress) use `current_window()`. `application.quitMode` is

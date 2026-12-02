@@ -1,4 +1,4 @@
-//! Bluetooth Low Energy (docs/CONNECTIVITY.md 4.4, ADR-015): finding
+//! Bluetooth Low Energy (docs/CONNECTIVITY.md 4.4, ADR-018): finding
 //! devices with no network in common, and handing over what connects them.
 //!
 //! Each device advertises DexDrop's service and serves two GATT

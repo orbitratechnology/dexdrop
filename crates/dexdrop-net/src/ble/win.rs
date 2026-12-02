@@ -1,4 +1,4 @@
-//! Bluetooth on Windows (ADR-015), through WinRT: a GATT service provider
+//! Bluetooth on Windows (ADR-018), through WinRT: a GATT service provider
 //! serves the card and the handover and advertises DexDrop's service; an
 //! advertisement watcher finds the others by that service; a GATT client
 //! (`BluetoothLEDevice`) reads their cards and makes handover exchanges.

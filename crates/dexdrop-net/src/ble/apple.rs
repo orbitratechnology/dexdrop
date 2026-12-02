@@ -1,4 +1,4 @@
-//! Bluetooth on iPhones and Macs (ADR-015): CoreBluetooth's peripheral
+//! Bluetooth on iPhones and Macs (ADR-018): CoreBluetooth's peripheral
 //! manager advertises DexDrop's service and serves the card and the
 //! handover; its central manager scans, reads the cards of the devices it
 //! finds and makes the handover exchanges.

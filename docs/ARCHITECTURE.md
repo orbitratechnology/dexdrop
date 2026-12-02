@@ -977,7 +977,163 @@ drop target is now the whole window.
 - *Sending without choosing a device when only one is nearby*: a wrong
   guess sends files to the wrong device; the list takes one tap.
 
-## ADR-015: Bluetooth finds devices and hands over the way to them
+## ADR-015: Tapping phones hands over the invitation (NFC)
+
+Status: accepted. Built and tested headless; not yet tried on phones
+(docs/NFC.md).
+
+- **NFC carries the invitation, nothing else.** The QR code's invitation
+  already holds everything a tap needs: the pinned peer ID, the
+  addresses, the relay, the direct link, a single-use token and its
+  expiry. So a tap is another way to read it, not a new pairing scheme.
+  Discovery, the transport and the transfer engine are unchanged, and the
+  verification number still shows on both screens.
+- **Android is the card; both phones read.** Android's host card emulation
+  answers DexDrop's application ID (`F0444558445250`). Android's reader
+  mode and iOS's Core NFC read it. iPhones cannot be read, so an iPhone
+  only taps an Android phone, and two iPhones scan the QR code. Which
+  phone reads does not decide which way the files go: a Receive
+  invitation brings the reader's files, and a sender's (ADR-011 phase 5)
+  takes the card's.
+- **The exchange is a lookup.** SELECT returns a version, the length and a
+  digest; READ BINARY returns 240-byte chunks (`dexdrop_core::nfc`). A
+  card's responses depend on the command alone, so Android's service
+  answers from a table the Rust side makes (`Card::to_table_text`), and
+  the protocol lives and is tested in one place.
+- **A crate of its own** (`crates/dexdrop-nfc`), as `dexdrop-photos` is.
+  It has no C build, so it type-checks for iOS and Android on any host.
+  Its Android library (`nfc.aar`: classes, the AID resource with
+  `R.txt`, the service, the permission and the optional NFC features) and
+  its iOS `Info.plist` keys reach the packages through
+  `[package.metadata.nsh]`. The Core NFC entitlement is added for device
+  packages only, as the Hotspot one is.
+- **Send › files › touch: no device to choose.** The invitation read names
+  the device, so the files go to it at once (`Target::Invitation`). An
+  Android phone reads by itself while Send shows files chosen. An iPhone
+  has one button, because iOS starts a reader session only when asked and
+  shows its own sheet.
+- **Readable whenever DexDrop is in front (Android).** The receiver does
+  not open Receive: on any page but Send with files (where it reads), the
+  phone shares an invitation to send to it. The app asks the engine for a
+  new one when it is used, closed or 30 s from expiring, and shares
+  nothing in the background or while reading. One phone cannot be read
+  and read at once (reader mode turns card emulation off), so Send reads
+  and every other page is read. The request sheet and verification
+  number still guard the receiver.
+- **Android to iPhone.** An iPhone cannot be read, so the Android phone
+  shows a sender's invitation (*Sending to an iPhone?*, ADR-011 phase 5)
+  and shares it, and the iPhone takes it on Receive with *Tap phones*.
+- **Reads stop with their page.** A read is asked about once a second
+  whether to go on (`dexdrop_nfc::read_while`), so a cancel that races its
+  start cannot leave reader mode on, which would also keep the phone from
+  being read.
+- **Reader mode needs the activity in front.** The bridge follows
+  activities from the app's start. It seeds the first one from NSH
+  0.7.2's internal `Permissions.front()` by reflection, until NSH offers
+  `presenting_activity` to Rust.
+
+**Not done, and why.**
+
+- *iPhone ⇄ iPhone*: iOS lets apps read NFC, not answer it, so two iPhones
+  keep the QR code (UWB or Nearby Interaction is a later question).
+- *Opening DexDrop by tapping* (an NDEF record or an Android Beam-style
+  launch): the app must be open on both phones. That keeps the card from
+  answering while the user is elsewhere.
+- *Being read and reading at once on one Android phone* (switching reader
+  mode on and off in turns): unreliable timing, and two phones on Send
+  would still miss each other half the time. Send reads; every other page
+  is read.
+- *Desktops' NFC readers* (PC/SC): rare on computers, and a computer can
+  always show or scan the QR code.
+
+## ADR-016: Scanning QR codes live, with DexDrop's own scanner
+
+Status: accepted. Built and tested headless; not yet tried on phones
+(docs/SCANNING.md).
+
+- **Live, not a photo.** *Scan QR* used to take a photo with the system's
+  camera and read it (FR-024), because NSH (0.7.2, and still 0.8.0) has no
+  camera preview. Now the camera shows full screen and every frame is read
+  until an invitation shows. The scanner closes by itself and the
+  invitation goes on at once, with no shutter and nothing to press after.
+- **Only invitations end a scan.** Other QR codes are passed over, so a
+  menu or Wi-Fi code next to the screen never ends the scan with an error.
+- **Each platform's own camera, one crate** (`crates/dexdrop-scan`, as
+  `dexdrop-nfc`): `Backend` with `set_backend` for tests.
+  - Android: an activity of DexDrop's own (Camera2), not Google's code
+    scanner. That one needs Google Play services and a dozen libraries
+    from Google's Maven, and phones without Play services would lose it.
+  - iOS: AVFoundation's capture session and QR detection in a view
+    controller. VisionKit's `DataScannerViewController` is Swift-only.
+- **One decoder.** Android's frames are read in Rust with the `rqrr`
+  decoder that reads photos and pictures (`read_qr_luma`). The Java hands
+  over brightness and knows nothing of invitations. iOS uses AVFoundation's
+  detector, which is the system's and fast. Its results pass the same
+  `is_invitation` check.
+- **The photo stays the fallback** where nothing scans live (no camera
+  found, simulators), and *QR picture* reads screenshots everywhere.
+
+## ADR-017: Working with the app closed (Android), finishing after leaving (iOS)
+
+Status: accepted. Built and tested headless; not yet tried on a phone
+(docs/BACKGROUND.md).
+
+**Context.** With the app closed nothing moved and nothing showed. The
+engine was owned by NSH's surface, which `AppActivity.onDestroy` destroys
+when the app is swiped away. The foreground service was started by a UI
+effect, so it lived only while the app was open. And Android 13+ hid its
+notification, because DexDrop never asked to show notifications.
+
+**Decision.**
+
+- **The engine belongs to the process, not the screen** (`keep`), one per
+  state directory. A screen made again attaches. An event `hub` replays
+  where things stand (status, settings, devices, transfers, requests, the
+  invitation and code, trusted devices, history) and passes on what
+  follows, to any number of listeners.
+- **What shows outside the app runs beside the engine**: the
+  `background` model, which is pure and tested on every host, and Android's
+  executor, `android_service`, which listens from the engine's start.
+  - It owns the foreground service and its notification: progress with
+    Pause or Resume and Stop, or *Ready to receive* with Turn off.
+  - It posts a request's notification, with the verification number,
+    Accept and Decline, and one when a transfer ends. Both show only while
+    the app is not in front, which `TransferService.inFront` reads from the
+    process's importance.
+  - Buttons go through a receiver of DexDrop's own (`TransferActions`, not
+    exported), queued for the driver, which sends the engine's commands.
+    No NSH API is needed: NSH 0.8.0's `receiver::register` would only
+    replace that receiver.
+- **Reachable while closed, a setting** (`Settings::background`, on by
+  default on Android). The service starts as the app opens (Android allows
+  that only in front) and stays. Its type is `connectedDevice`, which has
+  no daily cap: nearby devices reach DexDrop over the network, and the
+  declared `CHANGE_NETWORK_STATE` and `CHANGE_WIFI_STATE` meet its
+  prerequisites. `dataSync` is added while files move. Off, the service
+  runs only while files move, as before.
+- **`POST_NOTIFICATIONS` is asked for when it first matters**, as a
+  transfer or request appears.
+- **Not sticky.** A service the system restarts in a new process would
+  have no engine. DexDrop starts it again when it opens.
+
+**Not done, and why.**
+
+- *Starting the engine without the app* (on boot, or from a restarted
+  service): NSH loads the app's Rust library from its activity and sets
+  `ndk-context` only then; a headless start would need NSH's help.
+- *iOS reachable while closed*: iOS lets no app listen in the background.
+
+**iOS.** The engine is kept for the process there too, and the same
+`background` model drives `ios_background`.
+- **iOS 26:** one continued processing task (`BGContinuedProcessingTask`),
+  submitted as a transfer starts, keeps DexDrop running until the last
+  transfer ends. iOS shows the model's title, subtitle and progress, and
+  the user can stop it.
+- **Earlier iOS, or a refused submission:** UIKit's half-minute background
+  task.
+- What iOS stops resumes on return, as before.
+
+## ADR-018: Bluetooth finds devices and hands over the way to them
 
 **Context.** Two devices with no Wi-Fi in common (a phone on mobile data
 beside a laptop on Ethernet, a café, a car, a field) found each other only

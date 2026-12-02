@@ -1,0 +1,76 @@
+[package]
+name = "dexdrop-scan"
+description = "Live QR scanning: the camera full screen until it sees a DexDrop invitation (Android's camera with DexDrop's own decoder, iOS's AVFoundation)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dexdrop-core = { path = "../dexdrop-core" }
+log = "0.4"
+
+# The scanner activity and its bridge (android/, scripts/build-aar.sh scan),
+# reached with the Java VM and application Context NSH sets in ndk-context.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1.1"
+
+# AVFoundation's capture session and QR detection, UIKit for the screen.
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSString", "NSError", "NSObjCRuntime", "NSGeometry"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "dispatch2",
+  "objc2-quartz-core",
+  "AVCaptureDevice",
+  "AVCaptureInput",
+  "AVCaptureOutputBase",
+  "AVCaptureMetadataOutput",
+  "AVCaptureSession",
+  "AVCaptureSessionPreset",
+  "AVCaptureVideoPreviewLayer",
+  "AVMediaFormat",
+  "AVMetadataObject",
+  "AVAnimation",
+] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "NSText",
+  "UIGeometry",
+  "objc2-quartz-core",
+  "objc2-core-foundation",
+  "UIApplication",
+  "UIButton",
+  "UIColor",
+  "UIControl",
+  "UIFont",
+  "UILabel",
+  "UIResponder",
+  "UIScene",
+  "UIView",
+  "UIViewController",
+  "UIWindow",
+  "UIWindowScene",
+] }
+
+# What the packaged app needs; `nsh` adds it to every package of an app
+# that links this crate (https://nsh.dev/docs/nshm.md#what-the-packaged-app-needs).
+#
+# Android: scan.aar carries the scanner activity (portrait, not exported),
+# the camera permission (NSH declares it too) and the camera as not
+# required.
+[package.metadata.nsh.android]
+libraries = ["android/scan.aar"]
+
+# iOS: why DexDrop uses the camera, worded as the app's nsh.json words it
+# (the app's own wins over every crate's, nsh-extra's camera included).
+[package.metadata.nsh.ios.infoPlist]
+NSCameraUsageDescription = "DexDrop reads the QR code on your other device's screen to connect to it."
