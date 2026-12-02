@@ -89,9 +89,11 @@ pub trait Backend: Send + Sync {
     }
 
     /// Waits up to [`READ_TIMEOUT`] for a phone and reads the invitation it
-    /// shares. A phone moved away before it was read is waited for again.
-    /// Blocks: call it off the UI thread.
-    fn read(&self) -> Result<String, ReadError>;
+    /// shares, while `keep` says so (asked about once a second: a read
+    /// started just after its page left stops by itself). A phone moved
+    /// away before it was read is waited for again. Blocks: call it off the
+    /// UI thread.
+    fn read(&self, keep: &dyn Fn() -> bool) -> Result<String, ReadError>;
 
     /// Ends a [`Backend::read`] that waits: it answers
     /// [`ReadError::Cancelled`].
@@ -119,7 +121,7 @@ impl Backend for NoNfc {
         State::Unavailable
     }
 
-    fn read(&self) -> Result<String, ReadError> {
+    fn read(&self, _: &dyn Fn() -> bool) -> Result<String, ReadError> {
         Err(ReadError::Unavailable("this device has no NFC.".into()))
     }
 
@@ -180,8 +182,17 @@ pub fn card() -> State {
 
 /// Waits for a phone and reads its invitation ([`Backend::read`]).
 pub fn read() -> Result<String, ReadError> {
-    backend().read()
+    backend().read(&|| true)
 }
+
+/// Reads as [`read`] does, while `keep` says so.
+pub fn read_while(keep: impl Fn() -> bool) -> Result<String, ReadError> {
+    backend().read(&keep)
+}
+
+/// How often a waiting read asks whether to go on.
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+const POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Ends a read that waits.
 pub fn cancel() {

@@ -14,37 +14,54 @@ Discovery, the transport and the transfer engine do not change.
 | Android | Reader mode (`NfcAdapter.enableReaderMode`, `IsoDep`) | Host card emulation (`HostApduService`) |
 | iOS | Core NFC (`NFCTagReaderSession`, `NFCISO7816Tag`) | No: iOS gives apps no card emulation (outside the EEA's payment-style entitlement) |
 
-| Pair | Tap | Files can go |
+| Pair | Sending | Steps for the sender |
 |---|---|---|
-| Android ⇄ Android | Either one reads | Both ways |
-| iPhone reads Android | The iPhone reads | Both ways |
-| iPhone ⇄ iPhone | No | Scan the QR code |
+| Android → Android | The sender reads by itself | Send › files › touch |
+| iPhone → Android | The iPhone reads | Send › files › *Tap an Android phone* › touch |
+| Android → iPhone | The iPhone reads a sender's invitation | Android: Send › files › *Sending to an iPhone?*; iPhone: Receive › *Tap phones* › touch |
+| iPhone ⇄ iPhone | No tap | Scan the QR code |
 
 Which phone reads does not decide which way the files go. The invitation
-decides:
+does, and it also names the device: its peer ID, name and addresses. So
+nothing else is chosen.
 
-- **Android shows Receive**: an iPhone (or another Android phone) taps
-  *Tap phones* on Send's code page, reads the invitation, and sends what
-  it chose. This is the same as scanning Receive's QR code.
-- **Android shows a sender's invitation** (Send › *Show an invitation*,
-  ADR-011 phase 5): the other phone taps *Tap phones* on Receive's *Take
-  from their QR* and takes the files.
+- **Sending**: Send › choose files › touch phones. The other phone only
+  needs DexDrop open. What was chosen goes to it at once, with no device
+  list. An Android phone reads by itself while Send shows files. An iPhone
+  presses *Tap an Android phone*: iOS reads only when asked, and shows its
+  own sheet.
+- **An Android phone sending to an iPhone** (the iPhone cannot be read):
+  Send › choose files › *Sending to an iPhone?*. That shows a sender's
+  invitation (ADR-011 phase 5) and shares it. The iPhone presses *Tap
+  phones* on Receive's *Take from their QR* and takes the files.
 
-## In the app
+The receiver confirms, as with any first transfer from a device: the
+request sheet and the same verification number on both screens. Trusted
+devices skip the request.
 
-- **Shared while shown** (`app/src/pages/tap.rs`, `share_line`): Receive's
-  code card and the sender's invitation page share their invitation while
-  they are on screen, and say so: *Or hold the other phone to the back of
-  this one*. Leaving the page shares nothing again. Where NFC is switched
-  off, the line says so and offers *NFC settings*. iPhones and computers
-  show nothing.
-- **Tap phones** (`read_button`) sits beside *Scan QR* where the device
-  reads NFC. What it reads goes where a scanned code goes. On Android the
-  app shows a sheet while it waits (*Hold the phones together*, Cancel;
-  back cancels too). iOS shows its own sheet. A phone moved away before
-  the invitation was read is waited for again. A phone that shares nothing
-  gets *The other phone is not sharing an invitation. Open Receive on it,
-  then tap again.* NFC switched off asks to open the settings.
+## In the app (`app/src/pages/tap.rs`)
+
+- **Readable while in front** (`keep_sharing`, from the shell): an Android
+  phone with DexDrop in front shares an invitation to send to it, on every
+  page except Send with files chosen (it reads there).
+  - It asks the engine for one when there is none: Receive closed its own,
+    one was used, or one is about to expire (replaced 30 s before).
+  - While Send › *Sending to an iPhone?* shows a sender's invitation, it
+    shares that one instead (`offer`).
+  - In the background it shares nothing.
+  - Receive says so in a line (*Or hold the other phone to the back of
+    this one*). Where NFC is off, Receive and Send offer *NFC settings*.
+- **Tap to send** (`send_tap`, Send with files chosen):
+  - On Android it reads while the page is in front. The read is asked
+    about once a second whether to go on (`dexdrop_nfc::read_while`), so
+    reader mode ends within a second of leaving the page.
+  - An iPhone has its one button.
+  - A phone that shares nothing gets *The other phone is not sharing an
+    invitation…*. A phone that is itself sending gets told to open DexDrop
+    on it.
+- **Tap phones on Receive** (`read_button`): reads a sender's invitation
+  and takes its files. On Android the app shows a sheet while it waits
+  (*Hold the phones together*, Cancel, back).
 
 ## The exchange
 
@@ -71,7 +88,8 @@ place (`cargo test -p dexdrop-core nfc`).
 ## The platforms (`crates/dexdrop-nfc`)
 
 Behind `dexdrop_nfc::Backend`: `reader()`, `card()` (`Unavailable`, `Off`,
-`Ready`), `read()` (blocks, at most 60 s), `cancel()`, `share()`,
+`Ready`), `read(keep)` (blocks, at most 60 s, while `keep()` says so),
+`cancel()`, `share()`,
 `open_settings()`, `system_sheet()`. `set_backend` swaps in a test's fake.
 Elsewhere (computers, simulators, headless) there is no NFC and nothing
 shows.
@@ -125,8 +143,11 @@ NFC.
 
 ## Security
 
-A phone shares only while Receive or a shown invitation is on screen, and
-only while it is unlocked. Otherwise every command answers "not found". A
+An Android phone is readable only while DexDrop is in front (not in the
+background, not while it reads) and the phone is unlocked. Otherwise every
+command answers "not found". Being read is never enough on its own: the
+sender still connects over TLS with the invitation's single-use token, and
+the receiver accepts the request (or has trusted the sender before). A
 read invitation is what a photographed QR code is: single-use, valid for
 10 minutes, the receiver's peer ID pinned by the sender, and the same
 verification number on both screens. NFC adds no credential that the QR
@@ -139,13 +160,18 @@ code does not already carry.
   sharing nothing; a payload changed while it was read; a phone moved
   away; another version; malformed headers.
 - `cargo test -p dexdrop-nfc`: the bridge's answers; no NFC on computers.
-- `cargo test -p dexdrop-app --test nfc`: on an Android-sized screen, a fake
-  backend whose card and reader speak the real exchange:
-  - Nothing shows without NFC.
-  - Receive shares the invitation it shows, and nothing after it closes.
-  - NFC off offers the settings.
-  - *Tap phones* waits in its sheet, and Cancel ends the wait.
-  - A phone read sends what was chosen at once.
+- `cargo test -p dexdrop-app --test nfc`: a fake backend whose card and
+  reader speak the real exchange, on an Android phone and an iPhone:
+  - Nothing shows or is shared without NFC.
+  - Android shares an invitation on Home, nothing in the background, again
+    in front, and a new one after Receive closes its own.
+  - Send with a file reads by itself and shares nothing meanwhile.
+    *Sending to an iPhone?* shares a sender's invitation.
+  - Touching another phone, an engine in the test, sends with no device to
+    choose. It accepts, and the file arrives byte-identical.
+  - Receive's *Tap phones* waits in its sheet, and Cancel ends the wait.
+  - On an iPhone nothing is shared, and *Tap an Android phone* sends to
+    the phone read.
   - Pictures go to `target/shots/nfc`.
 - Type-checks for the phones from any host:
   `cargo clippy -p dexdrop-nfc --target aarch64-linux-android` and
@@ -156,8 +182,9 @@ code does not already carry.
 Before calling it done, try these on phones, in both orientations of the
 tap:
 
-1. Two Android phones, each way.
-2. An iPhone reading an Android phone on Receive (the iPhone sends).
-3. An iPhone reading an Android sender's invitation (the iPhone receives).
+1. Two Android phones, each way, the receiver on Home and on another tab.
+2. An iPhone sending to an Android phone (Tap an Android phone).
+3. An Android phone sending to an iPhone (Sending to an iPhone?, then
+   Receive › Tap phones on the iPhone).
 4. Android with NFC off.
 5. A phone without HCE.

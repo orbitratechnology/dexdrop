@@ -31,7 +31,7 @@ use objc2_core_nfc::{
 };
 use objc2_foundation::{NSArray, NSData, NSError, NSString};
 
-use crate::{Backend, READ_TIMEOUT, ReadError, State};
+use crate::{Backend, POLL, READ_TIMEOUT, ReadError, State};
 
 /// How long one command may take before the phone counts as gone.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -235,12 +235,26 @@ impl IosNfc {
         }
     }
 
-    fn wait(&self, events: &mpsc::Receiver<Event>) -> Result<String, ReadError> {
+    fn wait(
+        &self,
+        events: &mpsc::Receiver<Event>,
+        keep: &dyn Fn() -> bool,
+    ) -> Result<String, ReadError> {
         let deadline = Instant::now() + READ_TIMEOUT + Duration::from_secs(5);
         loop {
+            if !keep() {
+                return Err(ReadError::Cancelled);
+            }
             let left = deadline.saturating_duration_since(Instant::now());
-            let Ok(event) = events.recv_timeout(left) else {
+            if left.is_zero() {
                 return Err(ReadError::TimedOut);
+            }
+            let event = match events.recv_timeout(left.min(POLL)) {
+                Ok(event) => event,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(ReadError::Unavailable("Core NFC stopped.".into()));
+                }
             };
             match event {
                 Event::Tag(tag) => {
@@ -295,7 +309,7 @@ impl Backend for IosNfc {
         true
     }
 
-    fn read(&self) -> Result<String, ReadError> {
+    fn read(&self, keep: &dyn Fn() -> bool) -> Result<String, ReadError> {
         if self.reader() != State::Ready {
             return Err(ReadError::Unavailable(
                 "this iPhone cannot read NFC.".into(),
@@ -338,7 +352,7 @@ impl Backend for IosNfc {
                 _delegate: delegate,
             }));
         }
-        let read = self.wait(&rx);
+        let read = self.wait(&rx, keep);
         match &read {
             Ok(_) => {
                 self.message("Invitation read.");

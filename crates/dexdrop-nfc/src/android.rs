@@ -8,7 +8,10 @@
 //! through `FindClass`). The Java VM and the application's `Context` come
 //! from `ndk-context`, which NSH sets before the app's code runs.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Instant;
 
 use dexdrop_core::nfc::{self, Card, NfcError, Transceive};
@@ -17,7 +20,7 @@ use jni::{
     objects::{GlobalRef, JObject, JString, JValue},
 };
 
-use crate::{Backend, READ_TIMEOUT, ReadError, State, answer, state};
+use crate::{Backend, POLL, READ_TIMEOUT, ReadError, State, answer, state};
 
 const CLASS: &str = "dev.dexdrop.nfc.NfcBridge";
 
@@ -140,17 +143,23 @@ impl Transceive for Tag {
 struct AndroidNfc {
     /// One read at a time.
     reading: Mutex<()>,
+    /// Bumped by each cancel: a read started before it stops.
+    cancels: AtomicU64,
 }
 
 impl AndroidNfc {
-    fn wait(&self) -> Result<String, ReadError> {
+    fn wait(&self, keep: &dyn Fn() -> bool, epoch: u64) -> Result<String, ReadError> {
         let deadline = Instant::now() + READ_TIMEOUT;
         loop {
+            if !keep() || self.cancels.load(Ordering::Acquire) != epoch {
+                return Err(ReadError::Cancelled);
+            }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(ReadError::TimedOut);
             }
-            let found = call("awaitTag", &[&left.as_millis().to_string()])
+            let slice = left.min(POLL);
+            let found = call("awaitTag", &[&slice.as_millis().to_string()])
                 .map_err(ReadError::Unavailable)?;
             match found.split('\n').next().unwrap_or_default() {
                 "ok" => match nfc::read_text(&mut Tag) {
@@ -160,7 +169,8 @@ impl AndroidNfc {
                     Err(err) => return Err(ReadError::Failed(err)),
                 },
                 "cancelled" => return Err(ReadError::Cancelled),
-                "timeout" => return Err(ReadError::TimedOut),
+                // A slice over: ask whether to go on.
+                "timeout" => {}
                 // Not an ISO-DEP tag (a transit card, a sticker): wait on.
                 _ => log::info!("nfc: {found}"),
             }
@@ -177,7 +187,8 @@ impl Backend for AndroidNfc {
         call("cardState", &[]).map_or(State::Unavailable, |s| state(&s))
     }
 
-    fn read(&self) -> Result<String, ReadError> {
+    fn read(&self, keep: &dyn Fn() -> bool) -> Result<String, ReadError> {
+        let epoch = self.cancels.load(Ordering::Acquire);
         let _one = self.reading.lock().unwrap_or_else(|e| e.into_inner());
         match answer(call("startReading", &[])) {
             Ok(_) => {}
@@ -190,7 +201,7 @@ impl Backend for AndroidNfc {
             }
             Err(why) => return Err(ReadError::Unavailable(why)),
         }
-        let read = self.wait();
+        let read = self.wait(keep, epoch);
         if let Err(err) = call("stopReading", &[]) {
             log::warn!("nfc: {err}");
         }
@@ -198,6 +209,7 @@ impl Backend for AndroidNfc {
     }
 
     fn cancel(&self) {
+        self.cancels.fetch_add(1, Ordering::AcqRel);
         if let Err(err) = call("cancel", &[]) {
             log::warn!("nfc: {err}");
         }

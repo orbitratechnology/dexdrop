@@ -941,9 +941,26 @@ Status: accepted. Built and tested headless; not yet tried on phones
   its iOS `Info.plist` keys reach the packages through
   `[package.metadata.nsh]`. The Core NFC entitlement is added for device
   packages only, as the Hotspot one is.
-- **Shared only while shown.** A phone shares while Receive or a shown
-  invitation is on screen and the phone is unlocked. Otherwise every
-  command answers "not found".
+- **Send › files › touch: no device to choose.** The invitation read names
+  the device, so the files go to it at once (`Target::Invitation`). An
+  Android phone reads by itself while Send shows files chosen. An iPhone
+  has one button, because iOS starts a reader session only when asked and
+  shows its own sheet.
+- **Readable whenever DexDrop is in front (Android).** The receiver does
+  not open Receive: on any page but Send with files (where it reads), the
+  phone shares an invitation to send to it. The app asks the engine for a
+  new one when it is used, closed or 30 s from expiring, and shares
+  nothing in the background or while reading. One phone cannot be read
+  and read at once (reader mode turns card emulation off), so Send reads
+  and every other page is read. The request sheet and verification
+  number still guard the receiver.
+- **Android to iPhone.** An iPhone cannot be read, so the Android phone
+  shows a sender's invitation (*Sending to an iPhone?*, ADR-011 phase 5)
+  and shares it, and the iPhone takes it on Receive with *Tap phones*.
+- **Reads stop with their page.** A read is asked about once a second
+  whether to go on (`dexdrop_nfc::read_while`), so a cancel that races its
+  start cannot leave reader mode on, which would also keep the phone from
+  being read.
 - **Reader mode needs the activity in front.** The bridge follows
   activities from the app's start. It seeds the first one from NSH
   0.7.2's internal `Permissions.front()` by reflection, until NSH offers
@@ -956,5 +973,9 @@ Status: accepted. Built and tested headless; not yet tried on phones
 - *Opening DexDrop by tapping* (an NDEF record or an Android Beam-style
   launch): the app must be open on both phones. That keeps the card from
   answering while the user is elsewhere.
+- *Being read and reading at once on one Android phone* (switching reader
+  mode on and off in turns): unreliable timing, and two phones on Send
+  would still miss each other half the time. Send reads; every other page
+  is read.
 - *Desktops' NFC readers* (PC/SC): rare on computers, and a computer can
   always show or scan the QR code.

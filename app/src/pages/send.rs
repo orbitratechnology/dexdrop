@@ -591,6 +591,8 @@ pub fn page() -> impl IntoElement {
                 // starts; phones keep them at the foot (`dock`).
                 .child(when(move || !phone, kinds))
                 .child(when(move || busy().is_some(), move || loading_card(busy)))
+                // Phones: touch the other phone and the files go to it.
+                .child(when(has, super::tap::send_tap))
                 .child(when(has, selected))
                 .child(when(
                     move || phone && !has() && busy().is_none(),
@@ -1958,8 +1960,6 @@ pub fn code_page() -> impl IntoElement {
                                 .on_press(move || scan_qr(enter))
                         },
                     ))
-                    // The other phone's invitation, read by tapping (NFC).
-                    .child(super::tap::read_button("tap-read", enter))
                     .child(
                         ui::icon_btn(Icon::Qr, "QR picture", Variant::Secondary)
                             .on_press(move || read_qr_picture(enter)),

@@ -137,7 +137,8 @@ remaining check.
 | Text page: Add to send | Back to Send, the text's file row appears with the selection | Instant |
 | Device list: send progress | `ui::progress` fill eases `base` | Instant |
 | Sent / waiting | Glyph changes color (`soft_glyph`) | Instant |
-| Tap phones (Android): waiting for the other phone | `ui::sheet` slides up while the scrim fades; the radar pings round the NFC mark; Cancel and back slide it down. iOS shows its own sheet | Appears at once; still circles |
+| Files chosen (phones that read NFC) | *Tap to send* sits above the selection, still: Android reads while it shows, with no motion of its own; a phone read sends at once, and the page gives way to the transfer as Send does | — |
+| *Tap an Android phone* (iPhone) | iOS's own sheet | Platform's |
 
 ### The browser's page
 
@@ -191,6 +192,7 @@ remaining check.
 | Code refreshes | Text changes in place (a value); a keypad mark above says it is typed on the other device, and a QR mark heads *Take from their QR* | — |
 | Copy invitation: press | Scale 0.97 | — |
 | Direct link: off → starting → on (or why not) | The row's content swaps in place; a spinner while it starts | The spinner stays still |
+| Take from their QR: Tap phones (Android) | `ui::sheet` slides up while the scrim fades; the radar pings round the NFC mark; Cancel and back slide it down. iOS shows its own sheet | Appears at once; still circles |
 | Shared by tapping (Android): on, or NFC off | The line (NFC mark and words) or *NFC settings* swaps in place when the app comes back from the system's settings | — |
 
 ### Incoming request (sheet)

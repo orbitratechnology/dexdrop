@@ -210,9 +210,7 @@ fn code_card() -> impl IntoElement {
         // Before the QR code, which it then explains, and above the fold.
         .child(direct_link())
         // A phone held to this one reads the invitation (Android).
-        .child(super::tap::share_line(move || {
-            invitation().map(|inv| inv.text)
-        }))
+        .child(super::tap::share_line())
         .child(dynamic(move || {
             invitation().map(|inv| {
                 // The link first: on a short phone the QR code may need a
