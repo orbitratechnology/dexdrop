@@ -102,8 +102,7 @@ fn a_transfer_finishes_after_the_screen_closes() {
     app.press("text:Use a code").unwrap();
     app.wait_for_within("label:Code or invitation", Duration::from_secs(5))
         .unwrap();
-    // Pasted, as invitations are (typed, its first eight characters would
-    // read as a code).
+    // Pasted, as invitations usually are.
     app.set_clipboard(Some(invitation.clone()));
     app.press("text:Paste").unwrap();
     app.wait_for_gone("label:Code or invitation", Duration::from_secs(10))

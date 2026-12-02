@@ -1905,16 +1905,30 @@ pub fn code_page() -> impl IntoElement {
     // A whole code typed, an invitation pasted or scanned: it goes at once,
     // with no Send to press (once per value, so editing it does not resend).
     let tried = signal(String::new());
+    let go = move |value: &str, ready: bool| {
+        if ready && tried.get_untracked() != value {
+            tried.set(value.to_owned());
+            submit();
+        }
+    };
+    // Pasted, scanned or read by tapping: it arrives whole, and goes (an
+    // invitation that does not read says why).
     let enter = move |value: String| {
         entry.set(value.clone());
         let value = value.trim();
         let ready = sender_invitation(value).is_some()
             || dexdrop_core::invitation::is_invitation(value)
             || dexdrop_core::invitation::normalize_code(value).is_some();
-        if ready && tried.get_untracked() != value {
-            tried.set(value.to_owned());
-            submit();
-        }
+        go(value, ready);
+    };
+    // Typed: a code once it has its eight characters, an invitation once
+    // it reads whole (typed by hand, its start already looks like one).
+    let typed = move |value: String| {
+        entry.set(value.clone());
+        let value = value.trim();
+        let ready = dexdrop_core::invitation::Invitation::decode(value, unix_now()).is_ok()
+            || dexdrop_core::invitation::normalize_code(value).is_some();
+        go(value, ready);
     };
     body(
         view()
@@ -1924,7 +1938,7 @@ pub fn code_page() -> impl IntoElement {
             .child(
                 ui::field("Code or invitation", ui::FieldSize::Large)
                     .value(move || entry.get())
-                    .on_change(move |v: &str| enter(v.to_owned()))
+                    .on_change(move |v: &str| typed(v.to_owned()))
                     .on_submit(move |_: &str| submit())
                     .placeholder("K7P2-QX9M")
                     .auto_capitalize(AutoCapitalize::Characters)

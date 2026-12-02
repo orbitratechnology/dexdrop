@@ -261,8 +261,16 @@ pub fn normalize_code(input: &str) -> Option<String> {
             c => c,
         })
         .collect();
-    (code.len() == CODE_LEN && code.bytes().all(|b| CODE_ALPHABET.contains(&b))).then_some(code)
+    (code.len() == CODE_LEN
+        && code.bytes().all(|b| CODE_ALPHABET.contains(&b))
+        && !code.starts_with(INVITATION_START))
+    .then_some(code)
 }
+
+/// What an invitation's `DEXDROP1:` reads as once normalized like a code:
+/// no code starts with it, so an invitation typed by hand is never taken
+/// for a code at its eighth character.
+const INVITATION_START: &str = "DEXDR0P";
 
 /// A code shown with a separator: `K7P2-QX9M`.
 pub fn display_code(code: &str) -> String {
@@ -275,10 +283,16 @@ pub fn display_code(code: &str) -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn new_code() -> String {
-    random_bytes::<CODE_LEN>()
-        .iter()
-        .map(|b| CODE_ALPHABET[(b & 31) as usize] as char)
-        .collect()
+    loop {
+        let code: String = random_bytes::<CODE_LEN>()
+            .iter()
+            .map(|b| CODE_ALPHABET[(b & 31) as usize] as char)
+            .collect();
+        // Never one an invitation's start would read as (one in 2^35).
+        if !code.starts_with(INVITATION_START) {
+            return code;
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -867,5 +881,9 @@ mod tests {
         assert_eq!(normalize_code("il11-2345").as_deref(), Some("11112345"));
         assert_eq!(normalize_code("short"), None);
         assert_eq!(normalize_code("ABCDEFGU"), None);
+        // An invitation typed by hand, at its eighth character: not a code.
+        assert_eq!(normalize_code("DEXDROP1"), None);
+        assert_eq!(normalize_code("dexdrop1"), None);
+        assert_eq!(normalize_code("DEXD-ROP1"), None);
     }
 }

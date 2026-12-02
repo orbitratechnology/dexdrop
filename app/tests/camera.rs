@@ -120,3 +120,38 @@ fn a_whole_code_typed_sends_at_once() {
     app.wait_for_gone("label:Code or invitation", Duration::from_secs(10))
         .unwrap();
 }
+
+/// An invitation typed by hand (or by a keyboard's dictation) goes to its
+/// device once it is whole: its `DEXDROP1` start, eight characters a code
+/// could have, is never taken for a code.
+#[test]
+fn an_invitation_typed_by_hand_is_not_a_code() {
+    use dexdrop_core::{PeerId, invitation::Invitation};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = code_page(&dir);
+    let invitation = Invitation {
+        peer_id: PeerId([3; 32]),
+        name: "Pixel".into(),
+        addrs: vec!["127.0.0.1:9".parse().unwrap()],
+        token: [5; 16],
+        expires: u64::MAX / 2,
+        remote: None,
+        direct: None,
+        for_browser: false,
+    }
+    .encode();
+    app.type_text("label:Code or invitation", &invitation[..8])
+        .unwrap();
+    app.settle();
+    assert!(
+        app.screen().matches("label:Code or invitation").unwrap(),
+        "DEXDROP1 was sent as a code"
+    );
+    app.type_text("label:Code or invitation", &invitation[8..])
+        .unwrap();
+    app.wait_for_gone("label:Code or invitation", Duration::from_secs(10))
+        .unwrap();
+    app.wait_for_within("Pixel", Duration::from_secs(5))
+        .unwrap();
+    assert!(!app.shows("Device with code"), "sent to a code");
+}
