@@ -117,7 +117,10 @@ pub fn open(path: PathBuf) {
         let opened = open_path(path);
         spawn(async move {
             if let Err(err) = opened.await {
-                toast(NoticeKind::Error, format!("Could not open it: {err}"));
+                toast(
+                    NoticeKind::Error,
+                    crate::errors::failed("Could not open it", err),
+                );
             }
         });
     } else {

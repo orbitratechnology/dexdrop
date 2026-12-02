@@ -30,16 +30,30 @@ public final class ApduService extends HostApduService {
         table = shared;
     }
 
+    /**
+     * On the main thread, as Android calls it: a lookup in a table made
+     * beforehand, so it answers at once and never blocks. Never throws: a
+     * reader gets "not found" for anything it cannot answer.
+     */
     @Override
     public byte[] processCommandApdu(byte[] apdu, Bundle extras) {
-        Map<String, byte[]> shared = table;
-        if (shared == null || apdu == null) {
+        try {
+            Map<String, byte[]> shared = table;
+            if (shared == null || apdu == null || apdu.length < 4) {
+                return NOT_FOUND;
+            }
+            byte[] response = shared.get(NfcBridge.hex(withoutLe(apdu)));
+            return response != null ? response : NOT_FOUND;
+        } catch (Throwable e) {
             return NOT_FOUND;
         }
-        byte[] response = shared.get(NfcBridge.hex(withoutLe(apdu)));
-        return response != null ? response : NOT_FOUND;
     }
 
+    /**
+     * The reader moved away ({@code DEACTIVATION_LINK_LOSS}) or selected
+     * another application ({@code DEACTIVATION_DESELECTED}). Nothing to end:
+     * each command is answered on its own, and the reader reads again.
+     */
     @Override
     public void onDeactivated(int reason) {}
 

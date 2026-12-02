@@ -1,5 +1,12 @@
 {
   "skills": {
+    "core-nfc": {
+      "commit": "8d90fd121a263355a4fb44fd082af1416a5c1c2a",
+      "computedHash": "00dd0cfafcd580bdf99043c778ae95aecc9ec9d105ea74546d947d61276666e1",
+      "skillPath": "skills/core-nfc/SKILL.md",
+      "source": "dpearson2699/swift-ios-skills",
+      "sourceType": "github"
+    },
     "nsh": {
       "commit": "6ee7592df6590de79c0d2e52d799d462d440fe48",
       "computedHash": "465bcdce9ddc6e3759ca16927b4816968c3ecf1671ee11cd01a97a5d696e8006",

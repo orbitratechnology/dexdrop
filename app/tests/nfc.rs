@@ -13,6 +13,13 @@
 //! - An iPhone sends with one button (iOS shows its own sheet).
 //! - Receive's *Tap phones* (taking a sender's files) waits in a sheet on
 //!   Android that Cancel closes.
+//! - What goes wrong says so in plain words, for where it happened, and
+//!   the files stay chosen: a phone that shares nothing, one that is
+//!   sending too, an invitation that expired. A read that could not go on
+//!   lets the phone be read meanwhile and starts again by itself.
+//! - NFC switched off and on while DexDrop stays in front (quick settings)
+//!   swaps *NFC settings* in and out at once.
+//! - On an iPhone the words are Apple's: "hold near", "scan".
 
 #[path = "common/shot.rs"]
 mod shot;
@@ -30,7 +37,7 @@ use dexdrop_core::{
     nfc::{Card, NfcError, Transceive},
 };
 use dexdrop_net::{Command, Event, TransferState};
-use dexdrop_nfc::{Backend, ReadError, State};
+use dexdrop_nfc::{Backend, ReadError, State, Unavailable};
 use nsh_core::{
     geometry::size,
     platform::{Lifecycle, Os},
@@ -43,8 +50,16 @@ use nsh_testing::Headless;
 struct Inner {
     /// An iPhone: reads with iOS's sheet, is never read.
     iphone: bool,
+    /// NFC switched off (Android).
+    off: bool,
+    /// Bumped whenever `off` changes, for `wait_for_change`.
+    switches: u64,
     /// The card of the phone held to this one, read once.
     phone: Option<String>,
+    /// A phone held to this one that shares nothing, read once.
+    silent_phone: bool,
+    /// What the next read answers at once.
+    fail_next: Option<ReadError>,
     cancelled: bool,
     shared: Option<String>,
     settings_opened: bool,
@@ -66,6 +81,15 @@ impl Transceive for Phone {
     }
 }
 
+/// A phone sharing nothing: Android's card with no table ("not found").
+struct Silent;
+
+impl Transceive for Silent {
+    fn transceive(&mut self, _: &[u8]) -> Result<Vec<u8>, NfcError> {
+        Ok(dexdrop_core::nfc::SW_NOT_FOUND.to_vec())
+    }
+}
+
 impl Fake {
     fn set(&self, f: impl FnOnce(&mut Inner)) {
         f(&mut self.inner.lock().unwrap());
@@ -79,14 +103,18 @@ impl Fake {
 
 impl Backend for Fake {
     fn reader(&self) -> State {
-        State::Ready
+        if self.get(|i| i.off && !i.iphone) {
+            State::Off
+        } else {
+            State::Ready
+        }
     }
 
     fn card(&self) -> State {
-        if self.get(|i| i.iphone) {
-            State::Unavailable
-        } else {
-            State::Ready
+        match self.get(|i| (i.iphone, i.off)) {
+            (true, _) => State::Unavailable,
+            (false, true) => State::Off,
+            (false, false) => State::Ready,
         }
     }
 
@@ -101,9 +129,18 @@ impl Backend for Fake {
             if inner.cancelled || !keep() {
                 return Err(ReadError::Cancelled);
             }
+            if let Some(err) = inner.fail_next.take() {
+                return Err(err);
+            }
+            if inner.off {
+                return Err(ReadError::Off);
+            }
             if let Some(text) = inner.phone.take() {
                 let card = Card::new(text.as_bytes()).unwrap();
                 return dexdrop_core::nfc::read_text(&mut Phone(card)).map_err(ReadError::Failed);
+            }
+            if std::mem::take(&mut inner.silent_phone) {
+                return dexdrop_core::nfc::read_text(&mut Silent).map_err(ReadError::Failed);
             }
             inner = self
                 .changed
@@ -123,8 +160,33 @@ impl Backend for Fake {
         Ok(())
     }
 
-    fn open_settings(&self) {
+    fn open_settings(&self) -> Result<(), dexdrop_nfc::NoSettings> {
         self.set(|i| i.settings_opened = true);
+        Ok(())
+    }
+
+    fn wait_for_change(&self, timeout: Duration) -> Option<bool> {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut inner = self.inner.lock().unwrap();
+        let seen = inner.switches;
+        while inner.switches == seen {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Some(false);
+            }
+            inner = self.changed.wait_timeout(inner, left).unwrap().0;
+        }
+        Some(true)
+    }
+}
+
+impl Fake {
+    /// NFC switched on or off outside the app (quick settings).
+    fn switch(&self, off: bool) {
+        self.set(|i| {
+            i.off = off;
+            i.switches += 1;
+        });
     }
 }
 
@@ -217,6 +279,41 @@ fn until(app: &mut Headless, fake: &Fake, what: &str, f: impl Fn(&Inner) -> bool
     panic!("the fake never said: {what}");
 }
 
+/// Waits (at most 10 s) until some text on screen says `part`.
+fn says(app: &mut Headless, part: &str) {
+    for _ in 0..200 {
+        if app.screen().texts().iter().any(|t| t.contains(part)) {
+            return;
+        }
+        let _ = app.wait_for_within("id:never-shown", Duration::from_millis(50));
+    }
+    panic!("never said {part:?}: {:?}", app.screen().texts());
+}
+
+/// Nothing on screen reads like an error from the platform.
+fn nothing_technical(app: &Headless) {
+    for text in app.screen().texts() {
+        for word in ["Exception", "NSError", "os error", "panicked", "::", "0x"] {
+            assert!(!text.contains(word), "technical words on screen: {text}");
+        }
+    }
+}
+
+/// A sender's invitation from another phone, valid for ten minutes.
+fn senders_invitation() -> String {
+    Invitation {
+        peer_id: dexdrop_core::identity::PeerId([3; 32]),
+        name: "Pixel".into(),
+        addrs: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9)],
+        token: [5; 16],
+        expires: dexdrop_core::unix_now() + 600,
+        remote: None,
+        direct: None,
+        for_browser: true,
+    }
+    .encode()
+}
+
 /// What the fake shares, as an invitation.
 fn shared(fake: &Fake) -> Option<Invitation> {
     fake.get(|i| i.shared.clone())
@@ -288,6 +385,46 @@ fn tapping_phones_sends_with_no_device_to_choose() {
         i.shared.is_none()
     });
     camera.shoot(&mut app, &out, "send-tap");
+
+    // A phone that shares nothing, then one that is sending too: each says
+    // what to do on it, worded for Send, and the file stays chosen.
+    fake.set(|i| i.silent_phone = true);
+    says(&mut app, "The other phone isn't ready to receive.");
+    fake.set(|i| i.phone = Some(senders_invitation()));
+    says(&mut app, "That phone is sending, not receiving.");
+    assert!(
+        app.screen().id("id:tap-send").is_ok(),
+        "the file is still chosen"
+    );
+    nothing_technical(&app);
+    app.settle();
+    camera.shoot(&mut app, &out, "send-tap-not-ready");
+
+    // A read that could not go on (the radio restarted): the phone can be
+    // read meanwhile, and reads again by itself a moment later.
+    fake.set(|i| i.fail_next = Some(ReadError::Unavailable(Unavailable::Interrupted)));
+    until(&mut app, &fake, "readable while reading pauses", |i| {
+        i.shared.is_some()
+    });
+    until(&mut app, &fake, "reading again", |i| i.shared.is_none());
+    nothing_technical(&app);
+
+    // NFC switched off from quick settings, DexDrop still in front: the
+    // way to its settings shows at once; switched on, the tap is back.
+    fake.switch(true);
+    app.wait_for_within("id:tap-settings", Duration::from_secs(5))
+        .unwrap();
+    assert!(app.screen().id("id:tap-send").is_err());
+    app.settle();
+    camera.shoot(&mut app, &out, "send-tap-off");
+    app.press("id:tap-settings").unwrap();
+    until(&mut app, &fake, "the settings opened", |i| {
+        i.settings_opened
+    });
+    fake.switch(false);
+    app.wait_for_within("id:tap-send", Duration::from_secs(5))
+        .unwrap();
+    assert!(app.screen().id("id:tap-settings").is_err());
 
     // Sending to an iPhone: this phone shows a sender's invitation and
     // shares it for the iPhone to read on Receive.
@@ -381,6 +518,10 @@ fn tapping_phones_sends_with_no_device_to_choose() {
     choose_a_file(&mut app, &dir);
     app.wait_for_within("id:tap-read", Duration::from_secs(5))
         .unwrap();
+    // Apple's words: hold near and scan, not tap.
+    assert!(app.shows("Hold near to send"));
+    assert!(app.shows("Scan an Android phone"));
+    assert!(!app.shows("Tap to send"));
     assert!(app.screen().id("id:tap-to-iphone").is_err());
     assert_eq!(fake.get(|i| i.shared.clone()), None, "an iPhone shared");
     let (_pixel, _events, _done, theirs) = rt.block_on(other_phone(dir.path()));
@@ -388,5 +529,26 @@ fn tapping_phones_sends_with_no_device_to_choose() {
     app.press("id:tap-read").unwrap();
     app.wait_for_gone("id:tap-send", Duration::from_secs(10))
         .unwrap();
+
+    drop(app);
+
+    // Receive's *Scan their phone* on a phone that offers nothing: worded
+    // for taking files, with no sheet of the app's own (iOS shows one).
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = phone(&dir, Os::Ios);
+    app.press("id:receive").unwrap();
+    app.wait_for_within("id:take-tap", Duration::from_secs(10))
+        .unwrap();
+    assert!(app.shows("Scan their phone"));
+    fake.set(|i| i.silent_phone = true);
+    app.press("id:take-tap").unwrap();
+    says(&mut app, "The other phone isn't offering files.");
+    assert!(
+        app.screen().id("id:tap-waiting").is_err(),
+        "iOS shows its own sheet"
+    );
+    nothing_technical(&app);
+    app.settle();
+    camera.shoot(&mut app, &out, "take-tap-not-offering");
     dexdrop_nfc::set_backend(None);
 }

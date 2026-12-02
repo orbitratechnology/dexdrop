@@ -17,8 +17,8 @@ Discovery, the transport and the transfer engine do not change.
 | Pair | Sending | Steps for the sender |
 |---|---|---|
 | Android → Android | The sender reads by itself | Send › files › touch |
-| iPhone → Android | The iPhone reads | Send › files › *Tap an Android phone* › touch |
-| Android → iPhone | The iPhone reads a sender's invitation | Android: Send › files › *Sending to an iPhone?*; iPhone: Receive › *Tap phones* › touch |
+| iPhone → Android | The iPhone reads | Send › files › *Scan an Android phone* › hold near |
+| Android → iPhone | The iPhone reads a sender's invitation | Android: Send › files › *Sending to an iPhone?*; iPhone: Receive › *Scan their phone* › hold near |
 | iPhone ⇄ iPhone | No tap | Scan the QR code |
 
 Which phone reads does not decide which way the files go. The invitation
@@ -28,12 +28,12 @@ nothing else is chosen.
 - **Sending**: Send › choose files › touch phones. The other phone only
   needs DexDrop open. What was chosen goes to it at once, with no device
   list. An Android phone reads by itself while Send shows files. An iPhone
-  presses *Tap an Android phone*: iOS reads only when asked, and shows its
+  presses *Scan an Android phone*: iOS reads only when asked, and shows its
   own sheet.
 - **An Android phone sending to an iPhone** (the iPhone cannot be read):
   Send › choose files › *Sending to an iPhone?*. That shows a sender's
-  invitation (ADR-011 phase 5) and shares it. The iPhone presses *Tap
-  phones* on Receive's *Take from their QR* and takes the files.
+  invitation (ADR-011 phase 5) and shares it. The iPhone presses *Scan
+  their phone* on Receive's *Take from their QR* and takes the files.
 
 The receiver confirms, as with any first transfer from a device: the
 request sheet and the same verification number on both screens. Trusted
@@ -51,17 +51,45 @@ devices skip the request.
   - In the background it shares nothing.
   - Receive says so in a line (*Or hold the other phone to the back of
     this one*). Where NFC is off, Receive and Send offer *NFC settings*.
-- **Tap to send** (`send_tap`, Send with files chosen):
+- **Tap to send** (`send_tap`, Send with files chosen; *Hold near to send*
+  on an iPhone):
   - On Android it reads while the page is in front. The read is asked
     about once a second whether to go on (`dexdrop_nfc::read_while`), so
     reader mode ends within a second of leaving the page.
+  - The invitation read is checked before anything is sent
+    (`usable`): one that expired, was used, belongs to a phone that is
+    itself sending, or isn't DexDrop's gets its own sentence, the files
+    stay chosen, and Android goes on reading.
+  - When reading pauses (NFC switched off, another app took the reader, a
+    failure), the phone is readable again meanwhile and reading starts
+    again after 3 s (`RETRY_AFTER`).
   - An iPhone has its one button.
-  - A phone that shares nothing gets *The other phone is not sharing an
-    invitation…*. A phone that is itself sending gets told to open DexDrop
-    on it.
-- **Tap phones on Receive** (`read_button`): reads a sender's invitation
-  and takes its files. On Android the app shows a sheet while it waits
-  (*Hold the phones together*, Cancel, back).
+- **Tap phones on Receive** (`read_button`; *Scan their phone* on an
+  iPhone): reads a sender's invitation and takes its files. On Android the
+  app shows a sheet while it waits (*Hold the phones together*, Cancel,
+  back).
+- **NFC switched on or off** while DexDrop is open: the bridge's adapter
+  receiver wakes `follow_switches` (`dexdrop_nfc::wait_for_change`), so
+  *NFC settings* appears or goes at once and a waiting read ends. When no
+  settings page opens, a toast says where to switch NFC on.
+
+### What people see when it fails
+
+Every failure is a typed reason (`dexdrop_nfc::ReadError`,
+`Unavailable`, `dexdrop_core::nfc::NfcError`), never the platform's text.
+The platform's detail (a Java exception, an `NFCReaderError`, a JNI
+failure) goes to the log only (`log`: logcat, the unified log, the
+terminal under `nsh run`). The page shows one sentence for the place it
+happened (`say_failed(err, Purpose)`): on Send, *The other phone isn't
+ready to receive…*; on Receive, *The other phone isn't offering files. On
+it, choose files and press “Sending to an iPhone?”…*. A cancelled read
+says nothing, and nothing is said once DexDrop has left the front.
+
+The same rule holds across the app (`app/src/errors.rs`): file and system
+errors become *Could not … . It is no longer there.* and the like
+(`errors::io`), and text from the engine (notices, a transfer's reason) is
+shown only when it is already for people (`errors::plain` keeps its plain
+sentence and drops a detail like `(os error 111)`).
 
 ## The exchange
 
@@ -90,7 +118,8 @@ place (`cargo test -p dexdrop-core nfc`).
 Behind `dexdrop_nfc::Backend`: `reader()`, `card()` (`Unavailable`, `Off`,
 `Ready`), `read(keep)` (blocks, at most 60 s, while `keep()` says so),
 `cancel()`, `share()`,
-`open_settings()`, `system_sheet()`. `set_backend` swaps in a test's fake.
+`open_settings()` (`Err(NoSettings)` when no page opens),
+`wait_for_change(timeout)` (NFC switched on or off), `system_sheet()`. `set_backend` swaps in a test's fake.
 Elsewhere (computers, simulators, headless) there is no NFC and nothing
 shows.
 
@@ -125,6 +154,34 @@ the activity already in front from NSH's runtime by reflection
 NSH's `presenting_activity` should replace that. A read moves reader mode
 to whichever activity comes to the front.
 
+The bridge's lifecycle, as Android's NFC and HCE guides recommend:
+
+- **Reader mode per activity.** Every activity it was enabled for is
+  remembered (weakly), and `stopReading` disables it on all of them, so
+  no activity keeps reader mode after a read.
+- **Preferred service.** While an activity of DexDrop's is resumed,
+  `CardEmulation.setPreferredService` makes DexDrop's card answer before
+  another app's with an AID in category `other`; `unsetPreferredService`
+  runs in `onPause`.
+- **NFC switched on or off.** A receiver for
+  `NfcAdapter.ACTION_ADAPTER_STATE_CHANGED` (not exported on API 33+) ends
+  a waiting read with `off`, wakes `awaitStateChange`, and prefers the card
+  again when NFC returns.
+- **States.** `readerState` also reads the API 35 reader option
+  (`isReaderOptionSupported`/`isReaderOptionEnabled`); `startReading`
+  checks the feature and the state first.
+- **The tag.** The previous tag is closed before a new one connects, a
+  failed connect closes the new one, a transceive has 2 s, and a null
+  response counts as lost.
+- **Nothing escapes.** Every bridge method catches `Throwable` and answers
+  in a word (`error\noff`, `error\nno-activity`); `ApduService` answers
+  "not found" on any failure or a command shorter than 4 bytes, so its
+  main-thread `processCommandApdu` never throws or blocks. `android.rs`
+  clears a pending Java exception after every call.
+- **Settings.** `openSettings` tries the NFC settings, then the wireless
+  settings, then Settings, from the activity in front; if none opens the
+  app shows where to look instead.
+
 **iOS.** `src/ios.rs` uses `objc2-core-nfc`: an `NFCTagReaderSession`
 (ISO 14443) on a dispatch queue of its own. The exchange runs on the
 calling thread, and each command is sent on the session's queue, so
@@ -133,6 +190,23 @@ adds `NFCReaderUsageDescription` and
 `com.apple.developer.nfc.readersession.iso7816.select-identifiers` =
 `[F0444558445250]`. iOS selects the AID itself when the Android card
 answers, then the reader selects it again and reads.
+
+Following Core NFC's guides and Apple's NFC guidelines:
+
+- **One session at a time**, made fresh for each read (a session is never
+  reused); a cancel ends the current one and any read started before it.
+- **The sheet's words** (`mod say`) are full sentences that say *hold
+  near* and *scan*, never NFC, tag or tap: *Hold the top of your iPhone
+  near the back of the other phone.*, *Keep the phones together while the
+  invitation is read.*, *Invitation read.*
+- **Polling restarts** (after 500 ms, as Apple's sample does) when several
+  phones are near, when what was found isn't a phone, when connecting
+  fails, or when the phone moved away mid-read; the sheet says what to do.
+- **Errors by code**: 200 (cancelled) says nothing; 201 (timed out) is
+  *TimedOut*; 203 (system busy) is *Busy*; 2, 7 and 8 (not allowed,
+  such as a package without the entitlement) are *NotAllowed*; 1
+  (unsupported) is *NoHardware*; the rest, 202 (ended unexpectedly)
+  among them, *Interrupted*. Each is logged with iOS's text.
 
 Device packages also need the entitlement
 `com.apple.developer.nfc.readersession.formats` = `["TAG"]`, and an App ID
@@ -170,8 +244,17 @@ code does not already carry.
   - Touching another phone, an engine in the test, sends with no device to
     choose. It accepts, and the file arrives byte-identical.
   - Receive's *Tap phones* waits in its sheet, and Cancel ends the wait.
-  - On an iPhone nothing is shared, and *Tap an Android phone* sends to
-    the phone read.
+  - On an iPhone nothing is shared, the labels say *Hold near to send* and
+    *Scan an Android phone*, and it sends to the phone read.
+  - A phone sharing nothing, and then a phone that is itself sending:
+    each gets its sentence, the file stays chosen, reading goes on, and no
+    page shows technical text.
+  - A read that is interrupted: the phone is readable meanwhile and
+    reading starts again.
+  - NFC switched off and on while Send is in front: *NFC settings*
+    appears, opens settings, and *Tap to send* returns.
+  - An iPhone's *Scan their phone* on a phone offering nothing says *isn't
+    offering files*.
   - Pictures go to `target/shots/nfc`.
 - Type-checks for the phones from any host:
   `cargo clippy -p dexdrop-nfc --target aarch64-linux-android` and
@@ -183,8 +266,10 @@ Before calling it done, try these on phones, in both orientations of the
 tap:
 
 1. Two Android phones, each way, the receiver on Home and on another tab.
-2. An iPhone sending to an Android phone (Tap an Android phone).
+2. An iPhone sending to an Android phone (Scan an Android phone).
 3. An Android phone sending to an iPhone (Sending to an iPhone?, then
-   Receive › Tap phones on the iPhone).
-4. Android with NFC off.
+   Receive › Scan their phone on the iPhone).
+4. Android with NFC off, and switched off and on while DexDrop is open.
 5. A phone without HCE.
+6. Another app with a card in category `other` installed: DexDrop's card
+   should still answer while DexDrop is in front (preferred service).

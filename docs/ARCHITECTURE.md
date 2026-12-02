@@ -1031,6 +1031,19 @@ Status: accepted. Built and tested headless; not yet tried on phones
   activities from the app's start. It seeds the first one from NSH
   0.7.2's internal `Permissions.front()` by reflection, until NSH offers
   `presenting_activity` to Rust.
+- **Android's lifecycle as its guides have it.** DexDrop's card is the
+  preferred service while an activity of DexDrop's is resumed
+  (`setPreferredService`, unset in `onPause`), so another app's card in
+  category `other` cannot answer first. NFC being switched on or off
+  (`ACTION_ADAPTER_STATE_CHANGED`) ends a waiting read and updates the
+  pages at once. Reader mode is remembered per activity and turned off on
+  every one it was turned on for.
+- **Failures are typed and said in plain words.** The platforms' text (a
+  Java exception, an `NFCReaderError`) is logged and mapped to a reason
+  (`ReadError`, `Unavailable`), and the page says one sentence worded for
+  where it happened (sending or receiving). iOS's words follow Apple's NFC
+  guidelines: *hold near* and *scan*, never NFC, tag or tap. An unusable
+  invitation is caught before anything is sent, so the files stay chosen.
 
 **Not done, and why.**
 

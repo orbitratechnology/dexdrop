@@ -13,6 +13,7 @@ mod bridge;
 mod device;
 #[cfg(target_arch = "wasm32")]
 mod entropy;
+mod errors;
 mod files;
 mod pages;
 mod shell;

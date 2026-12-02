@@ -61,18 +61,22 @@ const INS_READ_BINARY: u8 = 0xB0;
 /// What went wrong reading a phone.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NfcError {
-    /// The other phone has no DexDrop invitation to share now (not on
-    /// Receive or a shown invitation, or not DexDrop at all).
-    #[error("The other phone is not sharing an invitation. Open Receive on it, then tap again.")]
+    /// The other phone has no DexDrop invitation to share now (DexDrop
+    /// not open or not in front on it, it is reading itself, or it is not
+    /// DexDrop at all).
+    #[error(
+        "The other phone isn't ready. Open DexDrop on it, then hold the phones together again."
+    )]
     NotSharing,
-    /// A version of the exchange this one does not know.
+    /// A newer version of the exchange than this one knows.
     #[error("The other phone has a newer DexDrop. Update DexDrop on this one.")]
     Version(u8),
-    /// The phones moved apart, or the radio failed mid-read.
+    /// The phones moved apart, or the radio failed mid-read. The text is
+    /// what the platform said, for the log; people see the message.
     #[error("The phones moved apart. Hold them together until it is read.")]
     Lost(String),
     /// What was read does not hold together.
-    #[error("What the other phone shared could not be read. Tap again.")]
+    #[error("What the other phone shared could not be read. Hold the phones together again.")]
     Corrupt,
     /// More than [`MAX_PAYLOAD`] bytes to share.
     #[error("The invitation is too long to share by tapping.")]
@@ -210,12 +214,17 @@ fn read_once(tag: &mut impl Transceive) -> Result<Vec<u8>, NfcError> {
     }
     let [version, len_hi, len_lo, d0, d1, d2, d3] = *header else {
         return match header.first() {
-            Some(&v) if v != VERSION => Err(NfcError::Version(v)),
+            Some(&v) if v > VERSION => Err(NfcError::Version(v)),
             _ => Err(NfcError::Corrupt),
         };
     };
-    if version != VERSION {
+    // A newer card may answer differently: say to update. Anything below
+    // ours was never made, so it is noise.
+    if version > VERSION {
         return Err(NfcError::Version(version));
+    }
+    if version != VERSION {
+        return Err(NfcError::Corrupt);
     }
     let len = u16::from_be_bytes([len_hi, len_lo]) as usize;
     if len > MAX_PAYLOAD {
@@ -384,6 +393,9 @@ mod tests {
             }
         }
         assert_eq!(read(&mut Fixed(header)), Err(NfcError::Version(2)));
+        let mut older = vec![0u8, 0, 1, 0, 0, 0, 0];
+        older.extend_from_slice(&SW_OK);
+        assert_eq!(read(&mut Fixed(older)), Err(NfcError::Corrupt));
         assert_eq!(
             read(&mut Fixed(vec![1, 0x90, 0x00])),
             Err(NfcError::Corrupt)

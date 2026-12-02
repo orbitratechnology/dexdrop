@@ -10,18 +10,34 @@
 //! its own. [`dexdrop_core::nfc::read`] runs on the thread that called
 //! [`Backend::read`] and blocks there for each answer, while the commands
 //! are sent on the session's queue: nothing waits on that queue.
+//!
+//! As Core NFC and the HIG ask:
+//! - `readingAvailable` is checked before a session is made.
+//! - One session at a time (iOS queues others): a second read waits.
+//! - The sheet's text is one short sentence for people, revised as the
+//!   read goes on ("hold near", never "tap", "NFC" or "tag").
+//! - A phone that could not be connected, a card that is not a phone, or
+//!   several phones at once: polling restarts, with a word on the sheet.
+//! - The session's end is told apart: the user's cancel and the 60 s
+//!   timeout are not errors; the rest become a [`Unavailable`] reason.
+//!   What iOS said (`NSError`) goes to the log only.
+//! - A session that ended is never reused: each read makes its own.
 
 use std::{
     ptr::NonNull,
-    sync::{Arc, Mutex, OnceLock, mpsc},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
 use block2::RcBlock;
 use dexdrop_core::nfc::{self, NfcError, Transceive};
-use dispatch2::{DispatchQueue, DispatchRetained};
+use dispatch2::{DispatchQueue, DispatchRetained, DispatchTime};
 use objc2::{
-    AllocAnyThread, DefinedClass, define_class, msg_send,
+    AllocAnyThread, DefinedClass, Message, define_class, msg_send,
     rc::Retained,
     runtime::{NSObject, NSObjectProtocol, ProtocolObject},
 };
@@ -31,10 +47,26 @@ use objc2_core_nfc::{
 };
 use objc2_foundation::{NSArray, NSData, NSError, NSString};
 
-use crate::{Backend, POLL, READ_TIMEOUT, ReadError, State};
+use crate::{Backend, POLL, READ_TIMEOUT, ReadError, State, Unavailable};
 
 /// How long one command may take before the phone counts as gone.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long the sheet shows a word before polling starts again (Apple's
+/// sample waits as long).
+const RESTART_AFTER: Duration = Duration::from_millis(500);
+
+/// What the sheet says (HIG: a complete sentence, sentence case, with its
+/// punctuation; "hold near", not "tap"; no "NFC" or "tag").
+mod say {
+    pub const BEGIN: &str = "Hold the top of your iPhone near the back of the other phone.";
+    pub const READING: &str = "Keep the phones together while the invitation is read.";
+    pub const AGAIN: &str = "Hold your iPhone near the other phone again.";
+    pub const NOT_A_PHONE: &str =
+        "That's not a phone with DexDrop. Hold your iPhone near the other phone.";
+    pub const SEVERAL: &str = "More than one phone is near. Hold your iPhone near just one.";
+    pub const DONE: &str = "Invitation read.";
+}
 
 /// An Objective-C object handed between the session's queue and the
 /// reading thread, which only sends it back to the queue.
@@ -49,9 +81,8 @@ unsafe impl<T> Send for Handed<T> {}
 enum Event {
     /// A phone answered and is connected.
     Tag(Handed<Retained<ProtocolObject<dyn NFCISO7816Tag>>>),
-    /// A phone came near but could not be connected.
-    Lost(String),
-    /// The session ended: iOS's error code and its description.
+    /// The session ended: iOS's error code, and its description for the
+    /// log.
     Ended(isize, String),
 }
 
@@ -74,7 +105,7 @@ define_class!(
         fn did_invalidate(&self, _session: &NFCTagReaderSession, error: &NSError) {
             self.send(Event::Ended(
                 error.code(),
-                error.localizedDescription().to_string(),
+                format!("{} ({})", error.localizedDescription(), error.code()),
             ));
         }
 
@@ -84,14 +115,19 @@ define_class!(
             session: &NFCTagReaderSession,
             tags: &NSArray<ProtocolObject<dyn NFCTag>>,
         ) {
+            if tags.count() > 1 {
+                restart(session, say::SEVERAL);
+                return;
+            }
             let Some(tag) = tags.firstObject() else {
+                // SAFETY: the session, on its queue.
+                unsafe { session.restartPolling() };
                 return;
             };
             // SAFETY: a tag of this session, on its queue.
             let Some(iso) = (unsafe { tag.asNFCISO7816Tag() }) else {
-                self.send(Event::Lost("not an ISO 7816 tag".into()));
-                // SAFETY: as above.
-                unsafe { session.restartPolling() };
+                log::info!("nfc: passed over a card that is not ISO 7816");
+                restart(session, say::NOT_A_PHONE);
                 return;
             };
             let events = self.ivars().events.lock().map(|tx| tx.clone());
@@ -99,20 +135,41 @@ define_class!(
                 return;
             };
             let iso = Handed(iso);
+            let again = Handed(session.retain());
             let done = RcBlock::new(move |error: *mut NSError| {
-                let event = if error.is_null() {
-                    Event::Tag(Handed(iso.0.clone()))
+                if error.is_null() {
+                    let _ = events.send(Event::Tag(Handed(iso.0.clone())));
                 } else {
                     // SAFETY: a non-null NSError Core NFC passes.
-                    Event::Lost(unsafe { &*error }.localizedDescription().to_string())
-                };
-                let _ = events.send(event);
+                    let error = unsafe { &*error };
+                    log::info!(
+                        "nfc: could not connect: {} ({})",
+                        error.localizedDescription(),
+                        error.code()
+                    );
+                    // Moved away while connecting: look for it again.
+                    restart(&again.0, say::AGAIN);
+                }
             });
             // SAFETY: the tag the session detected, connected on its queue.
             unsafe { session.connectToTag_completionHandler(&tag, &done) };
         }
     }
 );
+
+/// Says `text` on the sheet, then polls again a moment later. On the
+/// session's queue.
+fn restart(session: &NFCTagReaderSession, text: &str) {
+    // SAFETY: a valid session, on its queue.
+    unsafe { session.setAlertMessage(&NSString::from_str(text)) };
+    let session = Handed(session.retain());
+    let at = DispatchTime::try_from(RESTART_AFTER).unwrap_or(DispatchTime::NOW);
+    let _ = queue().after(at, move || {
+        let session = session;
+        // SAFETY: as above; a session already ended ignores it.
+        unsafe { session.0.restartPolling() };
+    });
+}
 
 impl ReaderDelegate {
     fn new(events: mpsc::Sender<Event>) -> Retained<Self> {
@@ -130,8 +187,8 @@ impl ReaderDelegate {
     }
 }
 
-/// The session reading, with its queue and delegate (a session holds its
-/// delegate weakly).
+/// The session reading, with its delegate (a session holds its delegate
+/// weakly).
 struct Reading {
     session: Retained<NFCTagReaderSession>,
     _delegate: Retained<ReaderDelegate>,
@@ -167,8 +224,12 @@ impl Transceive for Tag<'_> {
                         Ok(response)
                     } else {
                         // SAFETY: a non-null NSError Core NFC passes.
-                        let why = unsafe { &*error }.localizedDescription().to_string();
-                        Err(NfcError::Lost(why))
+                        let error = unsafe { &*error };
+                        Err(NfcError::Lost(format!(
+                            "{} ({})",
+                            error.localizedDescription(),
+                            error.code()
+                        )))
                     };
                     let _ = tx.send(result);
                 },
@@ -183,8 +244,13 @@ impl Transceive for Tag<'_> {
 
 #[derive(Default)]
 struct IosNfc {
+    /// One read at a time (iOS would queue a second session behind it).
+    one: Mutex<()>,
     /// The session reading now, for [`Backend::cancel`].
     reading: Mutex<Option<Handed<Reading>>>,
+    /// Bumped by each cancel: a read started before it stops, even one
+    /// whose session is not made yet.
+    cancels: AtomicU64,
 }
 
 fn queue() -> &'static DispatchQueue {
@@ -199,7 +265,37 @@ pub(crate) fn backend() -> Arc<dyn Backend> {
     ONE.get_or_init(|| Arc::new(IosNfc::default())).clone()
 }
 
+/// What the end of a session means. `why` is for the log.
+fn ended(code: isize, why: &str) -> ReadError {
+    let err = match NFCReaderError(code) {
+        NFCReaderError::ReaderSessionInvalidationErrorUserCanceled => ReadError::Cancelled,
+        NFCReaderError::ReaderSessionInvalidationErrorSessionTimeout => ReadError::TimedOut,
+        NFCReaderError::ReaderSessionInvalidationErrorSystemIsBusy => {
+            ReadError::Unavailable(Unavailable::Busy)
+        }
+        NFCReaderError::ReaderErrorUnsupportedFeature => {
+            ReadError::Unavailable(Unavailable::NoHardware)
+        }
+        // A package signed without the Core NFC entitlement, or a reader
+        // the system does not let DexDrop use.
+        NFCReaderError::ReaderErrorSecurityViolation
+        | NFCReaderError::ReaderErrorIneligible
+        | NFCReaderError::ReaderErrorAccessNotAccepted => {
+            ReadError::Unavailable(Unavailable::NotAllowed)
+        }
+        _ => ReadError::Unavailable(Unavailable::Interrupted),
+    };
+    if err.worth_saying() {
+        log::warn!("nfc: the session ended: {why}");
+    }
+    err
+}
+
 impl IosNfc {
+    fn cancelled(&self, epoch: u64) -> bool {
+        self.cancels.load(Ordering::Acquire) != epoch
+    }
+
     /// Runs `f` with the session reading, on its queue.
     fn with_session(&self, f: impl FnOnce(&NFCTagReaderSession) + Send + 'static) {
         let session = self
@@ -222,6 +318,7 @@ impl IosNfc {
         });
     }
 
+    /// Ends the session: with `error` on the sheet, or quietly.
     fn end(&self, error: Option<String>) {
         self.with_session(move |session| match error {
             // SAFETY: as above.
@@ -240,10 +337,13 @@ impl IosNfc {
         &self,
         events: &mpsc::Receiver<Event>,
         keep: &dyn Fn() -> bool,
+        epoch: u64,
     ) -> Result<String, ReadError> {
+        // iOS ends the session after 60 s and says so; this is in case it
+        // does not.
         let deadline = Instant::now() + READ_TIMEOUT + Duration::from_secs(5);
         loop {
-            if !keep() {
+            if !keep() || self.cancelled(epoch) {
                 return Err(ReadError::Cancelled);
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -254,12 +354,13 @@ impl IosNfc {
                 Ok(event) => event,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(ReadError::Unavailable("Core NFC stopped.".into()));
+                    log::warn!("nfc: the session's delegate went away");
+                    return Err(ReadError::Unavailable(Unavailable::Interrupted));
                 }
             };
             match event {
                 Event::Tag(tag) => {
-                    self.message("Reading the invitation…");
+                    self.message(say::READING);
                     let mut tag = Tag {
                         queue: queue(),
                         tag: &tag,
@@ -268,27 +369,40 @@ impl IosNfc {
                         Ok(text) => return Ok(text),
                         Err(NfcError::Lost(why)) => {
                             log::info!("nfc: lost the other phone: {why}");
-                            self.message("Hold the phones together until it is read.");
-                            // SAFETY: a valid session, on its queue.
-                            self.with_session(|s| unsafe { s.restartPolling() });
+                            self.with_session(|s| restart(s, say::AGAIN));
                         }
                         Err(err) => return Err(ReadError::Failed(err)),
                     }
                 }
-                Event::Lost(why) => log::info!("nfc: {why}"),
-                Event::Ended(code, why) => {
-                    return Err(match NFCReaderError(code) {
-                        NFCReaderError::ReaderSessionInvalidationErrorUserCanceled => {
-                            ReadError::Cancelled
-                        }
-                        NFCReaderError::ReaderSessionInvalidationErrorSessionTimeout => {
-                            ReadError::TimedOut
-                        }
-                        _ => ReadError::Unavailable(why),
-                    });
-                }
+                Event::Ended(code, why) => return Err(ended(code, &why)),
             }
         }
+    }
+
+    /// Makes and begins a session on its queue.
+    fn begin(&self, delegate: &Retained<ReaderDelegate>) -> Option<Retained<NFCTagReaderSession>> {
+        let delegate = Handed(delegate.clone());
+        let (made_tx, made_rx) = mpsc::channel();
+        queue().exec_async(move || {
+            let delegate = delegate;
+            // SAFETY: Core NFC's initializer with a delegate that conforms
+            // and the queue the session calls it on.
+            let session = unsafe {
+                NFCTagReaderSession::initWithPollingOption_delegate_queue(
+                    NFCTagReaderSession::alloc(),
+                    NFCPollingOption::ISO14443,
+                    ProtocolObject::from_ref(&*delegate.0),
+                    Some(queue()),
+                )
+            };
+            // SAFETY: a new session, on its queue; the delegate is set.
+            unsafe {
+                session.setAlertMessage(&NSString::from_str(say::BEGIN));
+                session.beginSession();
+            }
+            let _ = made_tx.send(Handed(session));
+        });
+        made_rx.recv_timeout(COMMAND_TIMEOUT).ok().map(|s| s.0)
     }
 }
 
@@ -311,61 +425,42 @@ impl Backend for IosNfc {
     }
 
     fn read(&self, keep: &dyn Fn() -> bool) -> Result<String, ReadError> {
+        let epoch = self.cancels.load(Ordering::Acquire);
+        let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+        if !keep() || self.cancelled(epoch) {
+            return Err(ReadError::Cancelled);
+        }
         if self.reader() != State::Ready {
-            return Err(ReadError::Unavailable(
-                "this iPhone cannot read NFC.".into(),
-            ));
+            return Err(ReadError::Unavailable(Unavailable::NoHardware));
         }
         let (tx, rx) = mpsc::channel();
         let delegate = ReaderDelegate::new(tx);
-        let begun = {
-            let delegate = Handed(delegate.clone());
-            let (made_tx, made_rx) = mpsc::channel();
-            queue().exec_async(move || {
-                let delegate = delegate;
-                // SAFETY: Core NFC's initializer with a delegate that
-                // conforms and the queue the session calls it on.
-                let session = unsafe {
-                    NFCTagReaderSession::initWithPollingOption_delegate_queue(
-                        NFCTagReaderSession::alloc(),
-                        NFCPollingOption::ISO14443,
-                        ProtocolObject::from_ref(&*delegate.0),
-                        Some(queue()),
-                    )
-                };
-                // SAFETY: a new session, on its queue.
-                unsafe {
-                    session.setAlertMessage(&NSString::from_str(
-                        "Hold the top of your iPhone to the back of the other phone.",
-                    ));
-                    session.beginSession();
-                }
-                let _ = made_tx.send(Handed(session));
-            });
-            made_rx.recv_timeout(COMMAND_TIMEOUT)
-        };
-        let Ok(session) = begun else {
-            return Err(ReadError::Unavailable("Core NFC did not start.".into()));
+        let Some(session) = self.begin(&delegate) else {
+            log::warn!("nfc: Core NFC did not start a session in time");
+            return Err(ReadError::Unavailable(Unavailable::Interrupted));
         };
         if let Ok(mut reading) = self.reading.lock() {
             *reading = Some(Handed(Reading {
-                session: session.0,
+                session,
                 _delegate: delegate,
             }));
         }
-        let read = self.wait(&rx, keep);
+        let read = self.wait(&rx, keep, epoch);
         match &read {
             Ok(_) => {
-                self.message("Invitation read.");
+                self.message(say::DONE);
                 self.end(None);
             }
-            Err(ReadError::Failed(err)) => self.end(Some(err.to_string())),
+            // The sheet says what went wrong, in the same words the app
+            // uses.
+            Err(err @ ReadError::Failed(_)) => self.end(Some(err.to_string())),
             Err(_) => self.end(None),
         }
         read
     }
 
     fn cancel(&self) {
+        self.cancels.fetch_add(1, Ordering::AcqRel);
         self.end(None);
     }
 

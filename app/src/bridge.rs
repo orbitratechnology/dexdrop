@@ -475,6 +475,15 @@ fn apply(event: Event) {
         }),
         Event::Trusted(trusted) => engine::trusted().set(engine::Trusted(trusted)),
         Event::History(entries) => crate::state::history().set(crate::state::HistoryList(entries)),
+        // The engine's own words; what reads like the system is put
+        // plainly (crate::errors), its detail logged.
+        Event::Notice {
+            kind: kind @ NoticeKind::Error,
+            text,
+        } => toast(
+            kind,
+            crate::errors::plain(&text, "Something went wrong. Try again."),
+        ),
         Event::Notice { kind, text } => toast(kind, text),
         Event::Diagnostics(report) => {
             crate::state::sheet().set(crate::state::Sheet::Diagnostics(report))

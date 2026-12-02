@@ -79,7 +79,11 @@ pub fn page() -> impl IntoElement {
                         )
                         .child(ui::skeleton_rows(6))
                         .into_element(),
-                    Apps::Failed(why) => ui::empty(ui::Art::Apps, why).into_element(),
+                    Apps::Failed(why) => ui::empty(
+                        ui::Art::Apps,
+                        crate::errors::plain(&why, "Your apps could not be listed. Try again."),
+                    )
+                    .into_element(),
                     Apps::Ready(_) => view()
                         .gap(px(space::L))
                         .child(section("Your apps", move || shown(false), chosen))

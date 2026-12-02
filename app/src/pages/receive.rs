@@ -350,10 +350,13 @@ pub fn direct_link() -> impl IntoElement {
                 .items_center()
                 .gap(px(space::S))
                 .child(
-                    muted(format!("The direct link could not start. {why}"))
-                        .text_color(move || theme().destructive)
-                        .w_full()
-                        .text_center(),
+                    muted(format!(
+                        "The direct link could not start. {}",
+                        crate::errors::plain(&why, "Try again.")
+                    ))
+                    .text_color(move || theme().destructive)
+                    .w_full()
+                    .text_center(),
                 )
                 .child(
                     ui::icon_btn(Icon::Refresh, "Try again", Variant::Plain)

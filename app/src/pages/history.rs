@@ -473,7 +473,11 @@ fn details(e: HistoryEntry) -> impl IntoElement {
             facts.push((Icon::Alert, "Issues", parts.join(", ")));
         }
         Outcome::Failed(reason) => {
-            facts.push((Icon::Alert, "Reason", reason.clone()));
+            facts.push((
+                Icon::Alert,
+                "Reason",
+                crate::errors::plain(reason, "The transfer stopped."),
+            ));
         }
         _ => {}
     }

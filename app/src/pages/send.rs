@@ -285,7 +285,10 @@ pub fn add_apps(apps: Vec<(crate::files::AppCard, Vec<PathBuf>)>) {
                     }
                     select(paths);
                 }
-                Ok(Err(err)) => toast(NoticeKind::Error, format!("Could not add the app: {err}")),
+                Ok(Err(err)) => toast(
+                    NoticeKind::Error,
+                    crate::errors::io("Could not add the app", &err),
+                ),
                 Err(_) => {}
             }
         });
@@ -322,7 +325,7 @@ fn choose_documents() {
                 ),
                 Ok(Err(err)) => toast(
                     NoticeKind::Error,
-                    format!("Could not open the files: {err}"),
+                    crate::errors::io("Could not open the files", &err),
                 ),
                 Err(_) => {}
             }
@@ -347,7 +350,7 @@ fn choose_documents() {
                 ),
                 Ok(Err(err)) => toast(
                     NoticeKind::Error,
-                    format!("Could not open the files: {err}"),
+                    crate::errors::io("Could not open the files", &err),
                 ),
                 Err(_) => {}
             }
@@ -518,7 +521,7 @@ fn choose_bytes(kind: Kind) {
                 Ok(Ok(paths)) => select(paths),
                 Ok(Err(err)) => toast(
                     NoticeKind::Error,
-                    format!("Could not read the files: {err}"),
+                    crate::errors::io("Could not read the files", &err),
                 ),
                 Err(_) => {}
             }
@@ -1010,9 +1013,10 @@ pub fn text_page() -> impl IntoElement {
                         select(vec![path]);
                         crate::state::pop();
                     }
-                    Ok(Err(err)) => {
-                        toast(NoticeKind::Error, format!("Could not keep the text: {err}"))
-                    }
+                    Ok(Err(err)) => toast(
+                        NoticeKind::Error,
+                        crate::errors::io("Could not keep the text", &err),
+                    ),
                     Err(_) => {}
                 }
             });
@@ -2071,7 +2075,13 @@ pub fn scan_qr(then: impl FnOnce(String) + 'static) {
             match bridge::off_thread(dexdrop_scan::scan_invitation).await {
                 Some(Ok(Some(text))) => then(text),
                 Some(Ok(None)) | None => {}
-                Some(Err(err)) => toast(NoticeKind::Error, err.to_string()),
+                Some(Err(err)) => toast(
+                    NoticeKind::Error,
+                    crate::errors::plain(
+                        &err.to_string(),
+                        "The camera could not start. Try again.",
+                    ),
+                ),
             }
         });
         return;
@@ -2095,7 +2105,7 @@ fn take_qr_photo(then: impl FnOnce(String) + 'static) {
             ),
             Err(err) => toast(
                 NoticeKind::Error,
-                format!("Could not take a photo: {}", err.message),
+                crate::errors::failed("Could not take a photo", err.message),
             ),
         }
     });

@@ -134,8 +134,11 @@ pub fn one_line(t: &TransferSnapshot) -> String {
             }
             line
         }
-        TransferState::Failed(why) | TransferState::Declined(why) => why.clone(),
-        TransferState::Interrupted { reason, .. } => reason.clone(),
+        TransferState::Failed(why) => crate::errors::plain(why, "The transfer stopped. Try again."),
+        TransferState::Declined(why) => crate::errors::plain(why, "The other device declined."),
+        TransferState::Interrupted { reason, .. } => {
+            crate::errors::plain(reason, "The transfer was interrupted. Resume it to go on.")
+        }
         state => short_state(state).to_owned(),
     }
 }

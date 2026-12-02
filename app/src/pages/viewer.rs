@@ -210,7 +210,10 @@ fn actions(path: PathBuf) -> impl IntoElement {
                     let opened = open_path(path.clone());
                     spawn(async move {
                         if let Err(err) = opened.await {
-                            toast(NoticeKind::Error, format!("Could not open it: {err}"));
+                            toast(
+                                NoticeKind::Error,
+                                crate::errors::failed("Could not open it", err),
+                            );
                         }
                     });
                 },
