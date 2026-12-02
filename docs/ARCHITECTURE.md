@@ -1007,7 +1007,7 @@ Status: accepted. Built and tested headless; not yet tried on phones
 - **The photo stays the fallback** where nothing scans live (no camera
   found, simulators), and *QR picture* reads screenshots everywhere.
 
-## ADR-017: Android keeps working with the app closed
+## ADR-017: Working with the app closed (Android), finishing after leaving (iOS)
 
 Status: accepted. Built and tested headless; not yet tried on a phone
 (docs/BACKGROUND.md).
@@ -1055,5 +1055,14 @@ notification, because DexDrop never asked to show notifications.
 - *Starting the engine without the app* (on boot, or from a restarted
   service): NSH loads the app's Rust library from its activity and sets
   `ndk-context` only then; a headless start would need NSH's help.
-- *iOS*: no listening in the background at all. Finishing transfers after
-  leaving the app (`BGContinuedProcessingTask`, iOS 26) is the next step.
+- *iOS reachable while closed*: iOS lets no app listen in the background.
+
+**iOS.** The engine is kept for the process there too, and the same
+`background` model drives `ios_background`.
+- **iOS 26:** one continued processing task (`BGContinuedProcessingTask`),
+  submitted as a transfer starts, keeps DexDrop running until the last
+  transfer ends. iOS shows the model's title, subtitle and progress, and
+  the user can stop it.
+- **Earlier iOS, or a refused submission:** UIKit's half-minute background
+  task.
+- What iOS stops resumes on return, as before.

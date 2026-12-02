@@ -16,6 +16,8 @@ pub mod discovery;
 pub mod engine;
 pub mod hub;
 mod incoming;
+#[cfg(target_os = "ios")]
+mod ios_background;
 #[cfg(target_os = "android")]
 mod jvm;
 pub mod keep;

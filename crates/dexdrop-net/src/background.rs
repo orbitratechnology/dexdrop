@@ -76,6 +76,13 @@ pub struct ServiceView {
     pub actions: Vec<Action>,
 }
 
+impl ServiceView {
+    /// Transfers are on their way (not only *Ready to receive*).
+    pub fn transfers(&self) -> bool {
+        self.actions != [Action::TurnOff]
+    }
+}
+
 /// A request waiting for an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestView {
@@ -350,9 +357,34 @@ pub fn attach(hub: &crate::hub::Hub, handle: crate::EngineHandle) {
     crate::android_service::run(hub, handle);
 }
 
+/// iOS: keeps DexDrop running while transfers move, after the user leaves
+/// it (`crate::ios_background`).
+#[cfg(target_os = "ios")]
+pub fn attach(hub: &crate::hub::Hub, handle: crate::EngineHandle) {
+    crate::ios_background::run(hub, handle);
+}
+
 /// Elsewhere the app shows what is moving itself.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn attach(_hub: &crate::hub::Hub, _handle: crate::EngineHandle) {}
+
+/// Whether the system keeps DexDrop's transfers going after it leaves the
+/// screen, so the app need not ask the user to come back: Android's
+/// service always does; iOS's continued task once it was granted.
+pub fn covered() -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        crate::ios_background::covered()
+    }
+    #[cfg(target_os = "android")]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        false
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -400,6 +432,10 @@ mod tests {
         assert_eq!(view.title, "Ready to receive");
         assert_eq!(view.actions, vec![Action::TurnOff]);
         assert!(!view.moving);
+        assert!(
+            !view.transfers(),
+            "ready is not a transfer (iOS ends its task)"
+        );
         // Its name, once known.
         let mut status = Status {
             peer_id: PeerId([1; 32]),
@@ -443,6 +479,7 @@ mod tests {
         assert!(view.text.starts_with("40% · "));
         assert!(view.moving && view.upload);
         assert_eq!(view.actions, vec![Action::Pause, Action::Stop]);
+        assert!(view.transfers());
         same(model.commands("pause", ""), vec![Command::Pause([1; 16])]);
         same(model.commands("stop", ""), vec![Command::Cancel([1; 16])]);
 

@@ -69,8 +69,9 @@ state changes, update `docs/STATUS.md`; when a design decision changes,
   reader mode), its resources and manifest: after changing any of it run
   `scripts/build-aar.sh nfc` and commit `nfc.aar`. The exchange itself is
   `dexdrop_core::nfc`; Android's service only looks responses up.
-- Android keeps working with its screen closed (`docs/BACKGROUND.md`,
-  ADR-017): the engine is kept for the process (`dexdrop_net::keep`; the
+- Android keeps working with its screen closed, and iOS finishes
+  transfers after the user leaves (`docs/BACKGROUND.md`, ADR-017; iOS:
+  `dexdrop_net::ios_background`, a continued processing task on iOS 26): the engine is kept for the process (`dexdrop_net::keep`; the
   NSH surface is destroyed when the app closes) and a screen made again
   attaches to it, its state replayed by `dexdrop_net::hub`. What shows
   outside the app (the foreground service, notifications and their

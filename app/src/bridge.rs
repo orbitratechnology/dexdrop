@@ -37,12 +37,14 @@ mod native {
         })
     }
 
-    /// Whether the engine outlives the surface (docs/BACKGROUND.md): on
-    /// Android, whose screen closes while the process runs on with the
-    /// transfer service; anywhere with `DEXDROP_KEEP_ENGINE` (headless
-    /// tests of a screen opened again).
+    /// Whether the engine outlives the surface, with the background driver
+    /// beside it (docs/BACKGROUND.md): on Android, whose screen closes while
+    /// the process runs on with the transfer service; on iOS, where the
+    /// driver keeps transfers going after the user leaves; anywhere with
+    /// `DEXDROP_KEEP_ENGINE` (headless tests of a screen opened again).
     fn kept() -> bool {
-        cfg!(target_os = "android") || std::env::var_os("DEXDROP_KEEP_ENGINE").is_some()
+        cfg!(any(target_os = "android", target_os = "ios"))
+            || std::env::var_os("DEXDROP_KEEP_ENGINE").is_some()
     }
 
     fn home() -> Option<PathBuf> {

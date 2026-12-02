@@ -1,4 +1,4 @@
-# Transfers in the background (Android)
+# Transfers in the background
 
 DexDrop on Android keeps working with its screen closed (ADR-017):
 
@@ -68,10 +68,37 @@ Until now:
   windows. A transfer started then goes at the next window, or when the
   screen comes on.
 - **iPhones** cannot stay reachable while DexDrop is closed: iOS gives apps
-  no way to listen in the background. Transfers under way after leaving
-  the app are a later step (`BGContinuedProcessingTask`, iOS 26).
+  no way to listen in the background. What they can do is below.
 - **Some manufacturers' battery managers** stop foreground services
   regardless. DexDrop says nothing about them yet.
+
+## iPhones: finishing what was started
+
+iOS suspends an app moments after it leaves the screen, and lets no app
+listen in the background. So an iPhone cannot receive with DexDrop
+closed. Transfers the user started do go on after leaving DexDrop
+(`dexdrop-net/src/ios_background.rs`, driven by the same model as
+Android's notifications):
+
+- **iOS 26.** As a transfer starts (the user just pressed Send or Accept,
+  which iOS requires), DexDrop submits one *continued processing* task
+  (`BGContinuedProcessingTaskRequest`, strategy *fail*: now or not at all)
+  under `<bundle>.transfer.<n>`. `Info.plist` permits `dev.dexdrop.app.transfer.*`
+  (`BGTaskSchedulerPermittedIdentifiers`, in `app/nsh.json`).
+  - iOS shows the task's title, subtitle and progress (the words of
+    Android's notification) and lets the user stop it.
+  - DexDrop keeps running until the last transfer ends, or until iOS
+    expires the task.
+  - While the task runs, the app does not post its "Return to DexDrop"
+    notice.
+- **Earlier iOS, or a task iOS declines**: UIKit's background task
+  (`beginBackgroundTaskWithName:`), half a minute or so, enough for a
+  small transfer. The notice asks the user to return.
+- Either way, a transfer iOS stops is journaled and resumes when DexDrop
+  comes back.
+
+The engine is kept for the process on iOS too, so the driver runs beside
+it from the start.
 
 ## Tests
 
@@ -95,6 +122,10 @@ Until now:
   the Java built by `scripts/build-nsd-dex.sh`, its manifest entries
   checked by aapt2 and by CI's APK check.
 
+- iOS's driver type-checked and linted for `aarch64-apple-ios` from any
+  host, and on CI's macOS runner (`cargo clippy -p dexdrop-net --target
+  aarch64-apple-ios`). The whole app type-checks for iOS too.
+
 **Not yet checked on a phone**:
 
 1. Swiping DexDrop away mid-transfer, both directions.
@@ -104,3 +135,5 @@ Until now:
 4. Turn off.
 5. The permission prompt on Android 13+.
 6. A phone left still with its screen off for an hour (Doze).
+7. An iPhone on iOS 26 leaving DexDrop mid-transfer: the system's
+   progress, Stop, and the end; on iOS 18 the half-minute grace.

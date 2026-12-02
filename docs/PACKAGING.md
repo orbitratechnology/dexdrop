@@ -44,6 +44,12 @@ the direct link's joiner (ADR-011). It is added only for device packages
 as they are, and the simulator does not launch an ad hoc app with this
 one (CI run 144: `simctl launch` refused it).
 
+On iOS, `app/nsh.json`'s `ios.infoPlist` permits the continued processing
+tasks that finish transfers after leaving DexDrop
+(`BGTaskSchedulerPermittedIdentifiers`: `dev.dexdrop.app.transfer.*`, its
+prefix the bundle ID; docs/BACKGROUND.md). Changing the app's `id` changes
+it too.
+
 Live QR scanning (docs/SCANNING.md) brings `crates/dexdrop-scan`'s
 `scan.aar`: the scanner activity (portrait, not exported), `CAMERA` (which
 NSH declares too) and `android.hardware.camera` not required; on iOS the

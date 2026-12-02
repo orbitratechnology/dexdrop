@@ -176,11 +176,16 @@ fn ask_for_notifications() {
 }
 
 /// iPhones suspend apps in the background within seconds: when a transfer
-/// is moving, a notification says so (and goes when the app is back).
-/// Android's foreground service keeps DexDrop running instead
-/// (`dexdrop_net::android_service`, docs/BACKGROUND.md).
+/// is moving and nothing keeps it going, a notification says so (and goes
+/// when the app is back). Android's foreground service keeps DexDrop
+/// running, and so does iOS 26's continued task once iOS granted it
+/// (`dexdrop_net::background`, docs/BACKGROUND.md).
 fn warn_backgrounded() {
     if !crate::ui::mobile() || os() == nsh_core::platform::Os::Android {
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if dexdrop_net::background::covered() {
         return;
     }
     let moving: Vec<String> = engine::transfers().with_untracked(|engine::Transfers(transfers)| {
