@@ -591,6 +591,8 @@ pub fn page() -> impl IntoElement {
                 // starts; phones keep them at the foot (`dock`).
                 .child(when(move || !phone, kinds))
                 .child(when(move || busy().is_some(), move || loading_card(busy)))
+                // Phones: touch the other phone and the files go to it.
+                .child(when(has, super::tap::send_tap))
                 .child(when(has, selected))
                 .child(when(
                     move || phone && !has() && busy().is_none(),
@@ -1868,7 +1870,7 @@ pub fn code_page() -> impl IntoElement {
     let entry = signal(String::new());
     // Phones with a camera scan the other device's QR code (FR-024).
     let camera = signal(false);
-    spawn(async move { camera.set(nsh_extra::camera::available().await) });
+    spawn(async move { camera.set(can_scan().await) });
     let submit = move || {
         let value = entry.get_untracked();
         let value = value.trim();
@@ -1903,16 +1905,30 @@ pub fn code_page() -> impl IntoElement {
     // A whole code typed, an invitation pasted or scanned: it goes at once,
     // with no Send to press (once per value, so editing it does not resend).
     let tried = signal(String::new());
+    let go = move |value: &str, ready: bool| {
+        if ready && tried.get_untracked() != value {
+            tried.set(value.to_owned());
+            submit();
+        }
+    };
+    // Pasted, scanned or read by tapping: it arrives whole, and goes (an
+    // invitation that does not read says why).
     let enter = move |value: String| {
         entry.set(value.clone());
         let value = value.trim();
         let ready = sender_invitation(value).is_some()
             || dexdrop_core::invitation::is_invitation(value)
             || dexdrop_core::invitation::normalize_code(value).is_some();
-        if ready && tried.get_untracked() != value {
-            tried.set(value.to_owned());
-            submit();
-        }
+        go(value, ready);
+    };
+    // Typed: a code once it has its eight characters, an invitation once
+    // it reads whole (typed by hand, its start already looks like one).
+    let typed = move |value: String| {
+        entry.set(value.clone());
+        let value = value.trim();
+        let ready = dexdrop_core::invitation::Invitation::decode(value, unix_now()).is_ok()
+            || dexdrop_core::invitation::normalize_code(value).is_some();
+        go(value, ready);
     };
     body(
         view()
@@ -1922,7 +1938,7 @@ pub fn code_page() -> impl IntoElement {
             .child(
                 ui::field("Code or invitation", ui::FieldSize::Large)
                     .value(move || entry.get())
-                    .on_change(move |v: &str| enter(v.to_owned()))
+                    .on_change(move |v: &str| typed(v.to_owned()))
                     .on_submit(move |_: &str| submit())
                     .placeholder("K7P2-QX9M")
                     .auto_capitalize(AutoCapitalize::Characters)
@@ -1934,6 +1950,8 @@ pub fn code_page() -> impl IntoElement {
             .child(
                 view()
                     .flex_row()
+                    .flex_wrap()
+                    .justify_center()
                     .gap(px(space::S))
                     .child(
                         ui::icon_btn(Icon::Copy, "Paste", Variant::Secondary).on_press(move || {
@@ -2006,11 +2024,35 @@ async fn decode_qr(
     bridge::off_thread(move || dexdrop_core::invitation::read_qr_image(&bytes)).await
 }
 
-/// Reads the other device's QR code with the system's camera (FR-024,
-/// `nsh-extra`'s `camera`): the user takes a photo of it, which is read as
-/// a picture is (FR-025) and not kept. The photo comes scaled to 2048 px,
-/// where QR modules stay several pixels wide.
+/// Whether this device can scan a QR code: live (`dexdrop-scan`, phones
+/// with a camera), else by taking a photo (`nsh-extra`'s camera).
+pub async fn can_scan() -> bool {
+    dexdrop_scan::available() || nsh_extra::camera::available().await
+}
+
+/// Reads the other device's QR code (FR-024). Live where the device can
+/// (docs/SCANNING.md): the camera full screen until it sees an invitation,
+/// which goes to `then` at once, with nothing to press; other codes are
+/// passed over. Elsewhere the system's camera takes a photo of it
+/// (`nsh-extra`'s `camera`), read as a picture is (FR-025) and not kept.
 pub fn scan_qr(then: impl FnOnce(String) + 'static) {
+    if dexdrop_scan::available() {
+        spawn(async move {
+            match bridge::off_thread(dexdrop_scan::scan_invitation).await {
+                Some(Ok(Some(text))) => then(text),
+                Some(Ok(None)) | None => {}
+                Some(Err(err)) => toast(NoticeKind::Error, err.to_string()),
+            }
+        });
+        return;
+    }
+    take_qr_photo(then);
+}
+
+/// Takes a photo of the other device's QR code with the system's camera
+/// and reads it as a picture. The photo comes scaled to 2048 px, where QR
+/// modules stay several pixels wide.
+fn take_qr_photo(then: impl FnOnce(String) + 'static) {
     let mut request = nsh_extra::camera::PhotoRequest::default();
     request.max_dimension = Some(nsh_core::geometry::DevicePixels(2048));
     spawn(async move {

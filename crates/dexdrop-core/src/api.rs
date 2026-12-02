@@ -86,6 +86,8 @@ pub enum Command {
     SetKeepHistory(bool),
     /// Computers: keep an icon in the menu bar or tray (Settings).
     SetMenuBar(bool),
+    /// Phones: stay reachable while the app is closed ([`Settings::background`]).
+    SetBackground(bool),
     SetAllowMetered(bool),
     SetPeerAutoAccept {
         peer_id: PeerId,

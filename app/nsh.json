@@ -64,6 +64,9 @@
         "_dexdrop._tcp"
       ],
       "NSCameraUsageDescription": "DexDrop reads the QR code on your other device's screen to connect to it.",
+      "BGTaskSchedulerPermittedIdentifiers": [
+        "dev.dexdrop.app.transfer.*"
+      ],
       "UIFileSharingEnabled": true,
       "LSSupportsOpeningDocumentsInPlace": true
     },

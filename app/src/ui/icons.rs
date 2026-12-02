@@ -69,6 +69,8 @@ pub enum Icon {
     Search,
     /// Four rounded squares: apps.
     Apps,
+    /// Waves from a phone's back: tapping phones (NFC).
+    Nfc,
 }
 
 impl Icon {
@@ -133,6 +135,7 @@ impl Icon {
             Icon::Markdown => asset!("icons/markdown.svg"),
             Icon::Search => asset!("icons/search.svg"),
             Icon::Apps => asset!("icons/apps.svg"),
+            Icon::Nfc => asset!("icons/nfc.svg"),
         }
     }
 }

@@ -108,7 +108,7 @@ pub fn page() -> impl IntoElement {
 /// hosts, and its invitation carries the network.
 fn take_card() -> impl IntoElement {
     let camera = signal(false);
-    spawn(async move { camera.set(nsh_extra::camera::available().await) });
+    spawn(async move { camera.set(send::can_scan().await) });
     ui::tile()
         .self_stretch()
         .items_center()
@@ -136,6 +136,10 @@ fn take_card() -> impl IntoElement {
                             .on_press(|| send::scan_qr(|text| send::take(&text)))
                     },
                 ))
+                // An Android phone's sender invitation, read by tapping.
+                .child(super::tap::read_button("take-tap", |text| {
+                    send::take(&text)
+                }))
                 .child(
                     ui::icon_btn(Icon::Copy, "Paste", Variant::Secondary)
                         .test_id("take-paste")
@@ -205,6 +209,8 @@ fn code_card() -> impl IntoElement {
         ))
         // Before the QR code, which it then explains, and above the fold.
         .child(direct_link())
+        // A phone held to this one reads the invitation (Android).
+        .child(super::tap::share_line())
         .child(dynamic(move || {
             invitation().map(|inv| {
                 // The link first: on a short phone the QR code may need a

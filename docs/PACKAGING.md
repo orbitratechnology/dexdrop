@@ -30,9 +30,11 @@ The engine's own Android needs are in `crates/dexdrop-net/Cargo.toml`
 (`[package.metadata.nsh.android]`), which `nsh` adds to every package of
 an app that links it: the Java bridges (`libraries`: `android/nsd.dex`),
 the `<queries>` entry for launcher apps (Send › Apps), and the foreground
-service that
-keeps transfers going (`application`: `TransferService`, type `dataSync`,
-with `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC`). Likewise
+service that keeps DexDrop reachable and transfers going with the app
+closed (`application`: `TransferService`, types `dataSync` and
+`connectedDevice`, with `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`
+and `FOREGROUND_SERVICE_CONNECTED_DEVICE`; `TransferActions`, the receiver
+of its notifications' buttons; docs/BACKGROUND.md). Likewise
 `nsh-extra`'s `camera` adds the camera apps' `<queries>`.
 
 iOS devices need one entitlement more, the Hotspot Configuration
@@ -41,6 +43,26 @@ the direct link's joiner (ADR-011). It is added only for device packages
 (Signing below): NSH signs simulator packages with an app's entitlements
 as they are, and the simulator does not launch an ad hoc app with this
 one (CI run 144: `simctl launch` refused it).
+
+On iOS, `app/nsh.json`'s `ios.infoPlist` permits the continued processing
+tasks that finish transfers after leaving DexDrop
+(`BGTaskSchedulerPermittedIdentifiers`: `dev.dexdrop.app.transfer.*`, its
+prefix the bundle ID; docs/BACKGROUND.md). Changing the app's `id` changes
+it too.
+
+Live QR scanning (docs/SCANNING.md) brings `crates/dexdrop-scan`'s
+`scan.aar`: the scanner activity (portrait, not exported), `CAMERA` (which
+NSH declares too) and `android.hardware.camera` not required; on iOS the
+camera's usage text, which the app's `nsh.json` sets.
+
+Tapping phones (docs/NFC.md) brings its own: `crates/dexdrop-nfc`'s
+`nfc.aar` (the card's `HostApduService` with DexDrop's application ID,
+`NFC`, and `android.hardware.nfc` / `android.hardware.nfc.hce` not
+required), and on iOS `NFCReaderUsageDescription` and the application ID
+iOS may select. iOS devices then need the Core NFC entitlement as well,
+`com.apple.developer.nfc.readersession.formats` = `["TAG"]`, added for
+device packages only like the Hotspot one (Signing below; simulators have
+no NFC).
 
 Phones browse their media in the app and send it in place (ADR-009):
 Android declares the granular `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`,
@@ -51,8 +73,10 @@ Android declares the granular `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`,
 permissions or with `MANAGE_EXTERNAL_STORAGE`, and the simulator check an
 app without the photo library's description. Google Play needs the photo
 and video permission declaration accepted before a release. The Play Console also asks
-what the `dataSync` foreground service does (a user-started file
-transfer) and why the app installs packages (`REQUEST_INSTALL_PACKAGES`:
+what the foreground service's types do: `dataSync`, a user-started file
+transfer; `connectedDevice`, staying reachable by the user's nearby
+devices while DexDrop is closed (a setting, on by default, with a
+notification that says so and turns it off), and why the app installs packages (`REQUEST_INSTALL_PACKAGES`:
 received APKs, a file-transfer app's core use). Check a package's with
 `aapt2 dump xmltree --file AndroidManifest.xml DexDrop.apk`; CI does.
 
@@ -118,7 +142,9 @@ grants it, and the device package declares it: before `nsh package app
 --target ios`, add `"entitlements": {
 "com.apple.developer.networking.HotspotConfiguration": true }` under
 `ios` in `app/nsh.json` (not committed, as the simulator package would
-carry it too). Without it the iPhone cannot join a direct link and says
+carry it too). Tapping phones adds `"com.apple.developer.nfc.readersession.formats":
+["TAG"]` there the same way, and the App ID the NFC Tag Reading
+capability; without it *Tap phones* says NFC is not available. Without it the iPhone cannot join a direct link and says
 why. Not set up yet.
 
 **macOS** builds are ad hoc signed: fine on the Mac that built them;

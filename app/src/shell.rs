@@ -200,11 +200,14 @@ pub(crate) fn quit_guard() {
 /// and effects"), and the menu-bar extra keeps the app running.
 pub fn shell() -> impl IntoElement {
     shortcuts();
+    // Android: a phone held to this one can send to it (docs/NFC.md).
+    pages::tap::keep_sharing();
     view()
         .flex_1()
         .bg(move || theme().background)
         .child(when(wide, desktop).otherwise(phone))
         .child(pages::transfer::request_overlay())
+        .child(pages::tap::overlay())
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
         .child(toast_stack())

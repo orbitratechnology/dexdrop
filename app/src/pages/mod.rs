@@ -28,6 +28,7 @@ pub mod profile;
 pub mod receive;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod recent;
+pub mod tap;
 /// The browser preview reads no device folders:
 /// no Recent there.
 #[cfg(target_arch = "wasm32")]

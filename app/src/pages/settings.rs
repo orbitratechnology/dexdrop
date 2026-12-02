@@ -40,6 +40,7 @@ pub fn page() -> impl IntoElement {
             .child(internet())
             .child(trust())
             .child(when(desktop_platform, menu_bar))
+            .child(when(|| os() == nsh_core::platform::Os::Android, background))
             .child(privacy())
             .child(
                 muted(format!("DexDrop {}", env!("CARGO_PKG_VERSION")))
@@ -344,6 +345,36 @@ fn menu_bar() -> impl IntoElement {
                 "Closing the window leaves DexDrop receiving. Its icon in the {place} opens it again \
                  and shows what moves."
             ))
+            .px(px(space::L))
+            .text_size(px(ui::size::CAPTION)),
+        )
+}
+
+/// Android: DexDrop stays reachable while it is closed (docs/BACKGROUND.md):
+/// a foreground service, with its notification, keeps it running and
+/// receiving. Transfers that started keep going after the app closes
+/// either way.
+fn background() -> impl IntoElement {
+    view()
+        .gap(px(space::S))
+        .child(ui::section("This phone"))
+        .child(
+            ui::group().child(
+                ui::switch_row(
+                    g(Icon::Receive),
+                    "Receive when DexDrop is closed",
+                    move || settings().background,
+                    |on| set(|s| s.background = on, Command::SetBackground(on)),
+                )
+                .test_id("background-receive"),
+            ),
+        )
+        .child(
+            muted(
+                "Nearby devices can send to this phone with DexDrop closed; a notification shows \
+                 it is ready. Off, DexDrop receives only while it is open, and transfers under way \
+                 still finish.",
+            )
             .px(px(space::L))
             .text_size(px(ui::size::CAPTION)),
         )

@@ -9,13 +9,18 @@
 pub mod android_service;
 pub mod apps;
 pub mod assets;
+pub mod background;
 mod browser;
 pub mod direct;
 pub mod discovery;
 pub mod engine;
+pub mod hub;
 mod incoming;
+#[cfg(target_os = "ios")]
+mod ios_background;
 #[cfg(target_os = "android")]
 mod jvm;
+pub mod keep;
 mod link;
 pub mod media;
 mod outgoing;
