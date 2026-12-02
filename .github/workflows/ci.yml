@@ -318,11 +318,18 @@ jobs:
           inv=$(grep -B1 'A browser can use it too.' "$out/receive.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
           browser_inv=$(grep -B1 'A browser can open it too' "$out/send.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
           status=0
-          # The test runner does not pass on its environment: the
-          # invitations go into the module the tests import.
+          # NSH 0.8.0's `nsh test --target web` sees nothing on screen in
+          # any app's page (docs/TESTING.md), so e2e/web.test.ts's two
+          # checks run in Playwright against the packaged site, on the
+          # runner's Chrome; e2e/invitations.ts still gets the invitations
+          # for when NSH's runner works again.
           printf 'export const invitation = "%s";\nexport const fromDevice = "%s";\n' \
             "$inv" "$browser_inv" > app/e2e/invitations.ts
-          (cd app && nsh test e2e/web.test.ts --target web --junit "../$out/e2e-web.xml") || status=$?
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --silent playwright-core@1.63.0
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" DEXDROP_CHROME=/usr/bin/google-chrome DEXDROP_SHOTS="$out" \
+            node app/e2e/web-browser.cjs dist/web/DexDrop "$inv" "$browser_inv" \
+            > "$out/e2e-web.log" 2>&1 || status=$?
+          cat "$out/e2e-web.log"
           kill "$receiver" 2>/dev/null || true
           sent=0
           timeout 30 bash -c "while kill -0 $sender 2>/dev/null; do sleep 1; done" || { kill "$sender"; sent=1; }

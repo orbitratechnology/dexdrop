@@ -467,6 +467,13 @@ for DexDrop:
   clipping ancestor would cut drawn inside. The quit change (an app
   without window scenes quits when its window closes) does not apply:
   `application.quitMode` is `lastWindowClosed` (ADR-006).
+- **The web test runner sees nothing.** `nsh test --target web` reports
+  an empty screen for every app's page, the app `nsh init --template rust`
+  makes included (`waitFor("id:count")` times out, "on screen: []"), while
+  the packaged and the development page render and work in headless
+  Chromium. The browser check (`e2e/web.test.ts`) runs its same two steps
+  in Playwright instead (`e2e/web-browser.cjs`, docs/TESTING.md); the
+  `nsh test` file stays for when the runner works again.
 
 Pins (`=0.8.0`), `nsh.json`'s range (`>=0.8.0, <0.9`), CI's
 `NSH_VERSION` and the agent skills (`skills-lock.json`) moved together.

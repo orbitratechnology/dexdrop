@@ -1,3 +1,7 @@
+// NSH 0.8.0: its web runner sees nothing on screen in any app's page, so
+// CI runs these same two checks in Playwright (e2e/web-browser.cjs); this
+// file stays for when `nsh test --target web` works again.
+//
 // DexDrop in a real browser (FR-083, ADR-012): the web build's page sends
 // to a device and receives from one over the internet, through the
 // device's Iroh relay, from headless Chrome with NSH's test runner:
