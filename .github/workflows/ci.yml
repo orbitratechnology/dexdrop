@@ -92,6 +92,10 @@ jobs:
       - name: Lint the engine for iOS
         if: runner.os == 'macOS'
         run: cargo clippy -p dexdrop-net --target aarch64-apple-ios -- -D warnings
+      # Core NFC's reader (docs/NFC.md): tapping an Android phone.
+      - name: Lint NFC for iOS
+        if: runner.os == 'macOS'
+        run: cargo clippy -p dexdrop-nfc --target aarch64-apple-ios -- -D warnings
       - run: cargo test -p dexdrop-core -p dexdrop-net -p dexdrop-web -p dexdrop-cli --features dexdrop-net/test-relay,dexdrop-web/test-relay
         env:
           # Windows' Credential Manager works on CI: the key must go there.
@@ -144,8 +148,8 @@ jobs:
       # then the headless UI): the app and the PhotoKit crate are checked
       # here, as the engine's crates are in their job.
       - run: cargo fmt --all --check
-      - run: cargo clippy -p dexdrop-app -p dexdrop-photos --all-targets -- -D warnings
-      - run: cargo test -p dexdrop-app
+      - run: cargo clippy -p dexdrop-app -p dexdrop-photos -p dexdrop-nfc --all-targets -- -D warnings
+      - run: cargo test -p dexdrop-app -p dexdrop-nfc
 
   package-linux:
     name: Package Linux
@@ -473,6 +477,15 @@ jobs:
             grep -q "$want" <<<"$manifest" || { echo "::error::the manifest lacks $want"; exit 1; }
           done
           grep -A3 'NEARBY_WIFI_DEVICES"' <<<"$manifest" | grep -q usesPermissionFlags || { echo "::error::NEARBY_WIFI_DEVICES lost its neverForLocation flag"; exit 1; }
+          # Tapping phones (docs/NFC.md, crates/dexdrop-nfc/android/nfc.aar):
+          # the card's service, bound by the system only, with DexDrop's
+          # application ID, the NFC permission, and NFC not required.
+          for want in dev.dexdrop.nfc.ApduService android.permission.BIND_NFC_SERVICE android.nfc.cardemulation.action.HOST_APDU_SERVICE android.permission.NFC; do
+            grep -q "$want" <<<"$manifest" || { echo "::error::the manifest lacks $want"; exit 1; }
+          done
+          grep -A2 'android.hardware.nfc.hce"' <<<"$manifest" | grep -q 'required.*=0x0\|required.*false' || { echo "::error::NFC card emulation became required"; exit 1; }
+          aid_xml=$("$aapt2" dump resources "$apk" | grep -A1 'xml/dexdrop_apdu_service$' | grep -o 'res/[^ ]*\.xml' | head -1)
+          "$aapt2" dump xmltree --file "$aid_xml" "$apk" | grep -q F0444558445250 || { echo "::error::the APK lacks DexDrop's NFC application ID"; exit 1; }
           if grep -q 'ACCESS_FINE_LOCATION"' <<<"$manifest"; then
             grep -A3 'ACCESS_FINE_LOCATION"' <<<"$manifest" | grep -q maxSdkVersion || { echo "::error::ACCESS_FINE_LOCATION is not limited to Android 12"; exit 1; }
           fi
@@ -480,6 +493,9 @@ jobs:
           unzip -o -q "$apk" 'classes*.dex' -d "$RUNNER_TEMP/dex"
           for class in NsdBridge TransferService AssetsBridge PickerActivity DirectLinkBridge; do
             grep -qa "Ldev/dexdrop/$class;" "$RUNNER_TEMP"/dex/classes*.dex || { echo "::error::dev.dexdrop.$class (dexdrop-net's nsd.dex) is not in the APK"; exit 1; }
+          done
+          for class in NfcBridge ApduService; do
+            grep -qa "Ldev/dexdrop/nfc/$class;" "$RUNNER_TEMP"/dex/classes*.dex || { echo "::error::dev.dexdrop.nfc.$class (dexdrop-nfc's nfc.aar) is not in the APK"; exit 1; }
           done
       - uses: actions/upload-artifact@v4
         with:

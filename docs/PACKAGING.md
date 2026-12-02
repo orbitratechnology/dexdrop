@@ -42,6 +42,15 @@ the direct link's joiner (ADR-011). It is added only for device packages
 as they are, and the simulator does not launch an ad hoc app with this
 one (CI run 144: `simctl launch` refused it).
 
+Tapping phones (docs/NFC.md) brings its own: `crates/dexdrop-nfc`'s
+`nfc.aar` (the card's `HostApduService` with DexDrop's application ID,
+`NFC`, and `android.hardware.nfc` / `android.hardware.nfc.hce` not
+required), and on iOS `NFCReaderUsageDescription` and the application ID
+iOS may select. iOS devices then need the Core NFC entitlement as well,
+`com.apple.developer.nfc.readersession.formats` = `["TAG"]`, added for
+device packages only like the Hotspot one (Signing below; simulators have
+no NFC).
+
 Phones browse their media in the app and send it in place (ADR-009):
 Android declares the granular `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`,
 `READ_MEDIA_AUDIO` and `READ_MEDIA_VISUAL_USER_SELECTED` (and
@@ -118,7 +127,9 @@ grants it, and the device package declares it: before `nsh package app
 --target ios`, add `"entitlements": {
 "com.apple.developer.networking.HotspotConfiguration": true }` under
 `ios` in `app/nsh.json` (not committed, as the simulator package would
-carry it too). Without it the iPhone cannot join a direct link and says
+carry it too). Tapping phones adds `"com.apple.developer.nfc.readersession.formats":
+["TAG"]` there the same way, and the App ID the NFC Tag Reading
+capability; without it *Tap phones* says NFC is not available. Without it the iPhone cannot join a direct link and says
 why. Not set up yet.
 
 **macOS** builds are ad hoc signed: fine on the Mac that built them;

@@ -1934,6 +1934,8 @@ pub fn code_page() -> impl IntoElement {
             .child(
                 view()
                     .flex_row()
+                    .flex_wrap()
+                    .justify_center()
                     .gap(px(space::S))
                     .child(
                         ui::icon_btn(Icon::Copy, "Paste", Variant::Secondary).on_press(move || {
@@ -1956,6 +1958,8 @@ pub fn code_page() -> impl IntoElement {
                                 .on_press(move || scan_qr(enter))
                         },
                     ))
+                    // The other phone's invitation, read by tapping (NFC).
+                    .child(super::tap::read_button("tap-read", enter))
                     .child(
                         ui::icon_btn(Icon::Qr, "QR picture", Variant::Secondary)
                             .on_press(move || read_qr_picture(enter)),

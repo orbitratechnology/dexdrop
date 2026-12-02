@@ -136,6 +136,10 @@ fn take_card() -> impl IntoElement {
                             .on_press(|| send::scan_qr(|text| send::take(&text)))
                     },
                 ))
+                // An Android phone's sender invitation, read by tapping.
+                .child(super::tap::read_button("take-tap", |text| {
+                    send::take(&text)
+                }))
                 .child(
                     ui::icon_btn(Icon::Copy, "Paste", Variant::Secondary)
                         .test_id("take-paste")
@@ -205,6 +209,10 @@ fn code_card() -> impl IntoElement {
         ))
         // Before the QR code, which it then explains, and above the fold.
         .child(direct_link())
+        // A phone held to this one reads the invitation (Android).
+        .child(super::tap::share_line(move || {
+            invitation().map(|inv| inv.text)
+        }))
         .child(dynamic(move || {
             invitation().map(|inv| {
                 // The link first: on a short phone the QR code may need a

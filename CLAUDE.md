@@ -64,6 +64,11 @@ state changes, update `docs/STATUS.md`; when a design decision changes,
   Keystore) read it from then on. After changing the Java in
   `crates/dexdrop-net/android/`, run `scripts/build-nsd-dex.sh` and commit
   `nsd.dex` (and `direct-link.aar`, which it writes too).
+- Tapping phones (`crates/dexdrop-nfc`, `docs/NFC.md`, ADR-015) has its own
+  Java in `crates/dexdrop-nfc/android/` (the card's `HostApduService`,
+  reader mode), its resources and manifest: after changing any of it run
+  `scripts/build-nfc-aar.sh` and commit `nfc.aar`. The exchange itself is
+  `dexdrop_core::nfc`; Android's service only looks responses up.
 - Phones browse their media in the app and send items in place
   (`docs/ARCHITECTURE.md` ADR-009, `docs/FILE_SELECTION.md`): the granular
   `READ_MEDIA_*` on Android (never `MANAGE_EXTERNAL_STORAGE`) and PhotoKit

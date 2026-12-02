@@ -28,6 +28,10 @@ nsh-base = { version = "=0.7.2", default-features = false }
 # (iOS) and the camera apps' <queries> (Android) to the packages.
 nsh-extra = { version = "=0.7.2", features = ["camera"] }
 dexdrop-core = { path = "../crates/dexdrop-core" }
+# One-tap sharing over NFC (docs/NFC.md): Android's card and reader, iOS's
+# reader; none elsewhere. Its [package.metadata.nsh] adds nfc.aar (Android)
+# and the Core NFC usage text and application ID (iOS) to the packages.
+dexdrop-nfc = { path = "../crates/dexdrop-nfc" }
 log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 env_logger = "0.11"

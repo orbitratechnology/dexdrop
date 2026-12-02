@@ -205,6 +205,7 @@ pub fn shell() -> impl IntoElement {
         .bg(move || theme().background)
         .child(when(wide, desktop).otherwise(phone))
         .child(pages::transfer::request_overlay())
+        .child(pages::tap::overlay())
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
         .child(toast_stack())

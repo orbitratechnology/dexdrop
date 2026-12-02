@@ -910,3 +910,51 @@ field keeps its arrows (NSH's `KeyOptions::when` default).
   negotiate already gates new messages.
 - *Sending without choosing a device when only one is nearby*: a wrong
   guess sends files to the wrong device; the list takes one tap.
+
+## ADR-015: Tapping phones hands over the invitation (NFC)
+
+Status: accepted. Built and tested headless; not yet tried on phones
+(docs/NFC.md).
+
+- **NFC carries the invitation, nothing else.** The QR code's invitation
+  already holds everything a tap needs: the pinned peer ID, the
+  addresses, the relay, the direct link, a single-use token and its
+  expiry. So a tap is another way to read it, not a new pairing scheme.
+  Discovery, the transport and the transfer engine are unchanged, and the
+  verification number still shows on both screens.
+- **Android is the card; both phones read.** Android's host card emulation
+  answers DexDrop's application ID (`F0444558445250`). Android's reader
+  mode and iOS's Core NFC read it. iPhones cannot be read, so an iPhone
+  only taps an Android phone, and two iPhones scan the QR code. Which
+  phone reads does not decide which way the files go: a Receive
+  invitation brings the reader's files, and a sender's (ADR-011 phase 5)
+  takes the card's.
+- **The exchange is a lookup.** SELECT returns a version, the length and a
+  digest; READ BINARY returns 240-byte chunks (`dexdrop_core::nfc`). A
+  card's responses depend on the command alone, so Android's service
+  answers from a table the Rust side makes (`Card::to_table_text`), and
+  the protocol lives and is tested in one place.
+- **A crate of its own** (`crates/dexdrop-nfc`), as `dexdrop-photos` is.
+  It has no C build, so it type-checks for iOS and Android on any host.
+  Its Android library (`nfc.aar`: classes, the AID resource with
+  `R.txt`, the service, the permission and the optional NFC features) and
+  its iOS `Info.plist` keys reach the packages through
+  `[package.metadata.nsh]`. The Core NFC entitlement is added for device
+  packages only, as the Hotspot one is.
+- **Shared only while shown.** A phone shares while Receive or a shown
+  invitation is on screen and the phone is unlocked. Otherwise every
+  command answers "not found".
+- **Reader mode needs the activity in front.** The bridge follows
+  activities from the app's start. It seeds the first one from NSH
+  0.7.2's internal `Permissions.front()` by reflection, until NSH offers
+  `presenting_activity` to Rust.
+
+**Not done, and why.**
+
+- *iPhone ⇄ iPhone*: iOS lets apps read NFC, not answer it, so two iPhones
+  keep the QR code (UWB or Nearby Interaction is a later question).
+- *Opening DexDrop by tapping* (an NDEF record or an Android Beam-style
+  launch): the app must be open on both phones. That keeps the card from
+  answering while the user is elsewhere.
+- *Desktops' NFC readers* (PC/SC): rare on computers, and a computer can
+  always show or scan the QR code.

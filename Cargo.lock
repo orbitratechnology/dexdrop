@@ -1448,6 +1448,7 @@ dependencies = [
  "chrono",
  "dexdrop-core",
  "dexdrop-net",
+ "dexdrop-nfc",
  "dexdrop-photos",
  "dexdrop-web",
  "env_logger",
@@ -1554,6 +1555,21 @@ dependencies = [
  "tracing",
  "windows",
  "zbus",
+]
+
+[[package]]
+name = "dexdrop-nfc"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "dexdrop-core",
+ "dispatch2",
+ "jni 0.21.1",
+ "log",
+ "ndk-context",
+ "objc2",
+ "objc2-core-nfc",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -4704,6 +4720,19 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "objc2-io-surface",
+]
+
+[[package]]
+name = "objc2-core-nfc"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "758693d59bdcb001f1dc43de1137934471709869206c6b0cfe4d238a47d9cc30"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2",
+ "dispatch2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]

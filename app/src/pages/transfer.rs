@@ -254,6 +254,7 @@ fn browser_invitation(id: TransferId, text: String) -> impl IntoElement {
     // invitation in it.
     let qr = dexdrop_core::invitation::qr_matrix(&link);
     let copied = text.clone();
+    let shared = text.clone();
     let for_browser_too = dexdrop_core::invitation::Invitation::decode(&text, 0)
         .is_ok_and(|inv| inv.remote.is_some_and(|r| r.relay.is_some()));
     view()
@@ -299,6 +300,8 @@ fn browser_invitation(id: TransferId, text: String) -> impl IntoElement {
                 ),
         )
         .child(crate::pages::receive::direct_link())
+        // A phone held to this one reads the invitation (Android).
+        .child(crate::pages::tap::share_line(move || Some(shared.clone())))
         .child(match qr {
             Some((width, modules)) => ui::qr(width, modules, 188.0).into_element(),
             None => view().into_element(),

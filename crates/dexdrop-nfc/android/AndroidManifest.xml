@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- dexdrop-nfc's part of the app's manifest (docs/NFC.md): an .aar's
+     permissions, features and components join the app's
+     (https://nsh.dev/docs/packaging.md#java-code). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.dexdrop.nfc">
+    <uses-sdk android:minSdkVersion="26"/>
+    <uses-permission android:name="android.permission.NFC"/>
+    <!-- Not required: phones without NFC install DexDrop and show no tap. -->
+    <uses-feature android:name="android.hardware.nfc" android:required="false"/>
+    <uses-feature android:name="android.hardware.nfc.hce" android:required="false"/>
+    <application>
+        <!-- The card: exported to the system only, which binds it with
+             BIND_NFC_SERVICE when a reader selects DexDrop's application. -->
+        <service android:name="dev.dexdrop.nfc.ApduService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE"/>
+            </intent-filter>
+            <meta-data android:name="android.nfc.cardemulation.host_apdu_service"
+                android:resource="@xml/dexdrop_apdu_service"/>
+        </service>
+    </application>
+</manifest>

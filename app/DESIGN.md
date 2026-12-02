@@ -66,7 +66,7 @@ selection, shows the radar's still circles, and pulses instead of spinning.
 |---|---|
 | `tokens` | the scales above, semantic colors, `Tone`, `Source` |
 | `layout` | `hit`, `mobile`, tab-bar heights, `above_tab_bar`, `content_width`, `own_title_bar`, `window_bar` |
-| `icons` | `Icon` (one stroke SVG family, `assets/icons`), `icon`, `glyph`, `file_badge`, `kind_glyph`, `soft_glyph`, `os_badge`, `source_badge` |
+| `icons` | `Icon` (one stroke SVG family, `assets/icons`; `Nfc` for tapping phones), `icon`, `glyph`, `file_badge`, `kind_glyph`, `soft_glyph`, `os_badge`, `source_badge` |
 | `text` | `title`, `body`, `strong`, `muted`, `section` |
 | `controls` | `pressable` (ring and eased states), `btn`, `icon_btn`, `btn_then`, `hero_btn`, `round_btn`, `captioned_btn`, `link_btn`, `chip`, `field`, `search_field` + `search_bar`, `progress`, `tick`, `toggle`, `switch_row`, `segmented`, `sliding_selection`, `ring` |
 | `surfaces` | `group`, `flat_group`, `bleed` (a list edge to edge on phones), `side_scroll` (a sideways row to the screen's edges on phones), `tile`, `row`, `nav_row`, `separator`, `pill`, `dot`, `art`, `empty` |
@@ -137,6 +137,7 @@ remaining check.
 | Text page: Add to send | Back to Send, the text's file row appears with the selection | Instant |
 | Device list: send progress | `ui::progress` fill eases `base` | Instant |
 | Sent / waiting | Glyph changes color (`soft_glyph`) | Instant |
+| Tap phones (Android): waiting for the other phone | `ui::sheet` slides up while the scrim fades; the radar pings round the NFC mark; Cancel and back slide it down. iOS shows its own sheet | Appears at once; still circles |
 
 ### The browser's page
 
@@ -190,6 +191,7 @@ remaining check.
 | Code refreshes | Text changes in place (a value); a keypad mark above says it is typed on the other device, and a QR mark heads *Take from their QR* | — |
 | Copy invitation: press | Scale 0.97 | — |
 | Direct link: off → starting → on (or why not) | The row's content swaps in place; a spinner while it starts | The spinner stays still |
+| Shared by tapping (Android): on, or NFC off | The line (NFC mark and words) or *NFC settings* swaps in place when the app comes back from the system's settings | — |
 
 ### Incoming request (sheet)
 

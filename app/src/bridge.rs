@@ -83,7 +83,12 @@ mod native {
         // ndk-context before this code runs: discovery, internet transfers,
         // the apps list and the foreground service reach Java through it.
         #[cfg(target_os = "android")]
-        dexdrop_net::use_android_context();
+        {
+            dexdrop_net::use_android_context();
+            // Follows the activity in front from now on, for reading by
+            // tapping phones (docs/NFC.md).
+            dexdrop_nfc::use_android_context();
+        }
         let platform = os().name();
         let (state, downloads) = dirs(platform);
         // The device's media and documents, sent from where they are
