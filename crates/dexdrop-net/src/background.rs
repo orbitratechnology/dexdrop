@@ -167,8 +167,12 @@ impl Model {
                 self.visible = s.visible;
             }
             Event::Transfer(t) => {
+                // The driver listens from the engine's start, so a
+                // transfer first seen finished (a small one, accepted
+                // without asking, over before its first progress) ended
+                // now: it is told too.
                 let before = self.transfers.insert(t.id, t.clone());
-                let was_over = before.as_ref().is_none_or(|b| b.state.is_finished());
+                let was_over = before.as_ref().is_some_and(|b| b.state.is_finished());
                 if t.state.is_finished() && !was_over {
                     posts.extend(finished(t));
                 }
@@ -513,6 +517,25 @@ mod tests {
             TransferState::Completed,
         )));
         assert!(!again.iter().any(|p| matches!(p, Post::Finished(_))));
+    }
+
+    /// A transfer over before the driver saw it move (small, accepted
+    /// without asking) is told all the same, once.
+    #[test]
+    fn a_transfer_first_seen_finished_is_told() {
+        let mut model = Model::default();
+        let done = Event::Transfer(transfer(4, Direction::Incoming, TransferState::Completed));
+        let posts = model.apply(&done);
+        assert!(posts.iter().any(|p| matches!(
+            p,
+            Post::Finished(f) if f.title == "Received talk.pdf" && f.text == "From Pixel"
+        )));
+        assert!(
+            !model
+                .apply(&done)
+                .iter()
+                .any(|p| matches!(p, Post::Finished(_)))
+        );
     }
 
     #[test]

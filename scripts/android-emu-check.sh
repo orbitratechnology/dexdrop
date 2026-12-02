@@ -478,7 +478,18 @@ foreground_service() { # foreground_service <tag>: TransferService in the foregr
   printf '%s\n' "$s" >"$out/services-$1.txt"
   return 1
 }
-dexdrop_shown() { sh_ "dumpsys activity activities" | tr -d '\r' | grep -q "ActivityRecord{[^}]*$pkg/"; }
+# Captured before matching: `grep -q` ends a pipe early, which pipefail
+# reads as a failure (a match taken for none: the first run of this step).
+dexdrop_shown() {
+  local a
+  a=$(sh_ "dumpsys activity activities" | tr -d '\r')
+  grep -q "ActivityRecord{[^}]*$pkg/" <<<"$a"
+}
+dexdrop_resumed() {
+  local a
+  a=$(sh_ "dumpsys activity activities" | tr -d '\r')
+  grep -qE "ResumedActivity.*$pkg/" <<<"$a"
+}
 # Removes DexDrop's task (its activity destroyed, its process left), as a
 # swipe in Recents does; `am` spells it differently across versions.
 close_app() {
@@ -507,6 +518,8 @@ if close_app; then
   closed="its task removed, as a swipe in Recents does"
 else
   sh_ input keyevent KEYCODE_HOME
+  sleep 2
+  dexdrop_resumed && { step 09b-still-in-front; fail "DexDrop is still in front after Home: the closed step would test nothing"; }
   closed="in the background (this emulator's am removes no task)"
 fi
 sleep 3
@@ -528,12 +541,16 @@ fi
 wait "$sender" || fail "sending to DexDrop while it was closed failed (cli-send-closed.log)"
 sh_ "pidof $pkg" >/dev/null 2>&1 || fail "the app's process ended while receiving closed"
 note "- 1.5 MB sent to DexDrop while it was closed (trusted, so no question), $(received_intact "$dev/closed.bin")"
-sh_ "dumpsys notification --noredact" | tr -d '\r' >"$out/notifications-closed.txt" 2>/dev/null || true
-if grep -q "dexdrop-done" "$out/notifications-closed.txt"; then
-  note "- Its end is a notification (\"Received …\")"
-else
-  warn "no finished-transfer notification after receiving closed (notifications-closed.txt)"
-fi
+# The background driver's notice (its own channel): DexDrop is not in
+# front, so it is posted; the app's screen posts none on Android.
+told=no
+for _ in $(seq 1 15); do
+  sh_ "dumpsys notification --noredact" | tr -d '\r' >"$out/notifications-closed.txt" 2>/dev/null || true
+  if grep -q "dexdrop-done" "$out/notifications-closed.txt"; then told=yes; break; fi
+  sleep 1
+done
+[ "$told" = yes ] || fail "no finished-transfer notification from the background driver after receiving closed (notifications-closed.txt)"
+note "- Its end is the background driver's notification (\"Received closed.bin\")"
 crash=$(app_crash)
 [ -z "$crash" ] || fail "the app crashed while closed: $crash"
 ad open "$pkg" >/dev/null 2>&1 || true

@@ -432,14 +432,17 @@ fn apply(event: Event) {
             crate::device::buzz(crate::device::Buzz::Request);
             // A system notification, for when the window is in the background.
             // The notification is posted now; the answer (whether the system
-            // showed it) is not needed.
-            drop(show_notification(
-                nsh_core::notifications::Notification::new(
-                    "dexdrop-request",
-                    "Incoming transfer",
-                    text,
-                ),
-            ));
+            // showed it) is not needed. Android's comes from the background
+            // driver instead, with Accept and Decline (docs/BACKGROUND.md).
+            if os() != nsh_core::platform::Os::Android {
+                drop(show_notification(
+                    nsh_core::notifications::Notification::new(
+                        "dexdrop-request",
+                        "Incoming transfer",
+                        text,
+                    ),
+                ));
+            }
         }
         Event::RequestClosed(id) => {
             engine::requests().update(|engine::Requests(all)| all.retain(|r| r.id != id))
@@ -501,7 +504,11 @@ fn notify_finished(t: &dexdrop_core::api::TransferSnapshot) {
         other => (format!("Transfer of {} stopped", t.label), other.label()),
     };
     // The notification is posted now; the answer (whether the system
-    // showed it) is not needed.
+    // showed it) is not needed. Android's comes from the background driver
+    // instead, which posts it only while DexDrop is not in front.
+    if os() == nsh_core::platform::Os::Android {
+        return;
+    }
     drop(show_notification(
         nsh_core::notifications::Notification::new(
             format!("dexdrop-{}", dexdrop_core::hex(&t.id)),

@@ -54,6 +54,11 @@ Until now:
   - `dataSync` is added only while files move. Android 15 caps it at six
     hours a day: past that the service stops (`onTimeout`), and transfers
     go on while the app is in front.
+- **One source of notifications.** On Android the app's screen posts no
+  request or finished notifications of its own; the driver posts them,
+  with buttons, only while DexDrop is not in front. A transfer the driver
+  first sees already finished (small, accepted without asking) is told
+  too.
 - **Progress updates** go out at most every 0.7 s; a change of state or
   buttons shows at once.
 
@@ -128,7 +133,10 @@ it from the start.
     remove`; Home where this emulator's `am` cannot). Its process and
     service run on.
   - The CLI sends it a file by name, received intact with no screen. The
-    end is a notification, and DexDrop opens again.
+    end is the background driver's notification, and DexDrop opens again.
+  - Whether DexDrop is still shown is read from `dumpsys` captured first:
+    `grep -q` in a pipe under `pipefail` once read a match as none, so the
+    step passed with DexDrop in front.
 - iOS's driver type-checked and linted for `aarch64-apple-ios` from any
   host, and on CI's macOS runner (`cargo clippy -p dexdrop-net --target
   aarch64-apple-ios`). The whole app type-checks for iOS too.
