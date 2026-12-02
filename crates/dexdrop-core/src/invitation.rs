@@ -462,9 +462,19 @@ pub fn read_qr_image(bytes: &[u8]) -> Result<String, InviteError> {
     };
     let gray = image.to_luma8();
     let (w, h) = (gray.width() as usize, gray.height() as usize);
-    let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| {
-        gray.get_pixel(x as u32, y as u32).0[0]
-    });
+    read_qr_luma(w, h, gray.as_raw())
+}
+
+/// The invitation in a camera frame's QR code: `luma` is its brightness,
+/// one byte a pixel, `width` × `height` row by row (the Y plane of a
+/// phone camera's YUV frame). Another QR code is [`InviteError::Malformed`],
+/// none [`InviteError::NoQrCode`].
+pub fn read_qr_luma(width: usize, height: usize, luma: &[u8]) -> Result<String, InviteError> {
+    if width == 0 || height == 0 || luma.len() < width * height {
+        return Err(InviteError::NoQrCode);
+    }
+    let mut prepared =
+        rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| luma[y * width + x]);
     let mut found_other = false;
     for grid in prepared.detect_grids() {
         if let Ok((_, text)) = grid.decode() {
@@ -479,6 +489,59 @@ pub fn read_qr_image(bytes: &[u8]) -> Result<String, InviteError> {
     } else {
         InviteError::NoQrCode
     })
+}
+
+#[cfg(test)]
+mod luma_tests {
+    use super::*;
+
+    /// `text` as a camera would see it: a QR code on a light page, dark
+    /// modules `scale` pixels wide, in a frame of `w` × `h`.
+    fn frame(text: &str, w: usize, h: usize, scale: usize) -> Vec<u8> {
+        let (side, modules) = qr_matrix(text).unwrap();
+        let mut luma = vec![230u8; w * h];
+        let (x0, y0) = (w / 2 - side * scale / 2, h / 2 - side * scale / 2);
+        for y in 0..side * scale {
+            for x in 0..side * scale {
+                if modules[(y / scale) * side + x / scale] {
+                    luma[(y0 + y) * w + x0 + x] = 25;
+                }
+            }
+        }
+        luma
+    }
+
+    #[test]
+    fn a_camera_frame_gives_its_invitation() {
+        let text = "DEXDROP1:ABCDEFGHIJKLMNOP";
+        assert_eq!(
+            read_qr_luma(640, 480, &frame(text, 640, 480, 4)).unwrap(),
+            text
+        );
+        // The web page's link to an invitation reads as the invitation.
+        let link = link(text);
+        assert_eq!(
+            read_qr_luma(640, 480, &frame(&link, 640, 480, 3)).unwrap(),
+            link
+        );
+    }
+
+    #[test]
+    fn other_codes_and_empty_frames_say_so() {
+        let other = frame("https://example.com/menu", 640, 480, 4);
+        assert!(matches!(
+            read_qr_luma(640, 480, &other),
+            Err(InviteError::Malformed)
+        ));
+        assert!(matches!(
+            read_qr_luma(640, 480, &vec![128u8; 640 * 480]),
+            Err(InviteError::NoQrCode)
+        ));
+        assert!(matches!(
+            read_qr_luma(640, 480, &[0u8; 10]),
+            Err(InviteError::NoQrCode)
+        ));
+    }
 }
 
 #[cfg(test)]

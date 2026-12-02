@@ -63,6 +63,7 @@ define_class!(
     // SAFETY: NSObject has no subclassing requirements; the delegate
     // methods take the arguments Core NFC passes them.
     #[unsafe(super(NSObject))]
+    #[name = "DexDropNfcReaderDelegate"]
     #[ivars = Ivars]
     struct ReaderDelegate;
 

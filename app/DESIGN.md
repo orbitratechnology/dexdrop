@@ -137,6 +137,7 @@ remaining check.
 | Text page: Add to send | Back to Send, the text's file row appears with the selection | Instant |
 | Device list: send progress | `ui::progress` fill eases `base` | Instant |
 | Sent / waiting | Glyph changes color (`soft_glyph`) | Instant |
+| Scan QR (code page; Receive's Take from their QR) | The scanner covers the screen as the platform presents a full-screen page (iOS's modal rise, Android's activity), the camera live under a dimmed viewfinder (Android) with a line of help and Cancel; it closes by itself once it sees an invitation, and the page moves on as a typed code does | Platform's |
 | Files chosen (phones that read NFC) | *Tap to send* sits above the selection, still: Android reads while it shows, with no motion of its own; a phone read sends at once, and the page gives way to the transfer as Send does | — |
 | *Tap an Android phone* (iPhone) | iOS's own sheet | Platform's |
 

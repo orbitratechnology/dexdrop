@@ -42,6 +42,11 @@ the direct link's joiner (ADR-011). It is added only for device packages
 as they are, and the simulator does not launch an ad hoc app with this
 one (CI run 144: `simctl launch` refused it).
 
+Live QR scanning (docs/SCANNING.md) brings `crates/dexdrop-scan`'s
+`scan.aar`: the scanner activity (portrait, not exported), `CAMERA` (which
+NSH declares too) and `android.hardware.camera` not required; on iOS the
+camera's usage text, which the app's `nsh.json` sets.
+
 Tapping phones (docs/NFC.md) brings its own: `crates/dexdrop-nfc`'s
 `nfc.aar` (the card's `HostApduService` with DexDrop's application ID,
 `NFC`, and `android.hardware.nfc` / `android.hardware.nfc.hce` not

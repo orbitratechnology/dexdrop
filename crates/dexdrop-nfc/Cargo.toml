@@ -10,7 +10,7 @@ publish.workspace = true
 dexdrop-core = { path = "../dexdrop-core" }
 log = "0.4"
 
-# The Java bridge and the card's service (android/, scripts/build-nfc-aar.sh),
+# The Java bridge and the card's service (android/, scripts/build-aar.sh nfc),
 # reached with the Java VM and application Context NSH sets in ndk-context.
 # No C build step, so it type-checks for Android on any host.
 [target.'cfg(target_os = "android")'.dependencies]

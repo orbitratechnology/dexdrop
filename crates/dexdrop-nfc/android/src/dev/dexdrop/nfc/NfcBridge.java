@@ -37,7 +37,7 @@ import java.util.concurrent.TimeUnit;
  * activity in front from when it is made (the app makes it at start), and
  * turns reader mode on for whichever one is in front while a read waits.
  *
- * <p>Build with scripts/build-nfc-aar.sh.
+ * <p>Build with scripts/build-aar.sh nfc.
  */
 public final class NfcBridge {
     private static final String TAG = "DexDropNfc";

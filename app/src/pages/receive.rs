@@ -108,7 +108,7 @@ pub fn page() -> impl IntoElement {
 /// hosts, and its invitation carries the network.
 fn take_card() -> impl IntoElement {
     let camera = signal(false);
-    spawn(async move { camera.set(nsh_extra::camera::available().await) });
+    spawn(async move { camera.set(send::can_scan().await) });
     ui::tile()
         .self_stretch()
         .items_center()

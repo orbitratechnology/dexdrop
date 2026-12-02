@@ -32,6 +32,10 @@ dexdrop-core = { path = "../crates/dexdrop-core" }
 # reader; none elsewhere. Its [package.metadata.nsh] adds nfc.aar (Android)
 # and the Core NFC usage text and application ID (iOS) to the packages.
 dexdrop-nfc = { path = "../crates/dexdrop-nfc" }
+# Live QR scanning (docs/SCANNING.md): the camera full screen until it sees
+# an invitation; Android's activity (scan.aar) and iOS's AVFoundation, none
+# elsewhere (the photo of nsh-extra's camera then).
+dexdrop-scan = { path = "../crates/dexdrop-scan" }
 log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 env_logger = "0.11"

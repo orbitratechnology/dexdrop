@@ -51,8 +51,9 @@ map_files() {
         out+=(android engine app) ;;
       crates/dexdrop-photos/*)
         out+=(apple app) ;;
-      # Tapping phones (docs/NFC.md): Android's card and reader, iOS's reader.
-      crates/dexdrop-nfc/* | scripts/build-nfc-aar.sh)
+      # Tapping phones (docs/NFC.md) and live scanning (docs/SCANNING.md):
+      # each with Android and iOS code.
+      crates/dexdrop-nfc/* | crates/dexdrop-scan/* | scripts/build-aar.sh)
         out+=(android apple app) ;;
       crates/dexdrop-net/src/discovery/bonjour.rs)
         out+=(apple engine) ;;
@@ -201,6 +202,7 @@ self_test() {
   expect "crates/dexdrop-net/android/dev/dexdrop/NsdBridge.java" "" "android engine app"
   expect "crates/dexdrop-photos/src/ios.rs" "" "apple app"
   expect "crates/dexdrop-nfc/android/nfc.aar" "" "android apple app"
+  expect "crates/dexdrop-scan/src/ios.rs" "" "android apple app"
   expect "app/src/pages/send.rs" "" "app"
   expect "app/src/pages/send.rs" '+    #[cfg(target_os = "android")]' "app android"
   expect "app/src/files.rs" ' #[cfg(target_os = "ios")]' "app apple"

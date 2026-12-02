@@ -1870,7 +1870,7 @@ pub fn code_page() -> impl IntoElement {
     let entry = signal(String::new());
     // Phones with a camera scan the other device's QR code (FR-024).
     let camera = signal(false);
-    spawn(async move { camera.set(nsh_extra::camera::available().await) });
+    spawn(async move { camera.set(can_scan().await) });
     let submit = move || {
         let value = entry.get_untracked();
         let value = value.trim();
@@ -2010,11 +2010,35 @@ async fn decode_qr(
     bridge::off_thread(move || dexdrop_core::invitation::read_qr_image(&bytes)).await
 }
 
-/// Reads the other device's QR code with the system's camera (FR-024,
-/// `nsh-extra`'s `camera`): the user takes a photo of it, which is read as
-/// a picture is (FR-025) and not kept. The photo comes scaled to 2048 px,
-/// where QR modules stay several pixels wide.
+/// Whether this device can scan a QR code: live (`dexdrop-scan`, phones
+/// with a camera), else by taking a photo (`nsh-extra`'s camera).
+pub async fn can_scan() -> bool {
+    dexdrop_scan::available() || nsh_extra::camera::available().await
+}
+
+/// Reads the other device's QR code (FR-024). Live where the device can
+/// (docs/SCANNING.md): the camera full screen until it sees an invitation,
+/// which goes to `then` at once, with nothing to press; other codes are
+/// passed over. Elsewhere the system's camera takes a photo of it
+/// (`nsh-extra`'s `camera`), read as a picture is (FR-025) and not kept.
 pub fn scan_qr(then: impl FnOnce(String) + 'static) {
+    if dexdrop_scan::available() {
+        spawn(async move {
+            match bridge::off_thread(dexdrop_scan::scan_invitation).await {
+                Some(Ok(Some(text))) => then(text),
+                Some(Ok(None)) | None => {}
+                Some(Err(err)) => toast(NoticeKind::Error, err.to_string()),
+            }
+        });
+        return;
+    }
+    take_qr_photo(then);
+}
+
+/// Takes a photo of the other device's QR code with the system's camera
+/// and reads it as a picture. The photo comes scaled to 2048 px, where QR
+/// modules stay several pixels wide.
+fn take_qr_photo(then: impl FnOnce(String) + 'static) {
     let mut request = nsh_extra::camera::PhotoRequest::default();
     request.max_dimension = Some(nsh_core::geometry::DevicePixels(2048));
     spawn(async move {

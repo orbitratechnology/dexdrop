@@ -93,9 +93,9 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo clippy -p dexdrop-net --target aarch64-apple-ios -- -D warnings
       # Core NFC's reader (docs/NFC.md): tapping an Android phone.
-      - name: Lint NFC for iOS
+      - name: Lint NFC and the live scanner for iOS
         if: runner.os == 'macOS'
-        run: cargo clippy -p dexdrop-nfc --target aarch64-apple-ios -- -D warnings
+        run: cargo clippy -p dexdrop-nfc -p dexdrop-scan --target aarch64-apple-ios -- -D warnings
       - run: cargo test -p dexdrop-core -p dexdrop-net -p dexdrop-web -p dexdrop-cli --features dexdrop-net/test-relay,dexdrop-web/test-relay
         env:
           # Windows' Credential Manager works on CI: the key must go there.
@@ -148,8 +148,8 @@ jobs:
       # then the headless UI): the app and the PhotoKit crate are checked
       # here, as the engine's crates are in their job.
       - run: cargo fmt --all --check
-      - run: cargo clippy -p dexdrop-app -p dexdrop-photos -p dexdrop-nfc --all-targets -- -D warnings
-      - run: cargo test -p dexdrop-app -p dexdrop-nfc
+      - run: cargo clippy -p dexdrop-app -p dexdrop-photos -p dexdrop-nfc -p dexdrop-scan --all-targets -- -D warnings
+      - run: cargo test -p dexdrop-app -p dexdrop-nfc -p dexdrop-scan
 
   package-linux:
     name: Package Linux
@@ -497,6 +497,12 @@ jobs:
           for class in NfcBridge ApduService; do
             grep -qa "Ldev/dexdrop/nfc/$class;" "$RUNNER_TEMP"/dex/classes*.dex || { echo "::error::dev.dexdrop.nfc.$class (dexdrop-nfc's nfc.aar) is not in the APK"; exit 1; }
           done
+          # The live scanner (docs/SCANNING.md, crates/dexdrop-scan/android/scan.aar).
+          for class in ScanBridge ScannerActivity; do
+            grep -qa "Ldev/dexdrop/scan/$class;" "$RUNNER_TEMP"/dex/classes*.dex || { echo "::error::dev.dexdrop.scan.$class (dexdrop-scan's scan.aar) is not in the APK"; exit 1; }
+          done
+          grep -q "dev.dexdrop.scan.ScannerActivity" <<<"$manifest" || { echo "::error::the manifest lacks the scanner activity"; exit 1; }
+          grep -A2 'android.hardware.camera"' <<<"$manifest" | grep -q 'required.*=0x0\|required.*false' || { echo "::error::the camera became required"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: dexdrop-android

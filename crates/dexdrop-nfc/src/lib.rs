@@ -16,7 +16,7 @@
 //!
 //! The exchange itself is [`dexdrop_core::nfc`]'s. This crate is the
 //! platforms' part, behind [`Backend`]: Android's through a Java bridge
-//! (`android/`, built into `android/nfc.aar` by `scripts/build-nfc-aar.sh`),
+//! (`android/`, built into `android/nfc.aar` by `scripts/build-aar.sh nfc`),
 //! iOS's through `objc2-core-nfc`. Elsewhere, and in headless tests unless
 //! they [`set_backend`] a fake, there is none: nothing shows a tap.
 

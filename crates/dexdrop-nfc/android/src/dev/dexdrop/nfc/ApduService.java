@@ -12,12 +12,12 @@ import java.util.Map;
  * length, with its response, made by the Rust side
  * ({@code dexdrop_core::nfc::Card}). It holds no protocol of its own.
  *
- * <p>With no table (nothing shared: the app is not on Receive or a shown
- * invitation, or its process was started for this service alone) every
+ * <p>With no table (nothing shared: the app is in the background or reading,
+ * or its process was started for this service alone) every
  * command answers {@code 6A82}, not found, so a reader learns this phone
  * shares nothing.
  *
- * <p>Declared in nfc.aar's manifest (scripts/build-nfc-aar.sh): exported to
+ * <p>Declared in nfc.aar's manifest (scripts/build-aar.sh nfc): exported to
  * the system only, which binds it with {@code BIND_NFC_SERVICE}.
  */
 public final class ApduService extends HostApduService {

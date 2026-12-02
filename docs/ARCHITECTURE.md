@@ -979,3 +979,30 @@ Status: accepted. Built and tested headless; not yet tried on phones
   is read.
 - *Desktops' NFC readers* (PC/SC): rare on computers, and a computer can
   always show or scan the QR code.
+
+## ADR-016: Scanning QR codes live, with DexDrop's own scanner
+
+Status: accepted. Built and tested headless; not yet tried on phones
+(docs/SCANNING.md).
+
+- **Live, not a photo.** *Scan QR* used to take a photo with the system's
+  camera and read it (FR-024), because NSH (0.7.2, and still 0.8.0) has no
+  camera preview. Now the camera shows full screen and every frame is read
+  until an invitation shows. The scanner closes by itself and the
+  invitation goes on at once, with no shutter and nothing to press after.
+- **Only invitations end a scan.** Other QR codes are passed over, so a
+  menu or Wi-Fi code next to the screen never ends the scan with an error.
+- **Each platform's own camera, one crate** (`crates/dexdrop-scan`, as
+  `dexdrop-nfc`): `Backend` with `set_backend` for tests.
+  - Android: an activity of DexDrop's own (Camera2), not Google's code
+    scanner. That one needs Google Play services and a dozen libraries
+    from Google's Maven, and phones without Play services would lose it.
+  - iOS: AVFoundation's capture session and QR detection in a view
+    controller. VisionKit's `DataScannerViewController` is Swift-only.
+- **One decoder.** Android's frames are read in Rust with the `rqrr`
+  decoder that reads photos and pictures (`read_qr_luma`). The Java hands
+  over brightness and knows nothing of invitations. iOS uses AVFoundation's
+  detector, which is the system's and fast. Its results pass the same
+  `is_invitation` check.
+- **The photo stays the fallback** where nothing scans live (no camera
+  found, simulators), and *QR picture* reads screenshots everywhere.

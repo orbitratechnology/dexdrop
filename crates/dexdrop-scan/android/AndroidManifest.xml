@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- dexdrop-scan's part of the app's manifest (docs/SCANNING.md): an .aar's
+     permissions, features and components join the app's
+     (https://nsh.dev/docs/packaging.md#java-code). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.dexdrop.scan">
+    <uses-sdk android:minSdkVersion="26"/>
+    <!-- NSH declares it too (a web view's camera); the scanner asks for it
+         the first time it opens. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Not required: phones and tablets without a back camera install
+         DexDrop and pick a picture of the code instead. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <application>
+        <!-- The live scanner: full screen, upright, not exported. -->
+        <activity android:name="dev.dexdrop.scan.ScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"/>
+    </application>
+</manifest>

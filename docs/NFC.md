@@ -100,7 +100,7 @@ shows.
   methods take and return text, called from Rust threads.
 - `ApduService`: the card, a `HostApduService` answering from the table.
 
-`scripts/build-nfc-aar.sh` builds them into `android/nfc.aar`. The
+`scripts/build-aar.sh nfc` builds them into `android/nfc.aar`. The
 crate's `Cargo.toml` lists it under `[package.metadata.nsh.android]
 libraries`, and NSH merges the aar into the package (classes, `res/`,
 manifest). The aar carries:
