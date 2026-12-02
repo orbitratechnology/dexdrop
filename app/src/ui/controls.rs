@@ -567,7 +567,7 @@ pub fn toggle(
     on_change: impl Fn(bool) + 'static,
 ) -> AnyElement {
     if mobile() {
-        nsh_core::mobile::switch()
+        nsh_system_controls::switch()
             .checked(checked)
             .on_change(move |on: &bool| on_change(*on))
             .accessibility_label(label)
@@ -672,11 +672,11 @@ fn segments<T: Copy + PartialEq + 'static>(
             .unwrap_or(0) as u32
     };
     if os().name() == "ios" {
-        return nsh_core::mobile::segmented_control()
+        return nsh_system_controls::segmented_control()
             .items(
                 items
                     .iter()
-                    .map(|(_, l, _)| nsh_core::mobile::SegmentedControlItem::new(*l))
+                    .map(|(_, l, _)| nsh_system_controls::SegmentedControlItem::new(*l))
                     .collect::<Vec<_>>(),
             )
             .selected_index(index)

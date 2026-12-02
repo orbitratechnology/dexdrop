@@ -435,6 +435,43 @@ Rust. Tests:
 the packaged APK's manifest back (permissions, queries, the share-sheet
 filters, the icon, the bridges' classes).
 
+### 0.8.0
+
+NSH 0.8.0 (https://github.com/longbridge/nsh/releases/tag/v0.8.0, the last
+minor release before the API freeze planned for 0.9.0). What it changed
+for DexDrop:
+
+- **Moved out of `nsh-core`.** The system's switch and segmented control
+  left `nsh_core::mobile` for the `nsh-system-controls` module (0.2, the
+  same API: `switch()`, `segmented_control()`, `SegmentedControlItem`);
+  the share sheet left `nsh_core::share` for `nsh-extra`'s `share`
+  feature (`nsh_extra::share::show`, async, the same `ShareRequest`). Both
+  come in as Cargo dependencies, as nshm modules do. `TabBar` stays in
+  `nsh_core::mobile`.
+- **Renamed to match TSX.** `Screen` is `NavPage` (also `Stack` →
+  `NavStack`, `Modal` → `Dialog`); the old names are deprecated, which
+  CI's `-D warnings` refuses.
+- **Assets.** `assets!()`'s `source` is an `Option` (known only where it
+  was built): `dev_assets` skips the others.
+- **Unchanged, so the workarounds stay.** Android's native tab bar still
+  paints its own Material background and takes only a tint
+  (`dexdrop_net::system_bars`, `BarPaint.java`, which finds the bar and
+  NSH's front activity as before). Text sized to its content keeps its
+  thin space (`ui::fit`). Windows now registers file drop targets on the
+  app's own windows (#3409), the cause of the refused drops; the
+  window-wide drop target stays, as it suits every page.
+- **Taken as is.** Smaller release builds (prebuilt objects, LTO,
+  compressed APK libraries), macOS scrolling and text performance,
+  Android fixes (presses between sibling views, keyboard and safe area on
+  rotation), dialogs focusing their first control, focus rings that a
+  clipping ancestor would cut drawn inside. The quit change (an app
+  without window scenes quits when its window closes) does not apply:
+  `application.quitMode` is `lastWindowClosed` (ADR-006).
+
+Pins (`=0.8.0`), `nsh.json`'s range (`>=0.8.0, <0.9`), CI's
+`NSH_VERSION` and the agent skills (`skills-lock.json`) moved together.
+Rust stays at 1.97+.
+
 ### 0.7.2 (patch release)
 
 NSH 0.7.2 changes only how TSX places text written straight in a

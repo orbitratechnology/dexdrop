@@ -7,7 +7,7 @@
 use dexdrop_core::api::{Command, NoticeKind, TransferState};
 use nsh_base::{nav_page, nav_stack, theme};
 use nsh_core::{
-    element::{AccessibilityRole, Screen},
+    element::{AccessibilityRole, NavPage},
     mobile::{TabBarItem, tab_bar},
     prelude::*,
 };
@@ -395,7 +395,7 @@ fn tab_stack(t: Tab) -> impl IntoElement {
 /// A page: the system's header on phones (a large title at a tab's root
 /// on iOS), the app's own on desktops and the web. Home's header is the
 /// app's icon and name, centered.
-fn page(title: pages::Title, root: bool, home: bool, content: AnyElement) -> Screen {
+fn page(title: pages::Title, root: bool, home: bool, content: AnyElement) -> NavPage {
     let t = title.clone();
     let ios = nsh_core::element::os() == nsh_core::platform::Os::Ios;
     let screen = nav_page()
