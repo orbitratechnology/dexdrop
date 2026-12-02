@@ -122,6 +122,13 @@ it from the start.
   the Java built by `scripts/build-nsd-dex.sh`, its manifest entries
   checked by aapt2 and by CI's APK check.
 
+- `scripts/android-emu-check.sh` (CI's Android emulator check), step 3b:
+  - The service runs with nothing moving (*Ready to receive*).
+  - DexDrop's task is removed as a swipe in Recents does (`am stack
+    remove`; Home where this emulator's `am` cannot). Its process and
+    service run on.
+  - The CLI sends it a file by name, received intact with no screen. The
+    end is a notification, and DexDrop opens again.
 - iOS's driver type-checked and linted for `aarch64-apple-ios` from any
   host, and on CI's macOS runner (`cargo clippy -p dexdrop-net --target
   aarch64-apple-ios`). The whole app type-checks for iOS too.

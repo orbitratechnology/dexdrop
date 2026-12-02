@@ -465,6 +465,84 @@ wait "$inbox" 2>/dev/null
 [ "$got_sum" = "$src_sum" ] || fail "the file the CLI received differs from the one picked"
 note "- Resumed from the app: the CLI received \`$out_file\` byte-identical (SHA-256)"
 
+# 3b. With the app closed (docs/BACKGROUND.md, ADR-017): DexDrop stays
+#     reachable (Settings › This phone, on by default), so its foreground
+#     service runs with nothing moving ("Ready to receive"); its task is
+#     removed as swiping it away in Recents does (else it goes to the
+#     background); a trusted CLI then sends to it by name, the engine
+#     receives with no screen, and the end is a notification.
+foreground_service() { # foreground_service <tag>: TransferService in the foreground
+  local s
+  s=$(sh_ "dumpsys activity services $pkg" | tr -d '\r')
+  case "$s" in *TransferService*isForeground=true*) return 0 ;; esac
+  printf '%s\n' "$s" >"$out/services-$1.txt"
+  return 1
+}
+dexdrop_shown() { sh_ "dumpsys activity activities" | tr -d '\r' | grep -q "ActivityRecord{[^}]*$pkg/"; }
+# Removes DexDrop's task (its activity destroyed, its process left), as a
+# swipe in Recents does; `am` spells it differently across versions.
+close_app() {
+  local task how
+  task=$(sh_ "dumpsys activity recents" | tr -d '\r' | grep "A=[0-9]*:$pkg" | grep -oE ' #[0-9]+' | head -1 | tr -d ' #')
+  [ -n "$task" ] || return 1
+  for how in "am stack remove $task" "cmd activity stack remove $task" "am task remove $task" "cmd activity task remove $task"; do
+    sh_ "$how" >/dev/null 2>&1 || true
+    sleep 2
+    dexdrop_shown || return 0
+  done
+  return 1
+}
+tap_only Share || true
+tap_only Done || tap_only "Navigate up" || true
+ready=no
+for _ in $(seq 1 10); do
+  if foreground_service ready; then ready=yes; break; fi
+  sleep 1
+done
+[ "$ready" = yes ] || { step 09b-not-ready; fail "no foreground TransferService with nothing moving: DexDrop is not staying reachable (services-ready.txt)"; }
+sh_ "dumpsys notification --noredact" | tr -d '\r' >"$out/notifications-ready.txt" 2>/dev/null || true
+grep -q "Ready to receive" "$out/notifications-ready.txt" || warn "the \"Ready to receive\" notification is not listed (notifications-ready.txt)"
+note "- Ready to receive: the foreground service runs with nothing moving"
+if close_app; then
+  closed="its task removed, as a swipe in Recents does"
+else
+  sh_ input keyevent KEYCODE_HOME
+  closed="in the background (this emulator's am removes no task)"
+fi
+sleep 3
+sh_ "pidof $pkg" >/dev/null 2>&1 || fail "the app's process ended when it closed: nothing can receive"
+foreground_service closed || fail "the service stopped when the app closed (services-closed.txt)"
+note "- DexDrop closed, $closed: its process and service run on"
+sh_ "head -c 1500000 /dev/urandom > $dev/closed.bin" || fail "could not create the file to send"
+dexdrop --state "$dev/s" send "$name" "$dev/closed.bin" >"$out/cli-send-closed.log" 2>&1 &
+sender=$!
+for _ in $(seq 1 60); do
+  kill -0 "$sender" 2>/dev/null || break
+  sleep 1
+done
+if kill -0 "$sender" 2>/dev/null; then
+  sh_ "pkill -f '$dev/dexdrop'" >/dev/null 2>&1 || true
+  kill "$sender" 2>/dev/null
+  fail "sending to DexDrop while it was closed did not finish within 60 s (cli-send-closed.log)"
+fi
+wait "$sender" || fail "sending to DexDrop while it was closed failed (cli-send-closed.log)"
+sh_ "pidof $pkg" >/dev/null 2>&1 || fail "the app's process ended while receiving closed"
+note "- 1.5 MB sent to DexDrop while it was closed (trusted, so no question), $(received_intact "$dev/closed.bin")"
+sh_ "dumpsys notification --noredact" | tr -d '\r' >"$out/notifications-closed.txt" 2>/dev/null || true
+if grep -q "dexdrop-done" "$out/notifications-closed.txt"; then
+  note "- Its end is a notification (\"Received …\")"
+else
+  warn "no finished-transfer notification after receiving closed (notifications-closed.txt)"
+fi
+crash=$(app_crash)
+[ -z "$crash" ] || fail "the app crashed while closed: $crash"
+ad open "$pkg" >/dev/null 2>&1 || true
+front
+ad wait text "Nearby" 30000 >/dev/null 2>&1 || ad wait text "closed.bin" 30000 >/dev/null 2>&1 ||
+  { step 09c-reopened; fail "DexDrop did not open again after receiving closed"; }
+step 09c-reopened
+note "- Opened again: the same engine, the transfer listed"
+
 # 4. Apps: the list of installed apps (needs the manifest's <queries>, which
 #    dexdrop-net's Cargo.toml declares), then one app into the
 #    selection as its APK.
