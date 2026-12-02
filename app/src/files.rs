@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use dexdrop_core::{api::NoticeKind, format, store::FileItem};
 use nsh_base::theme;
-use nsh_core::{ResizeMode, prelude::*, share::ShareRequest};
+use nsh_core::{ResizeMode, prelude::*};
+use nsh_extra::share::{ShareRequest, show as share};
 
 use crate::{
     state::{desktop_platform, toast},

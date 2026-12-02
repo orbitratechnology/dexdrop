@@ -231,3 +231,37 @@ fn mobile_data_asks_before_sending_over_the_internet() {
     app.wait_for_within("label:/^Laptop, /", Duration::from_secs(5))
         .unwrap();
 }
+
+/// Files dropped anywhere in the window go to Send: on Home, on another
+/// tab, on Send itself (one target around everything, so no part of a page
+/// refuses them, as Windows does where it finds no target on the way up).
+#[test]
+fn files_dropped_anywhere_go_to_send() {
+    let (mut app, dir) = start();
+    let file = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, vec![7u8; 1024]).unwrap();
+        format!("file://{}", path.display())
+    };
+    // Home: Send opens with the file.
+    app.drop_files("text:Nearby", vec![file("a.pdf")]).unwrap();
+    app.wait_for_within("id:next", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for("a.pdf").unwrap();
+    // Another tab: back to Send, the file added.
+    app.press_key("mod+2").unwrap();
+    app.wait_for("Files you send and receive show up here.")
+        .unwrap();
+    app.drop_files(
+        "text:Files you send and receive show up here.",
+        vec![file("b.pdf")],
+    )
+    .unwrap();
+    app.wait_for_within("b.pdf", Duration::from_secs(5))
+        .unwrap();
+    assert!(app.shows("a.pdf"));
+    // Send itself: added where it is.
+    app.drop_files("text:a.pdf", vec![file("c.pdf")]).unwrap();
+    app.wait_for_within("c.pdf", Duration::from_secs(5))
+        .unwrap();
+}

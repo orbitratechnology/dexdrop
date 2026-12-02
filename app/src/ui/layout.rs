@@ -31,35 +31,32 @@ pub fn mobile() -> bool {
 /// The height of the tab bar a narrow window draws (desktops, the web).
 pub const DRAWN_TAB_BAR: f32 = 56.0;
 
-/// The height of the tab bar the app draws on Android, above the system's
-/// navigation (gesture handle or buttons).
-pub const ANDROID_TAB_BAR: f32 = 68.0;
+/// The height of the system's tab bar on Android (Material 3's), above the
+/// system's navigation (gesture handle or buttons), which it reaches under.
+pub const ANDROID_TAB_BAR: f32 = 80.0;
 
-/// Whether the app draws its own tab bar: everywhere but iOS, whose
-/// system bar takes the app's colors. Android's Material bar takes the
-/// phone's wallpaper colors (Material You); NSH 0.7.0 sets only the chosen
-/// tab's color.
+/// Whether the app draws its own tab bar: in a narrow window on a desktop
+/// or the web, which have no system tab bar. Phones show the system's
+/// (iOS's in the app's colors; Android's Material bar painted in the app's
+/// background, `dexdrop_net::system_bars`).
 pub fn drawn_tabs() -> bool {
-    os() != nsh_core::platform::Os::Ios
+    !mobile()
 }
 
-/// The height of the drawn tab bar, the system's navigation below it
-/// included.
+/// The height of the drawn tab bar.
 pub fn drawn_tab_bar_height() -> f32 {
-    if os() == nsh_core::platform::Os::Android {
-        ANDROID_TAB_BAR + nsh_core::element::safe_area().bottom.0
-    } else {
-        DRAWN_TAB_BAR
-    }
+    DRAWN_TAB_BAR
 }
 
 /// How far above the window's bottom edge a bar floating over a page sits:
 /// clear of the tab bar (the system's on iOS, about 96 pt with the home
-/// indicator; the drawn one elsewhere), or at the edge when a sidebar
-/// holds the tabs.
+/// indicator; Android's, 80 dp above its navigation; the drawn one
+/// elsewhere), or at the edge when a sidebar holds the tabs.
 pub fn above_tab_bar() -> f32 {
     if crate::state::wide() {
         0.0
+    } else if os() == nsh_core::platform::Os::Android {
+        ANDROID_TAB_BAR + nsh_core::element::safe_area().bottom.0
     } else if !drawn_tabs() {
         96.0
     } else {

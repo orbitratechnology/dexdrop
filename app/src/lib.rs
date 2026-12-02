@@ -39,9 +39,13 @@ fn native(registry: &mut Registry) {
 pub fn dev_assets() -> Option<std::path::PathBuf> {
     let dir = std::env::temp_dir().join("dexdrop-dev-assets");
     for file in assets!() {
+        // NSH 0.8.0: the source file is known only where it was built.
+        let Some(source) = file.source else {
+            continue;
+        };
         let to = dir.join(file.path());
         std::fs::create_dir_all(to.parent()?).ok()?;
-        std::fs::copy(file.source, &to).ok()?;
+        std::fs::copy(source, &to).ok()?;
     }
     Some(dir)
 }

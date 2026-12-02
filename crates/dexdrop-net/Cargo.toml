@@ -16,6 +16,9 @@ futures-util = "0.3.34"
 getrandom = "0.4.3"
 if-addrs = "0.15.0"
 iroh = "1.5.0"
+# The Bluetooth handover's key agreement, encryption and signature
+# (src/ble.rs); already built for rustls.
+ring = "0.17.14"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = "1.0.229"
 serde_json = "1.0.154"
@@ -42,11 +45,18 @@ mdns-sd = { version = "0.22.0", features = ["async"] }
 # with the Java VM and application Context NSH puts in ndk-context (which
 # Iroh's DNS resolver and network watcher read too).
 # Windows' direct link (src/direct/win.rs): the Wi-Fi Direct publisher in
-# legacy mode (a soft access point) and the WLAN API, with the windows
-# crate the app's NSH backend already builds.
+# legacy mode (a soft access point) and the WLAN API; its Bluetooth
+# (src/ble/win.rs): WinRT's GATT server, advertisement watcher and GATT
+# client. The windows crate is the one the app's NSH backend already builds.
 [target."cfg(windows)".dependencies]
 windows = { version = "0.62", features = [
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_Advertisement",
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Devices_Radios",
     "Devices_WiFiDirect",
+    "Foundation_Collections",
+    "Storage_Streams",
     "Security_Credentials",
     "Win32_Foundation",
     "Win32_NetworkManagement_Ndis",
@@ -68,6 +78,18 @@ objc2 = "0.6"
 objc2-background-tasks = { version = "0.3", default-features = false, features = ["std", "BGTask", "BGTaskRequest", "BGTaskScheduler", "block2", "dispatch2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSProgress", "NSString"] }
 objc2-network-extension = { version = "0.3", default-features = false, features = ["std", "block2"] }
+
+# Bluetooth on Apple devices (src/ble/apple.rs): CoreBluetooth, its
+# delegates' callbacks on a queue of their own.
+[target."cfg(target_vendor = \"apple\")".dependencies.objc2-core-bluetooth]
+version = "0.3"
+default-features = false
+features = ["std", "dispatch2", "CBAdvertisementData", "CBATTRequest", "CBAttribute", "CBCentral", "CBCentralManager", "CBCentralManagerConstants", "CBCharacteristic", "CBError", "CBManager", "CBPeer", "CBPeripheral", "CBPeripheralManager", "CBService", "CBUUID"]
+
+[target."cfg(target_vendor = \"apple\")".dependencies]
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSString", "NSUUID", "NSValue"] }
 
 [target."cfg(target_os = \"android\")".dependencies]
 jni = "0.21"
@@ -113,6 +135,11 @@ permissions = [
     "READ_MEDIA_AUDIO",
     "READ_MEDIA_VISUAL_USER_SELECTED",
     "READ_EXTERNAL_STORAGE",
+    # Bluetooth (src/ble.rs): advertising and connecting, Android 12+
+    # ("Nearby devices", asked with NEARBY_WIFI_DEVICES); BLUETOOTH_SCAN
+    # comes with its attribute from android/direct-link.aar.
+    "BLUETOOTH_ADVERTISE",
+    "BLUETOOTH_CONNECT",
 ]
 # The service the system starts (src/android_service.rs, docs/BACKGROUND.md):
 # not exported, reachable by nearby devices (connectedDevice) and moving
@@ -123,6 +150,11 @@ application = [
     '<receiver android:name="dev.dexdrop.TransferActions" android:exported="false"/>',
     # The document picker's host (src/assets.rs): invisible, not exported.
     '<activity android:name="dev.dexdrop.PickerActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true"/>',
+    # DexDrop in the share sheet (android/dev/dexdrop/ShareActivity.java):
+    # one file or several, any type, read where they are. NSH's own entry
+    # (from nsh.json's MIME types, which the app no longer lists) copies
+    # each file and leaves out those over 256 MB.
+    '<activity android:name="dev.dexdrop.ShareActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true"><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter><intent-filter><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter></activity>',
 ]
 
 [lints.rust]

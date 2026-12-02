@@ -1,5 +1,5 @@
-//! Home: send or receive, nearby devices, what is moving now, and recent
-//! transfers.
+//! Home: send or receive, nearby devices (centered), and what is moving
+//! now. Past transfers are in History.
 
 use dexdrop_core::{
     api::{Command, PeerInfo, TransferSnapshot},
@@ -12,22 +12,14 @@ use nsh_core::prelude::*;
 use crate::state::engine;
 use crate::{
     bridge,
-    pages::{body, history, send, transfer},
-    state::{Picked, Route, Tab, open, picked, push, set_tab},
+    pages::{body, send, transfer},
+    state::{Picked, Route, Tab, picked, push, set_tab},
     ui::{self, Icon, Tone, Variant, muted, space},
 };
 
 pub fn page() -> impl IntoElement {
-    let dropping = signal(false);
     view()
         .flex_1()
-        .on_file_drag_enter(move |_: &FileDragEvent| dropping.set(true))
-        .on_file_drag_leave(move || dropping.set(false))
-        .on_file_drop(move |event: &FileDropEvent| {
-            dropping.set(false);
-            send::select(send::file_paths(&event.uris));
-            push(Route::Send);
-        })
         .child(body(
             view()
                 .gap(px(space::XXL))
@@ -42,12 +34,10 @@ pub fn page() -> impl IntoElement {
                 ))
                 .child(nearby())
                 .child(far_devices())
-                .child(recent())
                 // Room for the actions floating over the bottom.
                 .child(view().h(move || -> Length { px(actions_height()).into() })),
         ))
         .child(actions())
-        .child(when(move || dropping.get(), drop_hint))
 }
 
 /// The height the floating actions take: both side by side, or one above
@@ -84,13 +74,12 @@ fn status() -> impl IntoElement {
         })
     };
     ui::pressable()
+        .test_id("status")
         .accessibility_label(move || Some(SharedString::from(format!("This device: {}", line()))))
         .on_press(|| set_tab(Tab::Settings))
+        // A pill as wide as its words, centered (its words end in a thin
+        // space, `ui::fit`, so a rounded measure does not cut the name).
         .self_center()
-        // As wide as it may be, the words taking the room beside the dot: a
-        // pill hugging its words was cut short on phones whose system font
-        // is wider than the one measured.
-        .w_full()
         .max_w(px(360.0))
         .min_h(px(ui::hit()))
         .flex_row()
@@ -106,8 +95,8 @@ fn status() -> impl IntoElement {
         })
         .child(ui::dot(tone))
         .child(
-            text(line)
-                .flex_1()
+            text(move || ui::fit(&line()))
+                .flex_shrink(1.0)
                 .number_of_lines(1)
                 .text_size(px(ui::size::SMALL))
                 .font_weight(FontWeight::MEDIUM)
@@ -134,11 +123,83 @@ fn actions() -> impl IntoElement {
                 .flex_row()
                 .gap(px(space::M))
                 .style_when(ui::large_text, |s| s.flex_col())
-                .child(action(Icon::Send, "Send", true, || push(Route::Send)))
-                .child(action(Icon::Receive, "Receive", false, || {
-                    push(Route::Receive)
-                })),
+                .child(
+                    when(choosing, || {
+                        // Choosing devices: put the choice away, or send
+                        // to them (now, with files chosen; else choose).
+                        view()
+                            .flex_1()
+                            .flex_row()
+                            .gap(px(space::M))
+                            .style_when(ui::large_text, |s| s.flex_col())
+                            .child(action(Icon::ArrowRight, "Cancel", false, || {
+                                picked().set(Picked::default())
+                            }))
+                            .child(
+                                ui::hero_btn_with(Icon::Send, send_to_chosen_label, true)
+                                    .test_id("send-chosen")
+                                    .on_press(send_to_chosen)
+                                    .flex_1(),
+                            )
+                    })
+                    .otherwise(|| {
+                        view()
+                            .flex_1()
+                            .flex_row()
+                            .gap(px(space::M))
+                            .style_when(ui::large_text, |s| s.flex_col())
+                            .child(action(Icon::Send, "Send", true, || push(Route::Send)))
+                            .child(action(Icon::Receive, "Receive", false, || {
+                                push(Route::Receive)
+                            }))
+                    }),
+                ),
         )
+}
+
+/// Several devices are being chosen (a long press on one started it).
+fn choosing() -> bool {
+    picked().with(|p| p.choosing)
+}
+
+fn send_to_chosen_label() -> String {
+    match picked().with(|p| p.ids.len()) {
+        1 => "Send to 1 device".to_owned(),
+        n => format!("Send to {n} devices"),
+    }
+}
+
+/// Sends to the chosen devices: at once when files are chosen already,
+/// else on to choose them (Send's button then sends to all).
+fn send_to_chosen() {
+    let ids = picked().with_untracked(|p| p.ids.clone());
+    if send::has_selection() {
+        send::send_to_many(ids);
+    } else {
+        picked().update(|p| p.choosing = false);
+        push(Route::Send);
+    }
+}
+
+/// Adds a device to the devices being chosen, or takes it out (starting
+/// the choice with it); none left ends the choice.
+fn toggle_chosen(id: dexdrop_core::identity::PeerId) {
+    crate::device::buzz(crate::device::Buzz::Tap);
+    picked().update(|p| {
+        if !p.choosing {
+            p.ids.clear();
+            p.choosing = true;
+        }
+        match p.ids.iter().position(|x| *x == id) {
+            Some(i) => {
+                p.ids.remove(i);
+            }
+            None => p.ids.push(id),
+        }
+        if p.ids.is_empty() {
+            p.choosing = false;
+        }
+    });
 }
 
 /// One of the two actions: a hero button, filled (Send) or on the card
@@ -250,15 +311,11 @@ fn nearby() -> impl IntoElement {
                     },
                 )),
         )
-        .child(when(empty, looking).otherwise(move || {
-            ui::side_scroll(
-                view()
-                    .flex_row()
-                    .gap(px(space::L))
-                    .py(px(space::XS))
-                    .child(each(peers, |p: &PeerInfo| p.peer_id, |p, _| bubble(p))),
-            )
-        }))
+        .child(
+            when(empty, looking).otherwise(move || {
+                devices(each(peers, |p: &PeerInfo| p.peer_id, |p, _| bubble(p)))
+            }),
+        )
 }
 
 /// Devices this one exchanged files with, not on this network: reached over
@@ -278,36 +335,72 @@ fn far_devices() -> impl IntoElement {
         move || {
             view()
                 .gap(px(space::M))
-                .child(ui::section("Your devices"))
-                .child(ui::side_scroll(
-                    view()
-                        .flex_row()
-                        .gap(px(space::L))
-                        .py(px(space::XS))
-                        .child(each(far, |p: &PeerInfo| p.peer_id, |p, _| known_bubble(p))),
-                ))
+                .child(ui::section("Your devices").w_full().text_center())
+                .child(devices(each(
+                    far,
+                    |p: &PeerInfo| p.peer_id,
+                    |p, _| known_bubble(p),
+                )))
         },
     )
 }
 
-/// A nearby device: tap to send to it.
+/// Devices, centered under their heading, in rows that wrap: one device
+/// sits in the middle, more spread from it.
+fn devices(each: impl IntoElement) -> impl IntoElement {
+    view()
+        .test_id("devices")
+        .w_full()
+        .flex_row()
+        .flex_wrap()
+        .justify_center()
+        .gap(px(space::L))
+        .py(px(space::XS))
+        .child(each)
+}
+
+/// A nearby device: tap to send to it. A long press (Shift-, Ctrl- or
+/// Cmd-click on a computer) starts choosing several: taps then add or take
+/// one out, each chosen with a ring and a check.
 fn bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
+    let b = device_bubble(peer, true);
+    let id = peer.with_untracked(|p| p.peer_id);
+    b.on_long_press(move || toggle_chosen(id))
+}
+
+/// A device's bubble; `choosable`: a nearby device, which a long press or
+/// a modified click adds to the devices being chosen (a device known from
+/// before keeps its long press for its menu).
+fn device_bubble(peer: ReadSignal<PeerInfo>, choosable: bool) -> View {
     let name = move || peer.with(|p| p.name.clone());
     let platform = move || peer.with(|p| p.platform.clone());
+    let id = peer.with_untracked(|p| p.peer_id);
+    let chosen = move || picked().with(|p| p.choosing && p.ids.contains(&id));
     view()
+        .test_id("device")
         .role(nsh_core::element::AccessibilityRole::Button)
         .focusable(true)
         .focus_visible(ui::ring)
-        .label(format!(
-            "Send to {}",
-            peer.with_untracked(|p| p.name.clone())
-        ))
-        .on_press(move || {
-            let id = peer.with_untracked(|p| p.peer_id);
-            if send::has_selection() {
+        .label(move || {
+            let name = peer.with(|p| p.name.clone());
+            match (choosing(), chosen()) {
+                (true, true) => format!("{name}, chosen"),
+                (true, false) => format!("Choose {name}"),
+                _ => format!("Send to {name}"),
+            }
+        })
+        .accessibility_state(move || AccessibilityState {
+            selected: chosen(),
+            ..Default::default()
+        })
+        .on_press(move |e: &PressEvent| {
+            let m = e.modifiers;
+            if choosable && (choosing() || m.shift || m.ctrl || m.cmd) {
+                toggle_chosen(id);
+            } else if send::has_selection() {
                 send::send_to(dexdrop_core::api::Target::Peer(id));
             } else {
-                picked().set(Picked(Some(id)));
+                picked().set(Picked::one(id));
                 crate::state::picked_code().set(crate::state::PickedCode(None));
                 push(Route::Send);
             }
@@ -316,13 +409,42 @@ fn bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
         .items_center()
         .gap(px(space::S))
         .active(|s| s.scale(ui::pressed(ui::motion::PRESS_ICON)))
-        .child(ui::far_avatar(
-            name,
-            platform,
-            move || peer.with(|p| p.avatar.clone()),
-            60.0,
-            move || !peer.with(|p| p.nearby),
-        ))
+        .child(
+            view()
+                .p(px(3.0))
+                .rounded(px(ui::radius::FULL))
+                .border(px(2.0))
+                .border_color(move || {
+                    if chosen() {
+                        theme().primary
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .child(ui::far_avatar(
+                    name,
+                    platform,
+                    move || peer.with(|p| p.avatar.clone()),
+                    60.0,
+                    move || !peer.with(|p| p.nearby),
+                ))
+                .child(when(chosen, || {
+                    view()
+                        .absolute()
+                        .right(px(-2.0))
+                        .top(px(-2.0))
+                        .size(px(22.0))
+                        .rounded(px(ui::radius::FULL))
+                        .items_center()
+                        .justify_center()
+                        .bg(move || theme().primary)
+                        .border(px(2.0))
+                        .border_color(move || theme().background)
+                        .child(ui::icon(Icon::Check, 12.0, move || {
+                            theme().primary_foreground
+                        }))
+                })),
+        )
         .child(
             text(name)
                 .text_size(px(ui::size::CAPTION))
@@ -338,7 +460,7 @@ fn bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
 /// click, a held finger, Shift+F10 or the Menu key) offers Forget.
 fn known_bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
     let forget = ui::Action::new("Forget", move || ask_forget(peer.get_untracked())).destructive();
-    ui::context_menu(bubble(peer), vec![forget])
+    ui::context_menu(device_bubble(peer, false), vec![forget])
 }
 
 /// Asks, then forgets a device known from before: it leaves Your devices
@@ -387,9 +509,10 @@ fn looking() -> impl IntoElement {
         }
     };
     // The radar centered, the Wi‑Fi mark large in it (dimmed while this
-    // network keeps devices apart), a few words below; a plain card.
-    ui::tile()
-        .shadow_none()
+    // network keeps devices apart), a few words below, on the page itself
+    // (no card).
+    view()
+        .test_id("looking")
         .items_center()
         .gap(px(space::M))
         .py(px(space::XL))
@@ -437,58 +560,6 @@ fn looking() -> impl IntoElement {
                     .on_press(crate::device::open_settings)
             },
         ))
-}
-
-// ---------------------------------------------------------------- recent
-
-fn recent() -> impl IntoElement {
-    let entries =
-        move || crate::state::history().with(|h| h.0.iter().take(4).cloned().collect::<Vec<_>>());
-    when(
-        move || crate::state::history().with(|h| !h.0.is_empty()),
-        move || {
-            view()
-                .gap(px(space::M))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(ui::section("Recent").flex_1())
-                        .child(
-                            ui::link_btn("See all").on_press(|| open(Tab::History, Route::Root)),
-                        ),
-                )
-                .child(ui::group().child(each(
-                    entries,
-                    |h: &HistoryEntry| h.transfer_id.clone(),
-                    |h, i| {
-                        view()
-                            .child(when(move || i.get() > 0, || ui::separator(68.0)))
-                            .child(history::row(move || Some(h.get())))
-                    },
-                )))
-        },
-    )
-}
-
-/// The overlay while files are dragged over the window.
-fn drop_hint() -> impl IntoElement {
-    view()
-        .absolute()
-        .top(px(space::L))
-        .left(px(space::L))
-        .right(px(space::L))
-        .bottom(px(space::L))
-        .rounded(px(ui::radius::xxl()))
-        .bg(move || theme().card.opacity(0.92))
-        .shadow_xl()
-        .items_center()
-        .justify_center()
-        .gap(px(space::M))
-        .pointer_events(PointerEvents::None)
-        .child(ui::art(ui::Art::Drop, 180.0))
-        .child(ui::strong("Drop to send"))
 }
 
 /// What a past transfer says in one line.

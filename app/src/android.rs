@@ -49,6 +49,44 @@ fn direct_link_permissions() -> &'static [&'static str] {
 
 /// Asks for what hosting a direct link needs, unless it is allowed
 /// already; whether it is allowed now.
+/// What Bluetooth needs (ADR-018): finding, advertising to and connecting
+/// to nearby devices from Android 12 ("Nearby devices", asked with hosting a
+/// direct link, which a handover starts), location before.
+fn bluetooth_permissions() -> &'static [&'static str] {
+    match assets::android_api_level() {
+        33.. => &[
+            "android.permission.BLUETOOTH_SCAN",
+            "android.permission.BLUETOOTH_ADVERTISE",
+            "android.permission.BLUETOOTH_CONNECT",
+            "android.permission.NEARBY_WIFI_DEVICES",
+        ],
+        31..=32 => &[
+            "android.permission.BLUETOOTH_SCAN",
+            "android.permission.BLUETOOTH_ADVERTISE",
+            "android.permission.BLUETOOTH_CONNECT",
+            "android.permission.ACCESS_FINE_LOCATION",
+        ],
+        _ => &["android.permission.ACCESS_FINE_LOCATION"],
+    }
+}
+
+/// Asks once for what Bluetooth needs (one system prompt, "Nearby
+/// devices"), unless allowed already; whether it is allowed now. The
+/// engine starts the radio when told to look again.
+pub async fn ask_bluetooth() -> bool {
+    let names = bluetooth_permissions();
+    if permissions::states(names).is_ok_and(|s| s.iter().all(|s| *s == Permission::Granted)) {
+        return true;
+    }
+    match permissions::request(names).await {
+        Ok(states) => states.contains(&Permission::Granted),
+        Err(err) => {
+            log::warn!("bluetooth: {err}");
+            false
+        }
+    }
+}
+
 pub async fn ask_direct_link() -> bool {
     let names = direct_link_permissions();
     if permissions::states(names).is_ok_and(|s| s.iter().all(|s| *s == Permission::Granted)) {

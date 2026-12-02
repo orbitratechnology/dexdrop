@@ -10,6 +10,7 @@ pub mod android_service;
 pub mod apps;
 pub mod assets;
 pub mod background;
+pub mod ble;
 mod browser;
 pub mod direct;
 pub mod discovery;
@@ -27,6 +28,7 @@ mod outgoing;
 pub mod pairing;
 pub mod remote;
 pub mod session;
+pub mod system_bars;
 pub mod tls;
 pub mod wire;
 

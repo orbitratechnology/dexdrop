@@ -435,6 +435,50 @@ Rust. Tests:
 the packaged APK's manifest back (permissions, queries, the share-sheet
 filters, the icon, the bridges' classes).
 
+### 0.8.0
+
+NSH 0.8.0 (https://github.com/longbridge/nsh/releases/tag/v0.8.0, the last
+minor release before the API freeze planned for 0.9.0). What it changed
+for DexDrop:
+
+- **Moved out of `nsh-core`.** The system's switch and segmented control
+  left `nsh_core::mobile` for the `nsh-system-controls` module (0.2, the
+  same API: `switch()`, `segmented_control()`, `SegmentedControlItem`);
+  the share sheet left `nsh_core::share` for `nsh-extra`'s `share`
+  feature (`nsh_extra::share::show`, async, the same `ShareRequest`). Both
+  come in as Cargo dependencies, as nshm modules do. `TabBar` stays in
+  `nsh_core::mobile`.
+- **Renamed to match TSX.** `Screen` is `NavPage` (also `Stack` →
+  `NavStack`, `Modal` → `Dialog`); the old names are deprecated, which
+  CI's `-D warnings` refuses.
+- **Assets.** `assets!()`'s `source` is an `Option` (known only where it
+  was built): `dev_assets` skips the others.
+- **Unchanged, so the workarounds stay.** Android's native tab bar still
+  paints its own Material background and takes only a tint
+  (`dexdrop_net::system_bars`, `BarPaint.java`, which finds the bar and
+  NSH's front activity as before). Text sized to its content keeps its
+  thin space (`ui::fit`). Windows now registers file drop targets on the
+  app's own windows (#3409), the cause of the refused drops; the
+  window-wide drop target stays, as it suits every page.
+- **Taken as is.** Smaller release builds (prebuilt objects, LTO,
+  compressed APK libraries), macOS scrolling and text performance,
+  Android fixes (presses between sibling views, keyboard and safe area on
+  rotation), dialogs focusing their first control, focus rings that a
+  clipping ancestor would cut drawn inside. The quit change (an app
+  without window scenes quits when its window closes) does not apply:
+  `application.quitMode` is `lastWindowClosed` (ADR-006).
+- **The web test runner sees nothing.** `nsh test --target web` reports
+  an empty screen for every app's page, the app `nsh init --template rust`
+  makes included (`waitFor("id:count")` times out, "on screen: []"), while
+  the packaged and the development page render and work in headless
+  Chromium. The browser check (`e2e/web.test.ts`) runs its same two steps
+  in Playwright instead (`e2e/web-browser.cjs`, docs/TESTING.md); the
+  `nsh test` file stays for when the runner works again.
+
+Pins (`=0.8.0`), `nsh.json`'s range (`>=0.8.0, <0.9`), CI's
+`NSH_VERSION` and the agent skills (`skills-lock.json`) moved together.
+Rust stays at 1.97+.
+
 ### 0.7.2 (patch release)
 
 NSH 0.7.2 changes only how TSX places text written straight in a
@@ -664,7 +708,15 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
 - **Android** (phase 2): a Wi-Fi Direct group the phone owns, which any
   device joins as an ordinary WPA2 network, so one host serves every
   platform; `WifiNetworkSpecifier` to join, with the engine's sockets
-  bound to the joined network. Its runtime permission is asked only when
+  bound to the joined network. Another Android phone's group (its name
+  ends in `-Android`) is joined as a Wi-Fi Direct client with its name
+  and passphrase (`WifiP2pConfig.Builder`, Android 10+): no system dialog
+  and no scan for a network to pick, which on real phones took 20 s and
+  more before the "Connect" dialog came up, at every transfer;
+  `WifiNetworkSpecifier` remains the fallback and the way to join other
+  platforms' networks. Wi-Fi off: Android's Wi-Fi panel (apps cannot
+  switch it on), with a line saying why, and the transfer goes on as soon
+  as it is on. Hosting and joining log how long they took (`DexDropDirect`). Its runtime permission is asked only when
   the user starts a direct link. The permissions that need manifest
   attributes come from a small `.aar` (`android/direct-link.aar`),
   because NSH's manifest keys take names only.
@@ -898,6 +950,20 @@ going back keeps the page, opening another forgets it), with the
 platform's own Cmd+[ / Cmd+] (Apple) or Alt+← / Alt+→ too. A focused text
 field keeps its arrows (NSH's `KeyOptions::when` default).
 
+*From the first real devices* (an Android phone and a Windows PC):
+sharing a 3 GB file to DexDrop did nothing, because NSH's share receiver
+copies each shared file into the app's cache and leaves out those over
+256 MB (512 MB a share, 16 files). DexDrop now has its own share-sheet
+activity (`ShareActivity`, dexdrop-net's Android bridges), which keeps the
+`content://` references and hands them, with the read permission, to the
+app's single-task activity: the files are read where they are, as picked
+documents are (ADR-009), whatever their size. NSH's receiver is off
+(`nsh.json` lists no MIME types), so the sheet lists DexDrop once; the cost
+is Linux's Open With, which NSH builds from the same MIME types. URIs of
+DexDrop's own providers are refused (another app could otherwise make it
+send its private files). And Windows refused files dropped on Send: the
+drop target is now the whole window.
+
 **Not done, and why.**
 
 - *An internet→LAN upgrade in the middle of a transfer* (CONNECTIVITY
@@ -1066,3 +1132,115 @@ notification, because DexDrop never asked to show notifications.
 - **Earlier iOS, or a refused submission:** UIKit's half-minute background
   task.
 - What iOS stops resumes on return, as before.
+
+## ADR-018: Bluetooth finds devices and hands over the way to them
+
+**Context.** Two devices with no Wi-Fi in common (a phone on mobile data
+beside a laptop on Ethernet, a café, a car, a field) found each other only
+through a code or a QR code, and the direct link (ADR-011) needed the
+receiver to start it by hand. CONNECTIVITY 4.4 planned BLE for exactly
+this: discovery and the handover of credentials, nothing more.
+
+**Decision.**
+
+- *What goes over Bluetooth.* Each visible device advertises DexDrop's
+  service (`ble::SERVICE_UUID`) with no name in the advertisement, and
+  serves a GATT service with two characteristics:
+  - the **card** (read): peer ID, name, platform, avatar, so a device in
+    range shows in Nearby as one on the same Wi-Fi does (claims, as mDNS's
+    TXT records are: TLS checks the peer ID when connecting);
+  - the **handover** (write a request, read the answer): the sender says
+    who it is and whether it can join a network; the device answers with
+    a single-use invitation, the one its QR code would carry. When the
+    sender can join one and this device can host, the answer waits until
+    the direct link it starts for it is up (a few seconds), and carries it.
+  Bluetooth carries a few hundred bytes; the files go over the network in
+  common, the direct link or the internet, as from a scanned invitation.
+- *The handover is sealed and signed* (`ble::seal_answer`,
+  `ble::open_answer`): anyone in range may listen, and a device may answer
+  in another's place. The request carries a fresh X25519 key; the answer
+  carries the device's fresh key, its identity's Ed25519 key and its
+  signature over both fresh keys, then the invitation sealed with
+  ChaCha20-Poly1305 under a key from their agreement. The sender takes it
+  only when that identity key is the peer ID it dials and the signature
+  holds: a listener learns neither the network's passphrase nor the
+  token, and a device in the middle cannot answer for another. Binary,
+  about 450 bytes: within a GATT value's 512.
+- *In the engine.* `ble::Radio` is the platform's Bluetooth (advertise,
+  scan, serve, exchange); `ble::Loopback` connects the radios of one
+  process for tests (`tests/ble.rs`: two engines with no discovery and no
+  address in common find each other, and the file goes over the network
+  the receiver hosts for the handover). Devices in range are in
+  `Ctx::ble_peers`; a send to one with no address on a network starts with
+  the handover (`outgoing::handover`). The radio follows visibility (a
+  hidden device neither advertises nor scans), is tried again every 30 s
+  when it could not start (off, not allowed), and at once when the app
+  comes back. A direct link a handover started stops after 3 idle minutes.
+- *Platforms.* iPhones and Macs: CoreBluetooth (`ble/apple.rs`), its
+  peripheral manager serving the card and the handover and its central
+  manager scanning and exchanging, both on a dispatch queue of their own;
+  `NSBluetoothAlwaysUsageDescription` in both Info.plists, the radio
+  started only after the first-launch explanation (whose words now name
+  Bluetooth); CI's Macs run without it (`DEXDROP_BLE=none`: no device to
+  find, and the prompt would cover the app). A Mac App Store build would
+  also need the sandbox's Bluetooth entitlement. Android
+  (`android/dev/dexdrop/BleBridge.java`: an LE
+  advertiser and scanner, a GATT server and client), with the "Nearby
+  devices" permission asked once at launch (Bluetooth's three, and
+  NEARBY_WIFI_DEVICES so a handover can host; location before Android 12),
+  BLUETOOTH_SCAN declared never for location, Bluetooth not required to
+  install. Windows (`ble/win.rs`): WinRT's GATT service provider serves
+  and advertises the service, an advertisement watcher filtered on it
+  scans, and `BluetoothLEDevice` reads cards and exchanges; a PC whose
+  adapter cannot take the peripheral role still finds the others and
+  hands over to them; no permission is asked. Linux (`ble/linux.rs`):
+  BlueZ on the system bus (zbus, as the direct link): the service, its two
+  characteristics and an advertisement exported under `/dev/dexdrop/ble`
+  and registered with the adapter's `GattManager1` and
+  `LEAdvertisingManager1`, a discovery filter on the service, and
+  `Device1.Connect` with the characteristics' `ReadValue`/`WriteValue` as
+  the client. A computer with no adapter, or with it off, says so in the
+  log and finds devices over the network and QR codes as before.
+- *Bluetooth off.* Android asks to turn it on (its own dialog, one tap)
+  when the radio starts with it off, at most once a day; the bridge
+  follows the adapter, and the engine starts the radio the moment it is
+  on (`RadioEvent::Switched`) rather than at its next 30 s retry. A
+  handover waits up to 75 s for its answer, as a receiver whose Wi-Fi is
+  off is first asked to turn it on.
+- *Wi-Fi Aware* (CONNECTIVITY 4.4a). A request says whether its sender
+  can join a Wi-Fi Aware data path (flags byte, bit 2); a receiver that
+  can too publishes an Aware service for the handover
+  (`DirectLink::host_aware`, `Band::Aware`) rather than a Wi-Fi Direct
+  group: no prompt on the sender, and both stay on their Wi-Fi. The
+  sender finds the service, opens the data path and connects to the
+  receiver's link-local address on it (`Joined::host`). Only handover
+  answers carry it; QR codes never do. Android only (10+, with the
+  hardware, asked each time: Aware comes and goes); iOS 26's framework is
+  Swift-only.
+
+- *The sender hosts for a device that cannot.* A request says whether
+  its sender can host (flags byte, bit 4). A device that cannot host but
+  can join (an iPhone, a Mac) answers such a request with
+  `ble::host_for_me`: a fresh key, sealed and signed as an invitation
+  would be. The sender then turns the send into one that waits to be
+  dialed (ADR-011 phase 5; no browser invitation is shown for it), hosts,
+  and writes the device an offer over Bluetooth (`ble::offer`: `DXO1`, its
+  peer ID's first 8 bytes, the length, its wait's invitation sealed to
+  that key and signed). The device opens it only with the key it gave,
+  checks it is that sender's, answers `DXA1`, and takes it as a scanned
+  one (`incoming::take`): it joins the network and is asked to accept
+  the files as any. The device that dials in must be the one offered to.
+  If hosting fails, the offer still carries the internet address; if the
+  offer cannot be delivered, the wait ends and the send retries.
+- *Fitting a GATT value.* Invitations sent over Bluetooth (answers,
+  offers) leave out the device's name (its card says it), then addresses,
+  then the relay hint, until sealed they fit 512 bytes (`ble::fit`).
+
+**Not done yet.**
+
+- A transfer taken this way does not resume after its link drops (as for
+  any taken invitation): the send has to be started again.
+- Real radios are not in CI (the Android emulator has no Bluetooth peer,
+  the runners no adapter): the engine is tested with the loopback radio,
+  BlueZ's server side by unit tests, Apple's and Windows' radios are
+  type-checked (on Linux) and compiled (on their CI runners).

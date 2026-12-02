@@ -148,8 +148,13 @@ fn a_transfer_finishes_after_the_screen_closes() {
     let got = dir.path().join("pixel-downloads").join("talk.pdf");
     assert_eq!(std::fs::read(&got).unwrap(), bytes);
 
-    // The screen opened again: the same engine, and what happened.
+    // The screen opened again: the same engine, and what happened (in
+    // History: Home shows only what is moving now; Android's tabs are the
+    // system's, so the app's shortcut opens it).
     let mut app = open(&data);
+    app.wait_for_within("Nearby", Duration::from_secs(5))
+        .unwrap();
+    app.press_key("mod+2").unwrap();
     app.wait_for_within("talk.pdf", Duration::from_secs(5))
         .unwrap();
     assert!(
@@ -160,7 +165,7 @@ fn a_transfer_finishes_after_the_screen_closes() {
     // Settings › This phone: on by default; off is saved. (The phone's
     // switch is Android's own, which headless cannot flip: its command goes
     // to the same kept engine, as the switch sends it.)
-    app.press("text:Settings").unwrap();
+    app.press_key("mod+3").unwrap();
     app.wait_for_within("id:background-receive", Duration::from_secs(5))
         .unwrap();
     assert!(app.shows("Receive when DexDrop is closed"));

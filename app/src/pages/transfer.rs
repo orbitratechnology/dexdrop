@@ -9,7 +9,8 @@ use dexdrop_core::{
     store::Direction,
 };
 use nsh_base::theme;
-use nsh_core::{prelude::*, share::ShareRequest};
+use nsh_core::prelude::*;
+use nsh_extra::share::{ShareRequest, show as share};
 
 use crate::state::engine;
 use crate::{
@@ -857,7 +858,7 @@ fn after(
                         if let Err(err) = shared.await {
                             toast(
                                 dexdrop_core::api::NoticeKind::Error,
-                                format!("Could not share: {err:?}"),
+                                format!("Could not share: {}", err.message),
                             );
                         }
                     });

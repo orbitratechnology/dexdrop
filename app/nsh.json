@@ -3,7 +3,7 @@
   "id": "dev.dexdrop.app",
   "version": "0.1.0",
   "build": 1,
-  "nsh": ">=0.7.2, <0.8",
+  "nsh": ">=0.8.0, <0.9",
   "icon": {
     "ios": "icon-ios.png",
     "macos": "icon-macos.png",
@@ -41,10 +41,6 @@
   "fileTypes": [
     {
       "name": "File",
-      "mimeTypes": [
-        "*/*",
-        "application/octet-stream"
-      ],
       "contentTypes": [
         "public.data"
       ]
@@ -64,6 +60,7 @@
         "_dexdrop._tcp"
       ],
       "NSCameraUsageDescription": "DexDrop reads the QR code on your other device's screen to connect to it.",
+      "NSBluetoothAlwaysUsageDescription": "DexDrop finds your devices nearby with Bluetooth, even with no Wi-Fi in common, and sends files to them directly.",
       "BGTaskSchedulerPermittedIdentifiers": [
         "dev.dexdrop.app.transfer.*"
       ],
@@ -94,6 +91,7 @@
       "NSBonjourServices": [
         "_dexdrop._tcp"
       ],
+      "NSBluetoothAlwaysUsageDescription": "DexDrop finds your devices nearby with Bluetooth, even with no Wi-Fi in common, and sends files to them directly.",
       "LSApplicationCategoryType": "public.app-category.utilities"
     }
   },

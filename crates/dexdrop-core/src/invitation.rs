@@ -169,6 +169,12 @@ pub enum Band {
     Ghz2_4,
     /// The system chose.
     Auto,
+    /// Wi-Fi Aware (Neighbor Awareness Networking): no access point and no
+    /// system prompt; `ssid` is the service the host publishes, and the
+    /// host's address is found when the data path comes up. Offered only
+    /// to a device that said it can join one (a Bluetooth handover), never
+    /// in a QR code, which versions before it could not read.
+    Aware,
 }
 
 /// The internet address of an invited device: its raw Ed25519 public key

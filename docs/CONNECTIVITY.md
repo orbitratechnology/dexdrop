@@ -47,8 +47,9 @@ an IP address, and TCP + TLS 1.3 runs over it as it does today.
 | Host an access point others join | Yes: a Wi-Fi Direct group's credentials let ordinary Wi-Fi clients join it as an access point ("DIRECT-xx"); also `LocalOnlyHotspot` (system picks the SSID and band) | No | No (Internet Sharing is not programmable) | Yes: `WiFiDirectAdvertisementPublisher` with `LegacySettings` (SSID, passphrase) is a soft AP ordinary clients join | Yes: NetworkManager hotspot (`nmcli`, D-Bus) |
 | Join a given network from the app | Android 10+: `WifiNetworkSpecifier` (a system confirmation, an app-bound network the sockets must be bound to) | `NEHotspotConfiguration` (a system prompt; "Hotspot Configuration" entitlement) | CoreWLAN `associate` | WLAN API (`WlanConnect`) | NetworkManager |
 | Apple peer-to-peer Wi-Fi (AWDL) | No | Yes: Bonjour with peer-to-peer included (`kDNSServiceFlagsIncludeP2P` / `includePeerToPeer`) | Yes, the same | No | No |
-| BLE advertise + scan + GATT | Yes (`BLUETOOTH_SCAN`/`ADVERTISE`/`CONNECT`, Android 12+) | Yes (CoreBluetooth; limited advertising in the background) | Yes (CoreBluetooth) | Yes (WinRT advertisement publisher and watcher) | Yes (BlueZ, the `bluer` crate) |
+| BLE advertise + scan + GATT | Yes (`BLUETOOTH_SCAN`/`ADVERTISE`/`CONNECT`, Android 12+) | Yes (CoreBluetooth; limited advertising in the background) | Yes (CoreBluetooth) | Yes (WinRT GATT service provider and advertisement watcher) | Yes (BlueZ over D-Bus) |
 | Bluetooth Classic data | Yes | No (MFi only) | Yes | Yes | Yes |
+| Wi-Fi Aware (NAN) data path | Yes on phones with the hardware, Android 10+ (`WifiAwareManager`, `WifiAwareNetworkSpecifier`): no access point, no prompt, Wi-Fi stays connected | iOS 26's WiFiAware framework: Swift only, with a managed entitlement | No | No | No |
 
 NSH has no API for any of these (its hardware docs: an app's own crate
 reaches the system's frameworks). They are engine-side bridges, as
@@ -370,6 +371,9 @@ section).
 
 ### 4.4 BLE: finding each other and handing over credentials
 
+**Status:** built on Android, iPhones, Macs, Windows and Linux, the
+engine tested with a loopback radio (ADR-018).
+
 BLE does what the survey assigns it, and nothing more.
 
 - **Advertising:**
@@ -391,7 +395,32 @@ BLE does what the survey assigns it, and nothing more.
   - Android 12+ needs the Bluetooth permissions above.
   - Desktops without Bluetooth keep using mDNS and QR.
 - **Effort:** medium to large. Bridges: Android (Java), Apple
-  (CoreBluetooth, `objc2`), Windows (WinRT), Linux (`bluer`).
+  (CoreBluetooth, `objc2`), Windows (WinRT), Linux (BlueZ over D-Bus with
+  `zbus`, rather than `bluer`, so as not to add a second D-Bus stack).
+
+### 4.4a Wi-Fi Aware between two Android phones
+
+**Status:** built on Android (ADR-018), the engine tested with the
+loopback link; not yet run between two real phones.
+
+Two phones that both have Wi-Fi Aware hand over to it instead of a Wi-Fi
+Direct group: the sender's Bluetooth request says it can join one
+(`ble::Request::aware`), the receiver publishes a service for the
+transfer (`DexDrop-xy`, a passphrase of its own), the sender finds it,
+says so, and both open a data path secured with the passphrase; the
+sender connects to the receiver's link-local address on it
+(`Joined::host`). Compared with joining a Wi-Fi Direct group:
+
+- no system dialog on the sender (`WifiNetworkSpecifier` shows one);
+- both phones stay on their Wi-Fi network (a group's client usually
+  leaves it);
+- discovery and setup take a second or two, as fast as a group.
+
+Only a device that said it can join one gets an Aware service: QR codes
+never carry it (versions before it could not read them), and a sender
+without Aware gets the Wi-Fi Direct group. iPhones are not included:
+iOS 26's WiFiAware framework is Swift-only and needs a managed
+entitlement, which a Rust app built by NSH cannot use yet.
 
 ### 4.5 An adaptive link manager, and upgrades in the middle of a transfer
 

@@ -73,8 +73,20 @@ pub trait DirectLink: Send + Sync + std::fmt::Debug + 'static {
     /// Stops hosting.
     fn stop(&self);
     /// Joins the network `hint` names; returns once joined. Dropping what
-    /// it returns leaves the network.
+    /// it returns leaves the network. A hint whose band is
+    /// [`Band::Aware`] is a Wi-Fi Aware service to find and connect to.
     fn join(&self, hint: &DirectHint) -> Result<Box<dyn Joined>, String>;
+    /// This device can host and join Wi-Fi Aware data paths (Android 10+
+    /// with the hardware): no access point, no system prompt, and both
+    /// keep their Wi-Fi network.
+    fn can_aware(&self) -> bool {
+        false
+    }
+    /// Publishes a Wi-Fi Aware service for one transfer, which a device
+    /// that can join one connects to (`Band::Aware`).
+    fn host_aware(&self) -> Result<Hosted, String> {
+        Err("This device has no Wi-Fi Aware.".into())
+    }
 }
 
 /// A network this device hosts.
@@ -116,6 +128,12 @@ pub trait Joined: Send + Sync {
         let _ = socket;
         Ok(())
     }
+    /// The host's address at `port`, where the network told it rather
+    /// than the hint (a Wi-Fi Aware peer's link-local address).
+    fn host(&self, port: u16) -> Option<std::net::SocketAddr> {
+        let _ = port;
+        None
+    }
 }
 
 /// Whether `ip` is on the same /24 as `host`: this device has an address
@@ -146,6 +164,15 @@ pub fn new_credentials() -> (String, String) {
     (format!("DIRECT-{tag}-DexDrop"), passphrase)
 }
 
+/// Credentials for a Wi-Fi Aware service: its name (`DexDrop-` and two
+/// random characters; Aware's names allow letters, digits, `-` and `.`)
+/// and a 16-character passphrase.
+pub fn new_aware_credentials() -> (String, String) {
+    let (ssid, passphrase) = new_credentials();
+    let tag = &ssid["DIRECT-".len().."DIRECT-".len() + 2];
+    (format!("DexDrop-{tag}"), passphrase)
+}
+
 /// A direct link over loopback, for tests (and the app's headless tests,
 /// `DEXDROP_DIRECT_LINK=loopback`): hosting "starts" a network at
 /// 127.0.0.1/8, and joining any valid hint succeeds. It counts what it was
@@ -157,11 +184,16 @@ pub struct Loopback {
     pub joins: AtomicUsize,
     /// When set, hosting fails with this reason.
     pub refuse_host: Mutex<Option<String>>,
+    /// It joins but cannot host (as an iPhone or a Mac).
+    pub joins_only: std::sync::atomic::AtomicBool,
+    /// It can do Wi-Fi Aware too; `aware_hosts` counts those hosted.
+    pub aware: std::sync::atomic::AtomicBool,
+    pub aware_hosts: AtomicUsize,
 }
 
 impl DirectLink for Loopback {
     fn can_host(&self) -> bool {
-        true
+        !self.joins_only.load(Ordering::SeqCst)
     }
 
     fn can_join(&self) -> bool {
@@ -190,6 +222,25 @@ impl DirectLink for Loopback {
 
     fn stop(&self) {
         self.stops.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn can_aware(&self) -> bool {
+        self.aware.load(Ordering::SeqCst)
+    }
+
+    fn host_aware(&self) -> Result<Hosted, String> {
+        if !self.can_aware() {
+            return Err("This device has no Wi-Fi Aware.".into());
+        }
+        self.aware_hosts.fetch_add(1, Ordering::SeqCst);
+        let (ssid, passphrase) = new_aware_credentials();
+        Ok(Hosted {
+            ssid,
+            passphrase,
+            band: Band::Aware,
+            ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            prefix: 8,
+        })
     }
 
     fn join(&self, hint: &DirectHint) -> Result<Box<dyn Joined>, String> {
@@ -222,6 +273,17 @@ mod tests {
         };
         assert!(hint.is_valid());
         assert_ne!(new_credentials(), new_credentials());
+        let (service, passphrase) = new_aware_credentials();
+        assert!(
+            service.starts_with("DexDrop-") && service.len() == 10,
+            "{service}"
+        );
+        assert!(
+            service
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        );
+        assert_eq!(passphrase.len(), 16);
     }
 
     /// A Wi-Fi Direct group's devices (192.168.49.0/24) are on it; others,

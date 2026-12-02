@@ -168,6 +168,15 @@ pub const HERO: f32 = 64.0;
 /// and Receive), a capsule `HERO` tall on a shadow, filled with the main
 /// action's gradient (`filled`) or the card's color.
 pub fn hero_btn(i: Icon, label: &'static str, filled: bool) -> ButtonElement {
+    hero_btn_with(i, move || label.to_owned(), filled)
+}
+
+/// [`hero_btn`] whose words follow what it does ("Send to 3 devices").
+pub fn hero_btn_with(
+    i: Icon,
+    label: impl Fn() -> String + Copy + 'static,
+    filled: bool,
+) -> ButtonElement {
     let fg = move || {
         if filled {
             theme().primary_foreground
@@ -176,7 +185,7 @@ pub fn hero_btn(i: Icon, label: &'static str, filled: bool) -> ButtonElement {
         }
     };
     pressable()
-        .accessibility_label(label)
+        .accessibility_label(move || Some(SharedString::from(label())))
         .min_h(px(HERO))
         .rounded(px(radius::FULL))
         .flex_row()
@@ -210,7 +219,7 @@ pub fn hero_btn(i: Icon, label: &'static str, filled: bool) -> ButtonElement {
         .disabled_style(|s| s.opacity(0.4))
         .child(icon(i, 24.0, fg))
         .child(
-            text(label)
+            text(move || fit(&label()))
                 .text_size(px(size::SECTION))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(fg),
@@ -558,7 +567,7 @@ pub fn toggle(
     on_change: impl Fn(bool) + 'static,
 ) -> AnyElement {
     if mobile() {
-        nsh_core::mobile::switch()
+        nsh_system_controls::switch()
             .checked(checked)
             .on_change(move |on: &bool| on_change(*on))
             .accessibility_label(label)
@@ -629,18 +638,50 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
     value: impl Fn() -> T + Copy + 'static,
     on_change: impl Fn(T) + Copy + 'static,
 ) -> AnyElement {
-    let index = move || items.iter().position(|(_, v)| *v == value()).unwrap_or(0) as u32;
+    segments(
+        items.iter().map(|(l, v)| (None, *l, *v)).collect(),
+        value,
+        on_change,
+    )
+}
+
+/// [`segmented`], each segment with an icon before its words (iOS's own
+/// control shows an icon or a title, not both: it keeps the titles).
+pub fn segmented_icons<T: Copy + PartialEq + 'static>(
+    items: &'static [(Icon, &'static str, T)],
+    value: impl Fn() -> T + Copy + 'static,
+    on_change: impl Fn(T) + Copy + 'static,
+) -> AnyElement {
+    segments(
+        items.iter().map(|(i, l, v)| (Some(*i), *l, *v)).collect(),
+        value,
+        on_change,
+    )
+}
+
+fn segments<T: Copy + PartialEq + 'static>(
+    items: Vec<(Option<Icon>, &'static str, T)>,
+    value: impl Fn() -> T + Copy + 'static,
+    on_change: impl Fn(T) + Copy + 'static,
+) -> AnyElement {
+    let items: &'static [(Option<Icon>, &'static str, T)] = Box::leak(items.into_boxed_slice());
+    let index = move || {
+        items
+            .iter()
+            .position(|(_, _, v)| *v == value())
+            .unwrap_or(0) as u32
+    };
     if os().name() == "ios" {
-        return nsh_core::mobile::segmented_control()
+        return nsh_system_controls::segmented_control()
             .items(
                 items
                     .iter()
-                    .map(|(l, _)| nsh_core::mobile::SegmentedControlItem::new(*l))
+                    .map(|(_, l, _)| nsh_system_controls::SegmentedControlItem::new(*l))
                     .collect::<Vec<_>>(),
             )
             .selected_index(index)
             .on_change(move |i: &u32| {
-                if let Some((_, v)) = items.get(*i as usize) {
+                if let Some((_, _, v)) = items.get(*i as usize) {
                     on_change(*v);
                 }
             })
@@ -683,9 +724,16 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
                         .accessible(false)
                         .bind_translate_x(&x),
                 )
-                .children(items.iter().map(|(label, v)| {
+                .children(items.iter().map(|(glyph, label, v)| {
                     let v = *v;
                     let on = move || value() == v;
+                    let tint = move || {
+                        if on() {
+                            theme().foreground
+                        } else {
+                            theme().muted_foreground
+                        }
+                    };
                     nsh_base::toggle()
                         .pressed(on)
                         .on_change(move |_: &bool| on_change(v))
@@ -696,17 +744,15 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
                         .justify_center()
                         .rounded(px(radius::FULL))
                         .focus_visible(ring)
+                        .flex_row()
+                        .gap(px(space::XS + 2.0))
+                        .accessibility_label(*label)
+                        .children(glyph.map(|g| icon(g, 16.0, tint).accessible(false)))
                         .child(
-                            text(*label)
+                            text(fit(label))
                                 .text_size(px(size::SMALL))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || {
-                                    if on() {
-                                        theme().foreground
-                                    } else {
-                                        theme().muted_foreground
-                                    }
-                                }),
+                                .text_color(tint),
                         )
                 })),
         )

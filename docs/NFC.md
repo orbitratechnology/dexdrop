@@ -121,7 +121,7 @@ Reader mode belongs to the activity in front. The bridge follows
 activities with `ActivityLifecycleCallbacks` from the app's start
 (`dexdrop_nfc::use_android_context()`, next to dexdrop-net's). It takes
 the activity already in front from NSH's runtime by reflection
-(`com.longbridge.nsh.Permissions.front()`, NSH 0.7.2, internal). A newer
+(`com.longbridge.nsh.Permissions.front()`, NSH 0.7.2 and 0.8.0, internal). A newer
 NSH's `presenting_activity` should replace that. A read moves reader mode
 to whichever activity comes to the front.
 

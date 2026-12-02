@@ -26,10 +26,10 @@ enum Filter {
 }
 
 impl Filter {
-    const ALL_BY_LABEL: [(&'static str, Filter); 3] = [
-        ("All", Filter::All),
-        ("Sent", Filter::Sent),
-        ("Received", Filter::Received),
+    const ALL_BY_LABEL: [(ui::Icon, &'static str, Filter); 3] = [
+        (ui::Icon::Clock, "All", Filter::All),
+        (ui::Icon::Send, "Sent", Filter::Sent),
+        (ui::Icon::Receive, "Received", Filter::Received),
     ];
 
     fn keeps(self, direction: Direction) -> bool {
@@ -159,10 +159,11 @@ pub fn page() -> impl IntoElement {
     )
 }
 
-/// All / Sent / Received: the system's segmented control on iOS, NSH's
-/// toggle group elsewhere ([`ui::segmented`]).
+/// All / Sent / Received, each with its icon: the system's segmented
+/// control on iOS (titles), NSH's toggle group elsewhere
+/// ([`ui::segmented_icons`]).
 fn filter_bar(filter: Signal<Filter>) -> impl IntoElement {
-    ui::segmented(
+    ui::segmented_icons(
         &Filter::ALL_BY_LABEL,
         move || filter.get(),
         move |f| filter.set(f),

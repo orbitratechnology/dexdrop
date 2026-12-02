@@ -543,7 +543,7 @@ pub fn send_to(target: Target) {
     }
     bridge::send(Command::SendFiles { target, paths });
     selection().set(Selection::default());
-    picked().set(Picked(None));
+    picked().set(Picked::default());
     crate::state::picked_code().set(crate::state::PickedCode(None));
     // The transfer's progress, with home behind it: the flow is over.
     reset_to(Route::Transfer(None));
@@ -563,10 +563,42 @@ fn summary() -> String {
     })
 }
 
-/// The device picked before the files, if it is still nearby.
-fn picked_peer() -> Option<PeerInfo> {
-    let id = picked().get().0?;
-    engine::peers().with(|engine::Peers(peers)| peers.iter().find(|p| p.peer_id == id).cloned())
+/// The devices picked before the files that are still listed.
+fn picked_peers() -> Vec<PeerInfo> {
+    let ids = picked().with(|p| p.ids.clone());
+    engine::peers().with(|engine::Peers(peers)| {
+        ids.iter()
+            .filter_map(|id| peers.iter().find(|p| p.peer_id == *id).cloned())
+            .collect()
+    })
+}
+
+/// Sends the selection to every device picked on Home, as one group (the
+/// engine reads the selection once for all), then shows their progress;
+/// over the internet on a metered link, once the user agrees.
+pub fn send_to_many(ids: Vec<dexdrop_core::identity::PeerId>) {
+    if selection().with_untracked(|s| s.paths.is_empty()) {
+        toast(NoticeKind::Info, "Choose what to send first.");
+        return;
+    }
+    let targets: Vec<Target> = ids.into_iter().map(Target::Peer).collect();
+    let go = move |targets: Vec<Target>| {
+        start_group(new_group(), targets);
+        selection().set(Selection::default());
+        picked().set(Picked::default());
+        crate::state::picked_code().set(crate::state::PickedCode(None));
+        reset_to(Route::Transfer(None));
+    };
+    if costs_data(&targets) {
+        ui::ask(
+            "Send over mobile data?",
+            "Some of these devices are not nearby, so the files go over the internet and may use your data plan.",
+            "Send",
+            move || go(targets.clone()),
+        );
+        return;
+    }
+    go(targets);
 }
 
 // ---------------------------------------------------------------- send page
@@ -574,16 +606,9 @@ fn picked_peer() -> Option<PeerInfo> {
 pub fn page() -> impl IntoElement {
     let has = move || selection().with(|s| !s.paths.is_empty());
     let busy = move || loading().with(|l| l.0.clone());
-    let dropping = signal(false);
     let phone = !desktop_platform();
     view()
         .flex_1()
-        .on_file_drag_enter(move |_: &FileDragEvent| dropping.set(true))
-        .on_file_drag_leave(move || dropping.set(false))
-        .on_file_drop(move |event: &FileDropEvent| {
-            dropping.set(false);
-            select(file_paths(&event.uris));
-        })
         .child(body(
             view()
                 .gap(px(space::XL))
@@ -598,7 +623,7 @@ pub fn page() -> impl IntoElement {
                     move || phone && !has() && busy().is_none(),
                     empty_hero,
                 ))
-                .child(when(move || !phone && !has(), move || drop_zone(dropping)))
+                .child(when(move || !phone && !has(), drop_zone))
                 // The newest files, a tap away (computers).
                 .child(crate::pages::recent::section())
                 // Room for what floats over the bottom.
@@ -764,9 +789,11 @@ fn next() {
         send_to(code_target(&code));
         return;
     }
-    match picked_peer() {
-        Some(p) => send_to(Target::Peer(p.peer_id)),
-        None => push(Route::Devices),
+    let peers = picked_peers();
+    match peers.as_slice() {
+        [] => push(Route::Devices),
+        [one] => send_to(Target::Peer(one.peer_id)),
+        many => send_to_many(many.iter().map(|p| p.peer_id).collect()),
     }
 }
 
@@ -777,9 +804,11 @@ fn next_label() -> String {
             None => "Send".to_owned(),
         };
     }
-    match picked_peer() {
-        Some(p) => format!("Send to {}", p.name),
-        None => "Choose device".to_owned(),
+    let peers = picked_peers();
+    match peers.as_slice() {
+        [] => "Choose device".to_owned(),
+        [one] => format!("Send to {}", one.name),
+        many => format!("Send to {} devices", many.len()),
     }
 }
 
@@ -1074,7 +1103,8 @@ fn kinds() -> impl IntoElement {
 }
 
 /// Computers: a place to drop files and folders, lit while they hover.
-fn drop_zone(dropping: Signal<bool>) -> impl IntoElement {
+fn drop_zone() -> impl IntoElement {
+    let dropping = || crate::state::dragging().get().0;
     view()
         .items_center()
         .justify_center()
@@ -1082,13 +1112,13 @@ fn drop_zone(dropping: Signal<bool>) -> impl IntoElement {
         .py(px(space::XXL))
         .rounded(px(ui::radius::xl()))
         .bg(move || {
-            if dropping.get() {
+            if dropping() {
                 theme().primary.opacity(0.08)
             } else {
                 theme().muted.opacity(0.5)
             }
         })
-        .style_when(move || dropping.get(), |s| s.shadow_lg())
+        .style_when(dropping, |s| s.shadow_lg())
         .child(ui::art(ui::Art::Drop, 150.0))
         .child(ui::strong("Drop files or folders here"))
         .child(muted("Or choose them above. Photos show as previews."))
@@ -1748,7 +1778,7 @@ fn progress_bar(group: TransferId) -> impl IntoElement {
                                 .collect()
                         });
                     selection().set(Selection::default());
-                    picked().set(Picked(None));
+                    picked().set(Picked::default());
                     reset_to(Route::Transfer(match ids.as_slice() {
                         [one] => Some(*one),
                         _ => None,
@@ -1896,7 +1926,7 @@ pub fn code_page() -> impl IntoElement {
             // Nothing chosen yet (Home's "Enter a code"): choose, then
             // Send's button goes to this code.
             crate::state::picked_code().set(crate::state::PickedCode(Some(value.to_owned())));
-            crate::state::picked().set(Picked(None));
+            crate::state::picked().set(Picked::default());
             crate::state::reset_to(Route::Send);
             return;
         }

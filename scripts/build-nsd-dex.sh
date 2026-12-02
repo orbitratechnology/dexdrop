@@ -24,7 +24,7 @@ javac --release 8 -Xlint:-options -cp "$platform/android.jar" -d "$work/classes"
 cp "$work/classes.dex" "$src/nsd.dex"
 echo "wrote $src/nsd.dex ($(wc -c <"$src/nsd.dex") bytes)"
 
-# The direct link's permissions with their attributes, which a crate's
+# The direct link's and Bluetooth's permissions with their attributes, which a crate's
 # `permissions` list cannot carry (names only): NEARBY_WIFI_DEVICES never
 # used for location (else Android 13+ asks for location too), and fine
 # location only up to Android 12, where Wi-Fi Direct needs it. An .aar's
@@ -40,6 +40,17 @@ cat >"$work/aar/AndroidManifest.xml" <<'XML'
         android:usesPermissionFlags="neverForLocation"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="32"/>
+    <!-- Bluetooth (src/ble.rs): scanning never used for location; the old
+         permissions only up to Android 11, which asks for location to scan
+         instead (ACCESS_FINE_LOCATION above). Not required to install. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30"/>
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
+    <uses-feature android:name="android.hardware.wifi.aware" android:required="false"/>
 </manifest>
 XML
 mkdir -p "$work/empty/META-INF"

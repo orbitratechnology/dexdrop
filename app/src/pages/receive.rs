@@ -274,6 +274,7 @@ fn band_words(band: Band) -> &'static str {
         Band::Ghz5 => " (5 GHz)",
         Band::Ghz2_4 => " (2.4 GHz)",
         Band::Auto => "",
+        Band::Aware => " (Wi-Fi Aware)",
     }
 }
 

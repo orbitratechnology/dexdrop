@@ -7,7 +7,7 @@
 use dexdrop_core::api::{Command, NoticeKind, TransferState};
 use nsh_base::{nav_page, nav_stack, theme};
 use nsh_core::{
-    element::{AccessibilityRole, Screen},
+    element::{AccessibilityRole, NavPage},
     mobile::{TabBarItem, tab_bar},
     prelude::*,
 };
@@ -202,16 +202,58 @@ pub fn shell() -> impl IntoElement {
     shortcuts();
     // Android: a phone held to this one can send to it (docs/NFC.md).
     pages::tap::keep_sharing();
+    let dragging = crate::state::dragging;
+    // Files dropped anywhere in the window go to Send: one target around
+    // everything, so whatever is under the pointer leads to it (Windows
+    // looks for the nearest target above the view under the pointer and
+    // refuses the drop when there is none on the way).
     view()
         .flex_1()
         .bg(move || theme().background)
+        .on_file_drag_enter(move |_: &FileDragEvent| dragging().set(crate::state::Dragging(true)))
+        .on_file_drag_leave(move || dragging().set(crate::state::Dragging(false)))
+        .on_file_drop(move |event: &FileDropEvent| {
+            dragging().set(crate::state::Dragging(false));
+            let paths = pages::send::file_paths(&event.uris);
+            if paths.is_empty() {
+                return;
+            }
+            pages::send::select(paths);
+            if !crate::state::showing(Tab::Share, |r| *r == Route::Send) {
+                crate::state::open(Tab::Share, Route::Send);
+            }
+        })
         .child(when(wide, desktop).otherwise(phone))
+        // Send shows its own drop zone; elsewhere, what dropping does.
+        .child(when(
+            move || dragging().get().0 && !crate::state::showing(Tab::Share, |r| *r == Route::Send),
+            drop_hint,
+        ))
         .child(pages::transfer::request_overlay())
         .child(pages::tap::overlay())
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
         .child(toast_stack())
         .child(when(nothing_over_the_page, escape_goes_back))
+}
+
+/// The overlay while files are dragged over the window.
+fn drop_hint() -> impl IntoElement {
+    view()
+        .absolute()
+        .top(px(space::L))
+        .left(px(space::L))
+        .right(px(space::L))
+        .bottom(px(space::L))
+        .rounded(px(ui::radius::xxl()))
+        .bg(move || theme().card.opacity(0.92))
+        .shadow_xl()
+        .items_center()
+        .justify_center()
+        .gap(px(space::M))
+        .pointer_events(PointerEvents::None)
+        .child(ui::art(ui::Art::Drop, 180.0))
+        .child(ui::strong("Drop to send"))
 }
 
 /// Whether the page is all there is: no request's sheet, dialog or toast
@@ -271,8 +313,9 @@ fn local_network_intro() -> impl IntoElement {
             .child(ui::title("Find your devices").text_center().w_full())
             .child(
                 ui::muted(
-                    "DexDrop finds your devices on this Wi‑Fi and sends files straight to them. \
-                     Allow access to your local network when asked.",
+                    "DexDrop finds your devices nearby, on this Wi‑Fi or by Bluetooth, and sends \
+                     files straight to them. Allow access to your local network and Bluetooth \
+                     when asked.",
                 )
                 .text_center()
                 .w_full(),
@@ -355,7 +398,7 @@ fn tab_stack(t: Tab) -> impl IntoElement {
 /// A page: the system's header on phones (a large title at a tab's root
 /// on iOS), the app's own on desktops and the web. Home's header is the
 /// app's icon and name, centered.
-fn page(title: pages::Title, root: bool, home: bool, content: AnyElement) -> Screen {
+fn page(title: pages::Title, root: bool, home: bool, content: AnyElement) -> NavPage {
     let t = title.clone();
     let ios = nsh_core::element::os() == nsh_core::platform::Os::Ios;
     let screen = nav_page()
@@ -409,7 +452,9 @@ fn centered_title(title: pages::Title, home: bool) -> impl IntoElement {
                 .test_id(if home { "brand" } else { "header-title" })
                 .children(home.then(|| image(asset!("brand/icon.png")).size(px(28.0))))
                 .child(
-                    text(move || words())
+                    // A thin space at the end: Android cut "DexDrop" to
+                    // "DexDro" (`ui::fit`).
+                    text(move || ui::fit(&words()))
                         .text_size(px(ui::size::SECTION))
                         .font_weight(FontWeight::BOLD)
                         .text_color(move || theme().foreground),
@@ -483,19 +528,11 @@ fn phone() -> impl IntoElement {
         })
 }
 
-/// Android's tab pill: its size, and how far below the bar's top it sits
-/// (each tab lays out from the top, so the sliding pill lines up).
-const TAB_PILL: (f32, f32) = (60.0, 32.0);
-const TAB_PILL_TOP: f32 = 10.0;
-
-/// The tabs the app draws in its own colors: on Android (the system's
-/// Material bar takes the wallpaper's colors, which NSH cannot set), and
-/// in a narrow window on a desktop or the web. White in light, with a
-/// soft shadow above it, no border; the chosen tab in the primary color on
-/// a pill, Material's way; History counts what waits.
+/// The tabs the app draws in its own colors, in a narrow window on a
+/// desktop or the web (phones show the system's): on the card color, a
+/// hairline above it; the chosen tab in the primary color; History counts
+/// what waits.
 fn drawn_tab_bar() -> impl IntoElement {
-    let android = os() == nsh_core::platform::Os::Android;
-    let tab_width = signal(0.0_f32);
     view()
         .test_id("tab-bar")
         .absolute()
@@ -503,36 +540,11 @@ fn drawn_tab_bar() -> impl IntoElement {
         .right_0()
         .bottom_0()
         .h(px(ui::drawn_tab_bar_height()))
-        .pb(px(ui::drawn_tab_bar_height()
-            - if android {
-                ui::ANDROID_TAB_BAR
-            } else {
-                ui::DRAWN_TAB_BAR
-            }))
         .flex_row()
         .bg(move || theme().card)
         // A hairline between the page and the bar.
         .border_t(px(1.0))
         .border_color(move || theme().border)
-        .on_layout(move |b: &Bounds<Points>| tab_width.set(b.size.width.0 / Tab::ALL.len() as f32))
-        // Android: the chosen tab's pill, one that slides between tabs.
-        .child(when(
-            move || android,
-            move || {
-                ui::sliding_selection(
-                    || Tab::ALL.iter().position(|t| *t == tab()).unwrap_or(0),
-                    move || tab_width.get(),
-                    false,
-                )
-                .test_id("tab-selection")
-                .top(px(TAB_PILL_TOP))
-                .left(move || -> Length { px((tab_width.get() - TAB_PILL.0) / 2.0).into() })
-                .w(px(TAB_PILL.0))
-                .h(px(TAB_PILL.1))
-                .rounded(px(ui::radius::FULL))
-                .bg(move || theme().muted)
-            },
-        ))
         .children(Tab::ALL.map(|t| {
             let active = move || tab() == t;
             let color = move || {
@@ -550,14 +562,13 @@ fn drawn_tab_bar() -> impl IntoElement {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .style_when(move || android, |s| s.justify_start().pt(px(TAB_PILL_TOP)))
-                .gap(px(if android { 4.0 } else { 2.0 }))
+                .gap(px(2.0))
                 .hover(move |s| s.bg(move || theme().muted.opacity(0.4)))
                 .active(|s| s.scale(ui::pressed(ui::motion::PRESS_ICON)))
                 .child(
                     view()
-                        .w(px(if android { TAB_PILL.0 } else { 40.0 }))
-                        .h(px(if android { TAB_PILL.1 } else { 24.0 }))
+                        .w(px(40.0))
+                        .h(px(24.0))
                         .rounded(px(ui::radius::FULL))
                         .items_center()
                         .justify_center()
@@ -590,18 +601,25 @@ fn drawn_tab_bar() -> impl IntoElement {
                         .w_full()
                         .text_center()
                         .text_size(px(ui::size::CAPTION))
-                        .font_weight(if android {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(color),
                 )
         }))
 }
 
-/// The system's tab bar on iOS: `UITabBar` (Liquid Glass on iOS 26).
+/// The system's tab bar on phones: `UITabBar` on iOS (Liquid Glass on iOS
+/// 26), Material 3's navigation bar on Android, painted there in the app's
+/// background (NSH sets only its tint, and Material's surface color took the
+/// wallpaper's; `dexdrop_net::system_bars`), again when light and dark
+/// change.
 fn native_tab_bar() -> impl IntoElement {
+    #[cfg(not(target_arch = "wasm32"))]
+    if os() == nsh_core::platform::Os::Android {
+        effect(move || {
+            let background = nsh_core::element::color(theme().background);
+            dexdrop_net::system_bars::tab_bar_color(&background.to_hex());
+        });
+    }
     tab_bar()
         .items(move || {
             let n = activity();
@@ -626,10 +644,6 @@ fn native_tab_bar() -> impl IntoElement {
         .left_0()
         .right_0()
         .bottom_0()
-    // Its colors are the system's: NSH draws Android's Material 3 bar with
-    // Material's own surface color and takes only the tint (CI's emulator
-    // showed a background set here does not reach it; 0.7.0 still tints
-    // only the chosen tab).
 }
 
 /// The tab's icon by the platform's name: an SF Symbol on iOS, one of

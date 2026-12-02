@@ -16,7 +16,7 @@ is or where it comes from.
 
 | Family | Platforms | Fit |
 |---|---|---|
-| Mobile | iOS, Android | The system's tab bar on iOS. On Android, a drawn bar above the navigation. Sheets come up from the bottom. Back goes back. Hit targets are 44 pt on iOS and 48 dp on Android (`ui::hit`); chips are drawn 40 pt tall and reach it above and below. Lists run the screen's full width (`ui::bleed`): the media grid (bigger tiles), the media, History and Apps rows (pressable edge to edge, their content inset 16 pt), and rows that scroll sideways (album chips, Home's devices: `ui::side_scroll`, the first item at the margin). Headings, fields and buttons keep the page's 16 pt margin. The system's switch and segmented control. |
+| Mobile | iOS, Android | The system's tab bar on both: iOS's in the app's colors; Android's Material 3 bar painted in the app's background (`dexdrop_net::system_bars`: NSH sets only its tint). Sheets come up from the bottom. Back goes back. Hit targets are 44 pt on iOS and 48 dp on Android (`ui::hit`); chips are drawn 40 pt tall and reach it above and below. Lists run the screen's full width (`ui::bleed`): the media grid (bigger tiles), the media, History and Apps rows (pressable edge to edge, their content inset 16 pt), and rows that scroll sideways (album chips: `ui::side_scroll`, the first item at the margin). Home's devices are centered under their heading, in rows that wrap. Words in a box as wide as they measure end in a thin space (`ui::fit`): Android measures with its own layout but the width comes back rounded, and a line a pixel short lost its last letter ("DexDro"). Headings, fields and buttons keep the page's 16 pt margin. The system's switch and segmented control. |
 | Desktop | macOS, Windows, Linux | The app's own title bar (`ui::window_bar`), a sidebar when wide, a drawn tab bar when narrow. Compact pointer controls (36 pt), tooltips on icon-only buttons. Hover washes. Keyboard shortcuts (`mod+1..3`, `mod+o`, ↑ Send and ↓ Receive on Home, Escape and ← back, → forward, the platform's Cmd+[ / Cmd+] or Alt+← / Alt+→, Shift+F10 for context menus). The window is declared `main`, 1040 × 720 at first, at least 360 × 560. |
 | Web | Any browser | One page, Send to a device (`web.rs`, ADR-012): no tabs and no engine, as a browser finds no devices. It is the apps' Home: the icon and name centered, the browser's name on Home's status capsule, the device in a card with the radar, the files in a card, and Send as Home's gradient hero button floating at the bottom. One column at most 560 pt wide, centered; from 960 pt the device and the files side by side. A phone or tablet gets mobile targets (44 pt, `ui::hit` unless NSH's desktop idiom, a mouse and a wide window), the safe areas pad the page. The head (`deploy/web/finish.py`) gives the browser the page's colors and a loading screen with the icon, as the launch screens. |
 
@@ -121,10 +121,11 @@ remaining check.
 | Change | Motion | Reduced |
 |---|---|---|
 | Send / Receive: hover and press | Gradient deepens `instant`; scale 0.97 `fast`, soft settle | Deepens only |
-| Status line: visible or hidden | Dot and words change color `fast` | Instant |
+| Status pill ("Visible as …", as wide as its words, centered): visible or hidden | Dot and words change color `fast`; the pill takes the new words' width | Instant |
 | Looking for devices | Radar pings every `ping`, three rings a third apart | Three still circles |
 | Nobody found (8 s) or the network keeps devices apart | *Show my code* and *Enter a code* appear under the radar; the Wi‑Fi mark dims while the network blocks discovery | Instant |
-| A device appears | Row enters with its list | Instant |
+| A device appears | Bubble enters with its list; the centered row spreads around it | Instant |
+| Long press on a device: choosing several | A selection haptic; the chosen one gets a primary ring and a check badge (`fast`); Send and Receive give way to Cancel and "Send to N devices", whose words follow the count | Instant |
 | Device row: hover and press | Wash `instant`; press wash | Same |
 
 ### Send

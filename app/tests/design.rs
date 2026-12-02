@@ -133,15 +133,32 @@ fn settings_shows_where_files_go() {
 }
 
 /// Outside iOS (no system control there), History's All / Sent / Received
-/// is NSH's toggle group: one toolbar, the choice pressed.
+/// is NSH's toggle group: one toolbar, the choice pressed; each segment
+/// has its icon before its words, both in its row.
 #[test]
 fn history_filter_is_a_toggle_group_outside_ios() {
     let (mut app, _dir) = start(as_android);
     app.press_key("mod+2").unwrap();
     app.wait_for_within("role:toolbar", Duration::from_secs(5))
         .unwrap();
-    app.press("text:Sent").unwrap();
-    app.wait_for("text:Sent").unwrap();
+    let sent = frame(&mut app, "label:Sent");
+    let images = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .filter(|n| n.kind == nsh_core::ViewKind::Image && !n.hidden)
+        .filter(|n| {
+            let b = n.bounds;
+            let (x, y) = (
+                b.origin.x.0 + b.size.width.0 / 2.0,
+                b.origin.y.0 + b.size.height.0 / 2.0,
+            );
+            x > sent.0 && x < sent.0 + sent.2 && y > sent.1 && y < sent.1 + sent.3
+        })
+        .count();
+    assert_eq!(images, 1, "Sent's icon");
+    app.press("label:Sent").unwrap();
+    app.wait_for("label:Sent").unwrap();
 }
 
 /// Home's header is the app's icon and name, centered, and so are
@@ -204,46 +221,61 @@ fn the_radar_keeps_still_circles_with_less_motion() {
     assert!(circles >= 2, "{circles} circles inside the radar");
 }
 
-/// On Android the tabs are the app's own, drawn in its colors: white in
-/// light (Material's bar took the phone's wallpaper colors, brown on a
-/// user's phone), with Send and Receive above them; a tab opens its page.
+/// On Android the tabs are the system's own (Material 3's bar, which the
+/// app paints in its background on the device): no tabs drawn by the app,
+/// Send and Receive clear of the system bar's 80 dp; a tab opens its page.
 #[test]
-fn android_tabs_are_drawn_white() {
+fn android_tabs_are_the_systems() {
     let (mut app, _dir) = start(as_android);
-    let style = app
-        .screen()
-        .view_style("id:tab-bar")
-        .unwrap()
-        .expect("a drawn tab bar");
-    assert_eq!(style.background_color, Some(0xffff_ffff), "not white");
-    // One pill for the chosen tab, which slides (not one per tab).
-    let pill = frame(&mut app, "id:tab-selection");
-    assert_eq!((pill.2, pill.3), (60.0, 32.0), "the tab pill's size");
-    let bar = frame(&mut app, "id:tab-bar");
+    assert!(
+        app.screen().id("id:tab-bar").is_err(),
+        "the app drew its own tab bar"
+    );
     for name in ["id:send", "id:receive"] {
         let f = frame(&mut app, name);
-        assert!(f.1 + f.3 <= bar.1, "{name} is under the tabs");
+        assert!(f.1 + f.3 <= 760.0 - 80.0, "{name} is under the tabs");
     }
-    app.press("label:Settings").unwrap();
+    app.press_key("mod+3").unwrap();
     app.wait_for_within("id:save-to", Duration::from_secs(5))
         .unwrap();
 }
 
-/// Words that are centered or head a row take the room around them, not
-/// only the width measured for them: on a phone whose system font is wider
-/// than the one measured, "Nearby" showed as "Nearb" and the status pill
-/// lost the device's name.
+/// Home on a phone: "Nearby" takes its row (a word measured narrower than
+/// the system font draws it showed as "Nearb"), the status is a pill as
+/// wide as its words, centered, its words ending in a thin space so a
+/// rounded measure cuts nothing (`ui::fit`; Android cut "DexDrop" to
+/// "DexDro"), and the radar looking for devices is on the page, no card
+/// under it. Past transfers are in History, not on Home.
 #[test]
-fn headings_and_the_status_take_their_rows_width() {
+fn home_centers_its_status_pill_and_shows_no_card_or_recent() {
     let (mut app, _dir) = start(as_android);
-    // The status dot (drawn, not typed) and the words beside it.
-    app.wait_for_within("text:/^Visible as /", Duration::from_secs(5))
+    app.wait_for_within("text:/^Visible as .*\u{2009}$/", Duration::from_secs(5))
         .unwrap();
     let nearby = frame(&mut app, "text:Nearby");
-    let status = frame(&mut app, "text:/^Visible as /");
-    for (name, f, least) in [("Nearby", nearby, 200.0), ("status", status, 200.0)] {
-        assert!(f.2 >= least, "{name} is only {} pt wide", f.2);
-    }
+    assert!(nearby.2 >= 200.0, "Nearby is only {} pt wide", nearby.2);
+    let pill = frame(&mut app, "id:status");
+    let middle = pill.0 + pill.2 / 2.0;
+    assert!(
+        (middle - 180.0).abs() < 1.0,
+        "the pill is not centered: {pill:?}"
+    );
+    assert!(pill.2 < 300.0, "the pill takes the row: {pill:?}");
+    let looking = app
+        .screen()
+        .view_style("id:looking")
+        .unwrap()
+        .expect("the radar's box");
+    assert!(
+        looking.background_color.is_none_or(|c| c & 0xff == 0),
+        "a card under the radar: {:?}",
+        looking.background_color
+    );
+    assert!(app.screen().id("text:Recent").is_err(), "Recent on Home");
+    let title = app.screen().id("text:/^DexDrop\u{2009}$/");
+    assert!(
+        title.is_ok() || app.screen().id("id:brand").is_ok(),
+        "the header's name"
+    );
 }
 
 /// A phone's picker hands over copies of picked files (NSH's `nsh-picker`

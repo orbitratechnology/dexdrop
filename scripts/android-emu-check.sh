@@ -86,6 +86,10 @@ note ""
 note "- Emulator: $(sh_ getprop ro.product.model | tr -d '\r'), Android $(sh_ getprop ro.build.version.release | tr -d '\r') (API $(sh_ getprop ro.build.version.sdk | tr -d '\r')), $(sh_ getprop ro.product.cpu.abi | tr -d '\r')"
 t0=$(date +%s)
 adb -s "$serial" logcat -c || true
+# Bluetooth and Wi-Fi on, as on most phones: with Bluetooth off, the app
+# asks Android to turn it on (a dialog over the app at launch).
+sh_ svc bluetooth enable >/dev/null 2>&1 || true
+sh_ svc wifi enable >/dev/null 2>&1 || true
 
 # The CLI inside the emulator.
 sh_ "rm -rf $dev && mkdir -p $dev" || fail "could not prepare $dev"
@@ -666,6 +670,45 @@ if [ -n "$media_id" ]; then
 else
   warn "the check's photo is not in MediaStore; the share was not tried"
 fi
+# A file larger than NSH's own share receiver takes (256 MB), shared the
+# way the Files app does: Send shows it, read where it is, not copied
+# into the app.
+sh_ "dd if=/dev/zero of=/sdcard/Download/dexdrop-big.bin bs=1048576 count=300" >/dev/null 2>&1 || true
+sh_ "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/dexdrop-big.bin" >/dev/null 2>&1 || true
+sh_ "content call --uri content://media --method scan_volume --arg external_primary" >/dev/null 2>&1 || true
+# Shared as the Files app shares it: a document of the external storage
+# provider, with a read grant. (MediaProvider's own URIs, from the shell,
+# show DexDrop no item, grant or not: "No item at content://media/external/
+# downloads/…", runs 46519955299 and 46526739282.) The emulator's shell
+# cannot really grant a document either: am accepts the flag, and the
+# provider then refuses the app ("requires that you obtain access using
+# ACTION_OPEN_DOCUMENT", run 46538184880), where the Files app's grant
+# lets it read. A refusal of that kind skips the step with a warning.
+big_doc="content://com.android.externalstorage.documents/document/primary%3ADownload%2Fdexdrop-big.bin"
+tap_only Share || true
+tap_only "Navigate up" || true
+# The log since now (by the device's clock: its buffer is a ring, so a
+# count of lines would not do, run 46547529682).
+log_from=$(sh_ "date +'%m-%d %H:%M:%S.000'" | tr -d '\r')
+sh_ am start -a android.intent.action.SEND -t application/octet-stream \
+  --eu android.intent.extra.STREAM "$big_doc" \
+  --grant-read-uri-permission -p "$pkg" >"$out/share-big-am-start.txt" 2>&1 || true
+if grep -qiE "exception|error" "$out/share-big-am-start.txt"; then
+  warn "the shell could not share the 300 MB file as a document ($(head -c 200 "$out/share-big-am-start.txt" | tr '\n' ' ')); check it from the Files app on a device"
+elif ad wait text "dexdrop-big.bin" 20000 >/dev/null 2>&1; then
+  step 17-shared-big
+  copies=$(app_sh "find /data/data/$pkg /data/user/0/$pkg -name 'dexdrop-big*' -type f 2>/dev/null" | tr -d '\r')
+  [ -z "$copies" ] || fail "the shared 300 MB file was copied into the app: $copies"
+  note "- A 300 MB file shared as the Files app shares it (over NSH's 256 MB copy limit) opens Send with it, not copied"
+elif adb -s "$serial" logcat -d -T "$log_from" 2>/dev/null |
+  grep -qE "Permission Denial: opening provider com.android.externalstorage|No item at content://"; then
+  step 17-shell-grant-refused
+  warn "the shared 300 MB file reached DexDrop, but the emulator's shell could not grant it (the provider refused the app); check it from the Files app on a device"
+else
+  step 17-not-shared-big
+  fail "a 300 MB file shared to DexDrop did not reach Send"
+fi
+sh_ "rm -f /sdcard/Download/dexdrop-big.bin" >/dev/null 2>&1 || true
 
 # A crash the steps above did not notice (the app restarted) fails too.
 crash=$(app_crash)
