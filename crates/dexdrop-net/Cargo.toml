@@ -90,6 +90,10 @@ queries = ['<intent><action android:name="android.intent.action.MAIN"/></intent>
 permissions = [
     "FOREGROUND_SERVICE",
     "FOREGROUND_SERVICE_DATA_SYNC",
+    # Reachable by nearby devices while DexDrop is closed (docs/BACKGROUND.md):
+    # the service's connectedDevice type, whose prerequisites
+    # CHANGE_NETWORK_STATE and CHANGE_WIFI_STATE below meet.
+    "FOREGROUND_SERVICE_CONNECTED_DEVICE",
     # TransferService's Wi-Fi locks while files move (no prompt).
     "WAKE_LOCK",
     # The direct link (src/direct/android.rs, docs/CONNECTIVITY.md 4.3):
@@ -106,10 +110,13 @@ permissions = [
     "READ_MEDIA_VISUAL_USER_SELECTED",
     "READ_EXTERNAL_STORAGE",
 ]
-# The service the system starts (src/android_service.rs): not exported, of
-# the data-sync type a file transfer is; the document picker's activity.
+# The service the system starts (src/android_service.rs, docs/BACKGROUND.md):
+# not exported, reachable by nearby devices (connectedDevice) and moving
+# files (dataSync); the receiver of its notifications' buttons (not
+# exported); the document picker's activity.
 application = [
-    '<service android:name="dev.dexdrop.TransferService" android:exported="false" android:foregroundServiceType="dataSync"/>',
+    '<service android:name="dev.dexdrop.TransferService" android:exported="false" android:foregroundServiceType="dataSync|connectedDevice"/>',
+    '<receiver android:name="dev.dexdrop.TransferActions" android:exported="false"/>',
     # The document picker's host (src/assets.rs): invisible, not exported.
     '<activity android:name="dev.dexdrop.PickerActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true"/>',
 ]

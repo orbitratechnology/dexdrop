@@ -62,3 +62,19 @@ pub async fn ask_direct_link() -> bool {
         }
     }
 }
+
+/// Android 13+: asks to show notifications (the transfer service's
+/// progress and buttons, requests while DexDrop is closed), unless the
+/// user answered already; earlier versions need no asking.
+pub async fn ask_notifications() {
+    if assets::android_api_level() < 33 {
+        return;
+    }
+    let name = ["android.permission.POST_NOTIFICATIONS"];
+    if permissions::states(&name).is_ok_and(|s| s[0] != Permission::Default) {
+        return;
+    }
+    if let Err(err) = permissions::request(&name).await {
+        log::warn!("notifications: {err}");
+    }
+}

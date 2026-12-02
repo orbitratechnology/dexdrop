@@ -30,9 +30,11 @@ The engine's own Android needs are in `crates/dexdrop-net/Cargo.toml`
 (`[package.metadata.nsh.android]`), which `nsh` adds to every package of
 an app that links it: the Java bridges (`libraries`: `android/nsd.dex`),
 the `<queries>` entry for launcher apps (Send › Apps), and the foreground
-service that
-keeps transfers going (`application`: `TransferService`, type `dataSync`,
-with `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC`). Likewise
+service that keeps DexDrop reachable and transfers going with the app
+closed (`application`: `TransferService`, types `dataSync` and
+`connectedDevice`, with `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`
+and `FOREGROUND_SERVICE_CONNECTED_DEVICE`; `TransferActions`, the receiver
+of its notifications' buttons; docs/BACKGROUND.md). Likewise
 `nsh-extra`'s `camera` adds the camera apps' `<queries>`.
 
 iOS devices need one entitlement more, the Hotspot Configuration
@@ -65,8 +67,10 @@ Android declares the granular `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`,
 permissions or with `MANAGE_EXTERNAL_STORAGE`, and the simulator check an
 app without the photo library's description. Google Play needs the photo
 and video permission declaration accepted before a release. The Play Console also asks
-what the `dataSync` foreground service does (a user-started file
-transfer) and why the app installs packages (`REQUEST_INSTALL_PACKAGES`:
+what the foreground service's types do: `dataSync`, a user-started file
+transfer; `connectedDevice`, staying reachable by the user's nearby
+devices while DexDrop is closed (a setting, on by default, with a
+notification that says so and turns it off), and why the app installs packages (`REQUEST_INSTALL_PACKAGES`:
 received APKs, a file-transfer app's core use). Check a package's with
 `aapt2 dump xmltree --file AndroidManifest.xml DexDrop.apk`; CI does.
 

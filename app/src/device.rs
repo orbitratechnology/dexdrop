@@ -24,7 +24,7 @@ use crate::state::engine;
 pub fn watch() {
     reconnect_on_return();
     taskbar_progress();
-    transfer_service();
+    ask_for_notifications();
     badge();
     keep_picked();
 }
@@ -99,11 +99,15 @@ fn reconnect() {
 
 const BACKGROUND_NOTICE: &str = "dexdrop-background";
 
-/// What the foreground service's notification says while transfers move:
+/// What the tray's tooltip says while transfers move (the Android
+/// service's notification has its own, `dexdrop_net::background`):
 /// a title, a line of progress, the whole percent done (`None` while no
 /// size is known) and whether anything is being sent; `None` when nothing
 /// moves.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios", target_arch = "wasm32"),
+    allow(dead_code)
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceStatus {
     pub title: String,
@@ -114,7 +118,10 @@ pub struct ServiceStatus {
 
 /// [`ServiceStatus`] of `transfers`: those moving (preparing, connecting,
 /// waiting for an answer, transferring, reconnecting).
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios", target_arch = "wasm32"),
+    allow(dead_code)
+)]
 pub fn service_status(transfers: &[TransferSnapshot]) -> Option<ServiceStatus> {
     let active: Vec<_> = transfers.iter().filter(|t| moving(&t.state)).collect();
     let upload = active
@@ -150,48 +157,30 @@ pub fn service_status(transfers: &[TransferSnapshot]) -> Option<ServiceStatus> {
     })
 }
 
-/// Android: a foreground service keeps DexDrop running while files move
-/// (PRD 8.5), its notification showing their progress; it stops once none
-/// moves. Android starts one only while the app is in front, so a transfer
-/// started in the background keeps the older notice instead.
-fn transfer_service() {
+/// Android 13+: the notifications (a transfer's progress and buttons, a
+/// request while DexDrop is closed) need the user's leave. Asked when it
+/// first matters, as a transfer or request appears, once a session; the
+/// service runs either way (docs/BACKGROUND.md).
+fn ask_for_notifications() {
     #[cfg(target_os = "android")]
     {
-        let shown = computed(|| {
-            engine::transfers().with(|engine::Transfers(transfers)| service_status(transfers))
-        });
-        effect(move || match shown.get() {
-            Some(status) => {
-                let status = dexdrop_net::android_service::Status {
-                    title: status.title,
-                    text: status.text,
-                    percent: status.percent,
-                    upload: status.upload,
-                };
-                match dexdrop_net::android_service::show(&status) {
-                    Ok(()) => SERVICE_RUNNING.set(true),
-                    Err(why) => log::info!("transfer service: {why}"),
-                }
-            }
-            None => {
-                if SERVICE_RUNNING.replace(false) {
-                    dexdrop_net::android_service::hide();
-                }
+        let asked = Cell::new(false);
+        effect(move || {
+            let something = engine::transfers().with(|engine::Transfers(t)| !t.is_empty())
+                || engine::requests().with(|engine::Requests(r)| !r.is_empty());
+            if something && !asked.replace(true) {
+                spawn(crate::android::ask_notifications());
             }
         });
     }
 }
 
-thread_local! {
-    /// Whether the transfer service runs (Android), set on the UI thread.
-    static SERVICE_RUNNING: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Phones suspend apps in the background within seconds: when a transfer
+/// iPhones suspend apps in the background within seconds: when a transfer
 /// is moving, a notification says so (and goes when the app is back).
-/// Android's foreground service keeps it running instead, when it started.
+/// Android's foreground service keeps DexDrop running instead
+/// (`dexdrop_net::android_service`, docs/BACKGROUND.md).
 fn warn_backgrounded() {
-    if !crate::ui::mobile() || SERVICE_RUNNING.get() {
+    if !crate::ui::mobile() || os() == nsh_core::platform::Os::Android {
         return;
     }
     let moving: Vec<String> = engine::transfers().with_untracked(|engine::Transfers(transfers)| {

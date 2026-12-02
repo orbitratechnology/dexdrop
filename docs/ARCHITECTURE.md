@@ -1006,3 +1006,54 @@ Status: accepted. Built and tested headless; not yet tried on phones
   `is_invitation` check.
 - **The photo stays the fallback** where nothing scans live (no camera
   found, simulators), and *QR picture* reads screenshots everywhere.
+
+## ADR-017: Android keeps working with the app closed
+
+Status: accepted. Built and tested headless; not yet tried on a phone
+(docs/BACKGROUND.md).
+
+**Context.** With the app closed nothing moved and nothing showed. The
+engine was owned by NSH's surface, which `AppActivity.onDestroy` destroys
+when the app is swiped away. The foreground service was started by a UI
+effect, so it lived only while the app was open. And Android 13+ hid its
+notification, because DexDrop never asked to show notifications.
+
+**Decision.**
+
+- **The engine belongs to the process, not the screen** (`keep`), one per
+  state directory. A screen made again attaches. An event `hub` replays
+  where things stand (status, settings, devices, transfers, requests, the
+  invitation and code, trusted devices, history) and passes on what
+  follows, to any number of listeners.
+- **What shows outside the app runs beside the engine**: the
+  `background` model, which is pure and tested on every host, and Android's
+  executor, `android_service`, which listens from the engine's start.
+  - It owns the foreground service and its notification: progress with
+    Pause or Resume and Stop, or *Ready to receive* with Turn off.
+  - It posts a request's notification, with the verification number,
+    Accept and Decline, and one when a transfer ends. Both show only while
+    the app is not in front, which `TransferService.inFront` reads from the
+    process's importance.
+  - Buttons go through a receiver of DexDrop's own (`TransferActions`, not
+    exported), queued for the driver, which sends the engine's commands.
+    No NSH API is needed: NSH 0.8.0's `receiver::register` would only
+    replace that receiver.
+- **Reachable while closed, a setting** (`Settings::background`, on by
+  default on Android). The service starts as the app opens (Android allows
+  that only in front) and stays. Its type is `connectedDevice`, which has
+  no daily cap: nearby devices reach DexDrop over the network, and the
+  declared `CHANGE_NETWORK_STATE` and `CHANGE_WIFI_STATE` meet its
+  prerequisites. `dataSync` is added while files move. Off, the service
+  runs only while files move, as before.
+- **`POST_NOTIFICATIONS` is asked for when it first matters**, as a
+  transfer or request appears.
+- **Not sticky.** A service the system restarts in a new process would
+  have no engine. DexDrop starts it again when it opens.
+
+**Not done, and why.**
+
+- *Starting the engine without the app* (on boot, or from a restarted
+  service): NSH loads the app's Rust library from its activity and sets
+  `ndk-context` only then; a headless start would need NSH's help.
+- *iOS*: no listening in the background at all. Finishing transfers after
+  leaving the app (`BGContinuedProcessingTask`, iOS 26) is the next step.

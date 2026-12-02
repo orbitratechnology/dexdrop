@@ -491,12 +491,19 @@ jobs:
           fi
           "$aapt2" dump resources "$apk" | grep -q "ic_launcher" || { echo "::error::no launcher icon"; exit 1; }
           unzip -o -q "$apk" 'classes*.dex' -d "$RUNNER_TEMP/dex"
-          for class in NsdBridge TransferService AssetsBridge PickerActivity DirectLinkBridge; do
+          for class in NsdBridge TransferService TransferActions AssetsBridge PickerActivity DirectLinkBridge; do
             grep -qa "Ldev/dexdrop/$class;" "$RUNNER_TEMP"/dex/classes*.dex || { echo "::error::dev.dexdrop.$class (dexdrop-net's nsd.dex) is not in the APK"; exit 1; }
           done
           for class in NfcBridge ApduService; do
             grep -qa "Ldev/dexdrop/nfc/$class;" "$RUNNER_TEMP"/dex/classes*.dex || { echo "::error::dev.dexdrop.nfc.$class (dexdrop-nfc's nfc.aar) is not in the APK"; exit 1; }
           done
+          # Working with the app closed (docs/BACKGROUND.md): the service
+          # reachable (connectedDevice) and moving files (dataSync), and the
+          # receiver of its notifications' buttons.
+          for want in FOREGROUND_SERVICE_CONNECTED_DEVICE dev.dexdrop.TransferActions; do
+            grep -q "$want" <<<"$manifest" || { echo "::error::the manifest lacks $want"; exit 1; }
+          done
+          grep -A3 'dev.dexdrop.TransferService"' <<<"$manifest" | grep -q 'foregroundServiceType.*=0x00000011' || { echo "::error::TransferService is not dataSync|connectedDevice"; exit 1; }
           # The live scanner (docs/SCANNING.md, crates/dexdrop-scan/android/scan.aar).
           for class in ScanBridge ScannerActivity; do
             grep -qa "Ldev/dexdrop/scan/$class;" "$RUNNER_TEMP"/dex/classes*.dex || { echo "::error::dev.dexdrop.scan.$class (dexdrop-scan's scan.aar) is not in the APK"; exit 1; }

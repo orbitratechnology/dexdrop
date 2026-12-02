@@ -123,6 +123,11 @@ impl EngineHandle {
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
     }
+
+    /// Whether the engine stopped (it takes no more commands).
+    pub fn is_closed(&self) -> bool {
+        self.commands.is_closed()
+    }
 }
 
 /// An engine running on its own thread and Tokio runtime.
@@ -1180,6 +1185,7 @@ impl Actor {
             }
             Command::SetAllowMetered(on) => self.update_settings(|s| s.allow_metered = on),
             Command::SetMenuBar(on) => self.update_settings(|s| s.menu_bar = on),
+            Command::SetBackground(on) => self.update_settings(|s| s.background = on),
             Command::SetPeerAutoAccept {
                 peer_id,
                 auto_accept,
@@ -2668,7 +2674,7 @@ impl Actor {
     }
 }
 
-fn blank_snapshot(id: TransferId, direction: Direction) -> TransferSnapshot {
+pub(crate) fn blank_snapshot(id: TransferId, direction: Direction) -> TransferSnapshot {
     TransferSnapshot {
         id,
         direction,
