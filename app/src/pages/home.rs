@@ -112,7 +112,7 @@ fn actions() -> impl IntoElement {
         .absolute()
         .left_0()
         .right_0()
-        .bottom(move || -> Length { px(ui::above_tab_bar()).into() })
+        .bottom(move || -> Length { px(ui::page_bottom(true)).into() })
         .px(px(space::L))
         .pb(px(space::L))
         .items_center()

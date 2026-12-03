@@ -116,7 +116,9 @@ fn root(tab: Tab, page: impl FnOnce() -> AnyElement) -> AnyElement {
 /// (`state::set_tab`).
 pub fn body(content: impl IntoElement) -> impl IntoElement {
     let scroll = scroll();
-    let scroll = match ROOT.take() {
+    let made_for = ROOT.take();
+    let root = made_for.is_some();
+    let scroll = match made_for {
         Some(tab) => {
             let handle = element_ref();
             crate::state::set_root_scroll(tab, handle);
@@ -145,10 +147,10 @@ pub fn body(content: impl IntoElement) -> impl IntoElement {
                     space::XL
                 }))
                 .pt(px(space::S))
-                // The tab bar floats over the bottom of the page (phones,
-                // narrow windows).
+                // The tab bar floats over the bottom of a tab's root (phones,
+                // narrow windows); a page pushed on a phone hides it.
                 .pb(move || -> Length {
-                    px(ui::above_tab_bar() + if ui::mobile() { 24.0 } else { space::XXL }).into()
+                    px(ui::page_bottom(root) + if ui::mobile() { 24.0 } else { space::XXL }).into()
                 })
                 .gap(px(space::XL))
                 .child(content),

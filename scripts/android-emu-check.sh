@@ -218,6 +218,9 @@ open_sheet() {
       step "$1"
       return 0
     fi
+    # Still on a pushed page (it hides the tab bar, so Share was not
+    # there to tap): its header's back.
+    tap_only "Navigate up" >/dev/null 2>&1 || true
   done
   step "$1-failed"
   fail "the Receive page did not open"

@@ -153,7 +153,7 @@ pub fn banner() -> impl IntoElement {
             .pointer_events(PointerEvents::BoxNone)
             .bottom(move || {
                 if phone {
-                    px(ui::above_tab_bar().max(nsh_core::element::safe_area().bottom.0) + space::S)
+                    px(ui::floating_bottom() + space::S)
                 } else {
                     px(space::XL)
                 }

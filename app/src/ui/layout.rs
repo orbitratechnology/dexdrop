@@ -64,6 +64,45 @@ pub fn above_tab_bar() -> f32 {
     }
 }
 
+/// How far above the window's bottom edge a page's own bar sits: a tab's
+/// root keeps clear of the tab bar ([`above_tab_bar`]); on phones a page
+/// pushed in a tab has the whole height, as it hides the system's tab bar
+/// (`hides_bottom_bar_when_pushed`, `shell::tab_stack`), and keeps clear
+/// of the home indicator or the navigation only. Narrow desktop windows
+/// keep their drawn bar on every page.
+pub fn page_bottom(root: bool) -> f32 {
+    if mobile() && !root {
+        nsh_core::element::safe_area().bottom.0
+    } else {
+        above_tab_bar()
+    }
+}
+
+/// Whether a tab bar shows at the window's foot now: a narrow window's
+/// drawn one always; the system's on phones only while the shown tab is at
+/// its root (a pushed page hides it). Tracked.
+pub fn tab_bar_shown() -> bool {
+    if crate::state::wide() {
+        false
+    } else if mobile() {
+        crate::state::stack(crate::state::tab()).len() <= 1
+    } else {
+        true
+    }
+}
+
+/// Where something floating over every page (a toast, a banner) sits: above
+/// the tab bar while it shows, else above the home indicator or the
+/// navigation. Tracked.
+pub fn floating_bottom() -> f32 {
+    let bar = if tab_bar_shown() {
+        above_tab_bar()
+    } else {
+        0.0
+    };
+    bar.max(nsh_core::element::safe_area().bottom.0)
+}
+
 /// Page content width on desktops.
 pub fn content_width() -> f32 {
     if desktop_platform() { 720.0 } else { 640.0 }

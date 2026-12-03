@@ -28,7 +28,11 @@ every action, and the platform's own controls where NSH has them.
   tabs. On Android the bar sits in a view of its own size: under NSH 0.8.0
   the pages beneath it took every press on a tab, and no tab switched on
   phones (fixed 2026-12-03; ADR-018's phone runs). Pressing the tab already
-  shown goes back to its root, and at the root scrolls it to the top. Switches are the system's on phones (`UISwitch`, Material), and the
+  shown goes back to its root, and at the root scrolls it to the top. The
+  bar shows on the tab roots only: on phones every page pushed above them
+  (Send, Receive, a transfer, a History entry, the media browser, …) has
+  the whole height, the bar leaving with the push (NSH's
+  `hides_bottom_bar_when_pushed`, 2026-12-03). Switches are the system's on phones (`UISwitch`, Material), and the
   file-conflict choice and the History filter use iOS's segmented control.
 - **Share (home):** two large *Send* and *Receive* buttons, nearby devices as
   avatars (tap one to send to it), what is moving now, and recent

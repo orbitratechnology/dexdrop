@@ -741,7 +741,7 @@ fn footer(b: Browser) -> impl IntoElement {
     view()
         .items_center()
         .pt(px(space::M))
-        .pb(move || -> Length { px(ui::above_tab_bar() + 96.0).into() })
+        .pb(move || -> Length { px(ui::page_bottom(false) + 96.0).into() })
         .child(when(
             move || b.loading.get() && b.items.with(|i| !i.is_empty()),
             || ui::spinner(18.0),
@@ -914,7 +914,7 @@ fn add_bar(b: Browser) -> impl IntoElement {
         .absolute()
         .left_0()
         .right_0()
-        .bottom(move || -> Length { px(ui::above_tab_bar()).into() })
+        .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
         .px(px(space::L))
         .pt(px(space::S))
         .pb(px(space::L))

@@ -653,6 +653,25 @@ DexDrop was audited against them; the decisions:
   does nothing, so a stray tap never declines.
 - **The engine starts and stops off the UI thread** (`bridge::native::{start,
   stop}` through `blocking`). Commands sent while it starts wait for it.
+- **On phones, a page pushed in a tab has the whole height.** The tab
+  roots (Home, History, Settings) show the system's tab bar. Every page
+  pushed above them (Send, Receive, a transfer, a History entry, the
+  media browser, the viewer and the rest) sets NSH's
+  `hides_bottom_bar_when_pushed` (`shell::tab_stack`). That is UIKit's own
+  `hidesBottomBarWhenPushed`, and NSH's equivalent on Android: the bar
+  leaves with the push and comes back with the pop, and on iOS it follows
+  the swipe back. Each tab keeps its own stack, as NSH's navigation guide
+  lays tabs out. Read through NSH's MCP docs (`elements/nav-stack`,
+  `modules/nsh-mobile`) before choosing; this replaced the idea of moving
+  pushed routes into one root stack above the tabs (Expo's `(tabs)`
+  layout), which stays the fallback should a platform not honour it.
+  - Pages leave room for the bar by what they are
+    (`ui::page_bottom(root)`): a root clears the bar, a pushed page only
+    the home indicator or the navigation. Toasts and the close banner
+    follow whether a bar shows now (`ui::floating_bottom`).
+  - Android's bar sits in a view that takes its touches (see the second
+    phone run below). While a page is pushed, that view takes none, so
+    the strip at the foot is the page's.
 - **One instance on the desktops** (`nsh.json` `singleInstance`): a
   second launch hands its files to the running app. The main window
   opens at 1040 × 720 and then where the user left it (`restore_bounds`).

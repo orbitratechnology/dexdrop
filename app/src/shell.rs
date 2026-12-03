@@ -392,9 +392,18 @@ fn tab_stack(t: Tab) -> impl IntoElement {
             let route = route.get_untracked();
             let root = route == Route::Root;
             let (title, content) = pages::page(t, route);
-            page(title, root, t == Tab::Share && root, content)
+            let screen = page(title, root, t == Tab::Share && root, content)
                 // The user went back natively (swipe, back button).
-                .on_dismiss(move || truncate(t, index.get_untracked()))
+                .on_dismiss(move || truncate(t, index.get_untracked()));
+            // A page pushed on a phone has the whole height: the system's
+            // tab bar leaves with the push and comes back with the pop
+            // (UIKit's `hidesBottomBarWhenPushed`, NSH's on Android; the
+            // tab roots keep it). Desktops keep their own bar.
+            if root || !ui::mobile() {
+                screen
+            } else {
+                screen.hides_bottom_bar_when_pushed(true)
+            }
         },
     ))
 }
@@ -542,10 +551,18 @@ fn phone() -> impl IntoElement {
 /// are Material's, not NSH's: it never counts, so the tab pages, which
 /// reach under it, took every press on a tab and none switched (seen on
 /// two phones and CI's emulator). This view counts, is on top, and hands
-/// the touch on to the bar inside it.
+/// the touch on to the bar inside it. While a page pushed in the shown tab
+/// has hidden the bar, it takes nothing, so the strip is that page's.
 fn android_tab_bar() -> impl IntoElement {
     view()
         .test_id("native-tab-bar")
+        .pointer_events(move || {
+            if ui::tab_bar_shown() {
+                PointerEvents::Auto
+            } else {
+                PointerEvents::None
+            }
+        })
         .absolute()
         .left_0()
         .right_0()
@@ -1043,7 +1060,7 @@ pub(crate) fn toast_stack() -> impl IntoElement {
     };
     let edge = move || {
         if phone {
-            px(ui::above_tab_bar().max(nsh_core::element::safe_area().bottom.0) + space::S)
+            px(ui::floating_bottom() + space::S)
         } else {
             px(space::XL)
         }

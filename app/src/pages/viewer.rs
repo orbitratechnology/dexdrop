@@ -73,7 +73,7 @@ pub fn page(path: PathBuf) -> impl IntoElement {
         // The tab bar floats over the bottom of the page (phones, narrow
         // windows).
         .pb(move || -> Length {
-            px(ui::above_tab_bar() + if ui::mobile() { 8.0 } else { space::XL }).into()
+            px(ui::page_bottom(false) + if ui::mobile() { 8.0 } else { space::XL }).into()
         })
         .gap(px(space::L))
         .child(

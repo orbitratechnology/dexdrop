@@ -764,7 +764,7 @@ fn dock() -> impl IntoElement {
         .absolute()
         .left_0()
         .right_0()
-        .bottom(move || -> Length { px(ui::above_tab_bar()).into() })
+        .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
         .px(px(space::L))
         .pt(px(space::S))
         .pb(px(space::L))
@@ -909,7 +909,7 @@ fn empty_hero() -> impl IntoElement {
     // Centered in the room between the header and the choices: the window
     // less the header (about 100 pt), the choices and the tab bar, less
     // the art and two lines of text.
-    let room = window().height.0 - 100.0 - dock_height(false) - ui::above_tab_bar();
+    let room = window().height.0 - 100.0 - dock_height(false) - ui::page_bottom(false);
     let top = ((room - (art + 90.0 + TEXT_LINK)) / 2.0).clamp(space::M, 160.0);
     view()
         .items_center()
@@ -1429,7 +1429,7 @@ fn next_bar() -> impl IntoElement {
         .absolute()
         .left_0()
         .right_0()
-        .bottom(move || -> Length { px(ui::above_tab_bar()).into() })
+        .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
         .px(px(space::L))
         .pb(px(space::L))
         .items_center()
@@ -1758,7 +1758,7 @@ fn progress_bar(group: TransferId) -> impl IntoElement {
         .absolute()
         .left_0()
         .right_0()
-        .bottom(move || -> Length { px(ui::above_tab_bar()).into() })
+        .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
         .px(px(space::L))
         .pb(px(space::L))
         .items_center()
