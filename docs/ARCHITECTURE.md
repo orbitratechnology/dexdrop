@@ -1327,6 +1327,41 @@ each other. Three things were wrong:
   the touch on. CI's emulator check had passed anyway: it waited for the
   tab's own label. It now waits for words on the page.
 
+**The third run (2026-12-03): Wi-Fi Direct "busy", a PC's scan going
+stale.**
+
+- *Two Android phones: "The direct link could not start. Wi-Fi Direct is
+  busy."* Android answers `BUSY` to a group (or a connect) while its Wi-Fi
+  Direct is off or coming up: just after Wi-Fi came on, on Android 13+
+  when a new channel brings it up, and while Wi-Fi Aware holds the radio on
+  phones whose Wi-Fi cannot run both. DexDrop's Aware discovery (ADR-019)
+  holds it whenever the device is visible. `DirectLinkBridge.whenReady`
+  now:
+  - waits up to 8 s for Wi-Fi Direct to be on (`requestP2pState`,
+    Android 10+);
+  - on a busy answer, gives the radio to Wi-Fi Direct
+    (`AwareBridge.yieldWifi`: Aware stops, saying `off`, until the group
+    is stopped or left, then `on` starts it again);
+  - then tries again with a fresh channel, three more times, waiting
+    longer each time.
+
+  Still busy, it says what may hold Wi-Fi Direct (a hotspot, screen
+  casting, another app's), and the 2.4 GHz attempt is skipped.
+- *Windows' Bluetooth list went stale until the app restarted.* Windows
+  stops an advertisement watcher (and a service's advertising) by itself:
+  Bluetooth turned off and on, sleep, the adapter taken by another app.
+  It says so only in their status, which nothing read. The radio now
+  checks both every 10 s from `poll`, makes a new watcher when it is not
+  started or has heard no DexDrop device for a minute, and advertises
+  again (with a new service if needed). BlueZ's discovery is checked the
+  same way. Windows' radio gives a status line to the diagnostics
+  (scanning, advertising, their starts, devices, cards, the last failure).
+- *A PC that offers no direct link.* Windows hosts and joins with its
+  Wi-Fi adapter; a PC without one (most desktops on Ethernet) cannot. The
+  diagnostics' `direct_link` now says `can_host`, `can_join`, `can_aware`
+  and why not (`DirectLink::unavailable`: no Wi-Fi adapter, or its WLAN
+  service not running).
+
 ## ADR-019: Bringing devices close — Bluetooth proximity, every device still listed
 
 **Context.** Phones tap each other (ADR-015), but computers have no NFC,

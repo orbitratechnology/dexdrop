@@ -3375,9 +3375,19 @@ impl Actor {
         let last = lock(&self.ctx.direct_failure)
             .as_ref()
             .map(|(at, why)| format!("{why} ({} s ago)", unix_now().saturating_sub(*at)));
+        let (host, join, aware, why) = match &self.ctx.direct {
+            Some(d) => (d.can_host(), d.can_join(), d.can_aware(), d.unavailable()),
+            None => (
+                false,
+                false,
+                false,
+                Some("No direct link on this platform.".into()),
+            ),
+        };
         format!(
-            "{{\"state\": {}, \"last_failure\": {}}}",
+            "{{\"state\": {}, \"can_host\": {host}, \"can_join\": {join}, \"can_aware\": {aware}, \"unavailable\": {}, \"last_failure\": {}}}",
             serde_json::Value::String(state),
+            why.map_or(serde_json::Value::Null, serde_json::Value::String),
             last.map_or(serde_json::Value::Null, serde_json::Value::String),
         )
     }

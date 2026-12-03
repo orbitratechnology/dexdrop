@@ -27,6 +27,7 @@ import android.net.wifi.p2p.WifiP2pGroup;
 import android.net.wifi.p2p.WifiP2pInfo;
 import android.net.wifi.p2p.WifiP2pManager;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
@@ -114,9 +115,9 @@ public final class DirectLinkBridge {
                 return "error\npermission";
             }
             long began = SystemClock.elapsedRealtime();
-            final WifiP2pManager.Channel ch = channel();
             // A group left from before (this app's) goes first.
-            await(l -> p2p.removeGroup(ch, l), 5);
+            final WifiP2pManager.Channel old = channel();
+            await(l -> p2p.removeGroup(old, l), 5);
             String failure;
             String used = band;
             if (Build.VERSION.SDK_INT >= 29) {
@@ -130,15 +131,17 @@ public final class DirectLinkBridge {
                     builder.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ);
                 }
                 final WifiP2pConfig config = builder.build();
-                failure = await(l -> p2p.createGroup(ch, config, l), 15);
+                failure = whenReady("createGroup", (c, l) -> p2p.createGroup(c, config, l));
             } else {
-                failure = await(l -> p2p.createGroup(ch, l), 15);
+                failure = whenReady("createGroup", (c, l) -> p2p.createGroup(c, l));
                 used = "auto";
             }
             if (failure != null) {
                 Log.w(TAG, "createGroup on " + band + ": " + failure);
+                AwareBridge.yieldWifi(false);
                 return "error\n" + failure;
             }
+            final WifiP2pManager.Channel ch = channel();
             // The group forms moments after Android accepted it (a second
             // or two); a 5 GHz group that has not formed in 8 s will not,
             // and 2.4 GHz is tried then.
@@ -165,7 +168,7 @@ public final class DirectLinkBridge {
         }
     }
 
-    /** Stops hosting. */
+    /** Stops hosting; Wi-Fi Aware may have the radio again. */
     public String stop() {
         try {
             if (p2p != null) {
@@ -175,6 +178,8 @@ public final class DirectLinkBridge {
             return "ok";
         } catch (Exception e) {
             return "error\n" + e;
+        } finally {
+            AwareBridge.yieldWifi(false);
         }
     }
 
@@ -263,7 +268,6 @@ public final class DirectLinkBridge {
                 return "error\npermission";
             }
             long began = SystemClock.elapsedRealtime();
-            final WifiP2pManager.Channel ch = channel();
             WifiP2pConfig.Builder builder = new WifiP2pConfig.Builder()
                     .setNetworkName(ssid)
                     .setPassphrase(passphrase)
@@ -274,11 +278,13 @@ public final class DirectLinkBridge {
                 builder.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ);
             }
             final WifiP2pConfig config = builder.build();
-            String failure = await(l -> p2p.connect(ch, config, l), 15);
+            String failure = whenReady("connect", (c, l) -> p2p.connect(c, config, l));
             if (failure != null) {
                 Log.w(TAG, "joinGroup " + ssid + ": " + failure);
+                AwareBridge.yieldWifi(false);
                 return "error\n" + failure;
             }
+            final WifiP2pManager.Channel ch = channel();
             for (int i = 0; i < 100; i++) {
                 WifiP2pInfo info = connectionInfo(ch);
                 if (info != null && info.groupFormed && !info.isGroupOwner
@@ -291,6 +297,7 @@ public final class DirectLinkBridge {
             }
             await(l -> p2p.cancelConnect(ch, l), 5);
             await(l -> p2p.removeGroup(ch, l), 5);
+            AwareBridge.yieldWifi(false);
             return "error\nThe Wi-Fi Direct group was not joined (out of range?).";
         } catch (SecurityException e) {
             return "error\npermission";
@@ -310,6 +317,8 @@ public final class DirectLinkBridge {
             return "ok";
         } catch (Exception e) {
             return "error\n" + e;
+        } finally {
+            AwareBridge.yieldWifi(false);
         }
     }
 
@@ -709,6 +718,90 @@ public final class DirectLinkBridge {
         void run(WifiP2pManager.ActionListener listener);
     }
 
+    private interface ChannelAction {
+        void run(WifiP2pManager.Channel channel, WifiP2pManager.ActionListener listener);
+    }
+
+    private static final String BUSY = "Wi-Fi Direct is busy. Try again in a moment.";
+
+    /**
+     * Runs a Wi-Fi Direct action once Android's Wi-Fi Direct is on. Android
+     * answers "busy" to anything asked of it while it is off or coming up
+     * (just after Wi-Fi came on, or on Android 13+ when a channel brings it
+     * up), and while Wi-Fi Aware holds the radio on phones that cannot run
+     * both. A busy answer gives the radio to Wi-Fi Direct (Aware stops until
+     * the link is done), then makes a fresh channel, waiting longer each
+     * time. Null when it was done, else why not.
+     */
+    private String whenReady(String what, ChannelAction action) throws InterruptedException {
+        for (int attempt = 0; attempt < 4; attempt++) {
+            final WifiP2pManager.Channel ch = channel();
+            boolean on = p2pEnabled(ch, 8_000);
+            String failure = await(l -> action.run(ch, l), 15);
+            if (!BUSY.equals(failure)) {
+                return failure;
+            }
+            Log.w(TAG, what + ": busy (attempt " + (attempt + 1) + ", Wi-Fi Direct "
+                    + (on ? "on" : "not on") + ")");
+            if (attempt == 0) {
+                AwareBridge.yieldWifi(true);
+                dropAware();
+            } else {
+                freshChannel();
+            }
+            Thread.sleep(1000L * (attempt + 1));
+        }
+        return "Wi-Fi Direct is in use by something else: a hotspot, screen casting, or another"
+                + " app's Wi-Fi Direct. Turn it off and try again.";
+    }
+
+    /** Waits up to {@code ms} for Android's Wi-Fi Direct to be on. */
+    private boolean p2pEnabled(WifiP2pManager.Channel ch, long ms) throws InterruptedException {
+        long until = SystemClock.elapsedRealtime() + ms;
+        while (true) {
+            if (p2pState(ch) == WifiP2pManager.WIFI_P2P_STATE_ENABLED) {
+                return true;
+            }
+            if (SystemClock.elapsedRealtime() > until) {
+                return false;
+            }
+            Thread.sleep(250);
+        }
+    }
+
+    /** Wi-Fi Direct's state: asked (Android 10+), else the last broadcast. */
+    private int p2pState(WifiP2pManager.Channel ch) throws InterruptedException {
+        if (Build.VERSION.SDK_INT >= 29) {
+            final int[] state = {-1};
+            final CountDownLatch done = new CountDownLatch(1);
+            p2p.requestP2pState(ch, s -> {
+                state[0] = s;
+                done.countDown();
+            });
+            done.await(2, TimeUnit.SECONDS);
+            return state[0];
+        }
+        Intent last = context.registerReceiver(null,
+                new IntentFilter(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION));
+        return last != null
+                ? last.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1)
+                : WifiP2pManager.WIFI_P2P_STATE_ENABLED;
+    }
+
+    /** Drops the channel, so the next action makes a new one. */
+    private void freshChannel() {
+        synchronized (lock) {
+            if (channel != null && Build.VERSION.SDK_INT >= 27) {
+                try {
+                    channel.close();
+                } catch (RuntimeException ignored) {
+                    // Already gone.
+                }
+            }
+            channel = null;
+        }
+    }
+
     /** Runs one Wi-Fi Direct action; null when it succeeded, else why not. */
     private static String await(Action action, int seconds) throws InterruptedException {
         final String[] failure = {null};
@@ -734,7 +827,7 @@ public final class DirectLinkBridge {
             case WifiP2pManager.P2P_UNSUPPORTED:
                 return "This device has no Wi-Fi Direct.";
             case WifiP2pManager.BUSY:
-                return "Wi-Fi Direct is busy. Try again in a moment.";
+                return BUSY;
             default:
                 return "Wi-Fi Direct refused (" + reason + ").";
         }

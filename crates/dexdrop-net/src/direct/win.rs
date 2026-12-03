@@ -96,6 +96,7 @@ mod device {
     use crate::direct::{Band, DirectHint, DirectLink, Hosted, Joined, new_credentials};
 
     const ERROR_ACCESS_DENIED: u32 = 5;
+    const ERROR_SERVICE_NOT_ACTIVE: u32 = 1062;
     /// How long the soft access point and a join may take to come up.
     const COME_UP: Duration = Duration::from_secs(30);
 
@@ -111,7 +112,11 @@ mod device {
     }
 
     fn wlan_error(what: &str, code: u32) -> String {
-        if code == ERROR_ACCESS_DENIED {
+        if code == ERROR_SERVICE_NOT_ACTIVE {
+            "This PC's Wi-Fi service (WLAN AutoConfig) is not running: usually the PC has no \
+             Wi-Fi adapter. A direct link needs one."
+                .into()
+        } else if code == ERROR_ACCESS_DENIED {
             "Windows does not let DexDrop change Wi-Fi. Allow location access for desktop \
              apps in Settings › Privacy & security › Location."
                 .into()
@@ -226,6 +231,18 @@ mod device {
 
         fn can_join(&self) -> bool {
             Wlan::open().is_ok_and(|w| !w.interfaces().is_empty())
+        }
+
+        fn unavailable(&self) -> Option<String> {
+            match Wlan::open() {
+                Err(why) => Some(why),
+                Ok(w) if w.interfaces().is_empty() => Some(
+                    "This PC has no Wi-Fi adapter (or it is turned off in Device Manager): a \
+                     direct link needs one."
+                        .into(),
+                ),
+                Ok(_) => None,
+            }
         }
 
         fn host(&self) -> Result<Hosted, String> {

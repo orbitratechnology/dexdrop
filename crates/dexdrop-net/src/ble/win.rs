@@ -18,15 +18,15 @@ use windows::{
         Bluetooth::{
             Advertisement::{
                 BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher,
-                BluetoothLEScanningMode,
+                BluetoothLEAdvertisementWatcherStatus, BluetoothLEScanningMode,
             },
             BluetoothAdapter, BluetoothCacheMode, BluetoothError, BluetoothLEDevice,
             GenericAttributeProfile::{
                 GattCharacteristicProperties, GattCommunicationStatus,
                 GattLocalCharacteristicParameters, GattProtectionLevel, GattProtocolError,
                 GattReadRequestedEventArgs, GattServiceProvider,
-                GattServiceProviderAdvertisingParameters, GattWriteOption,
-                GattWriteRequestedEventArgs,
+                GattServiceProviderAdvertisementStatus, GattServiceProviderAdvertisingParameters,
+                GattWriteOption, GattWriteRequestedEventArgs,
             },
         },
         Radios::RadioState,
@@ -45,6 +45,13 @@ use super::{
 const LOST: Duration = Duration::from_secs(30);
 /// A card that could not be read is tried again after this long.
 const RETRY: Duration = Duration::from_secs(20);
+/// How often the watcher and the advertisement are checked: Windows stops
+/// either by itself (Bluetooth turned off and on, sleep, the adapter taken
+/// by another app) and says so only in their status.
+const CHECK: Duration = Duration::from_secs(10);
+/// Scanning that heard no DexDrop device for this long is started again,
+/// in case Windows stopped delivering without saying so.
+const QUIET: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct State {
@@ -55,6 +62,10 @@ struct State {
     card_of: HashMap<String, Card>,
     failed_at: HashMap<String, Instant>,
     reading: HashSet<String>,
+    /// When a DexDrop advertisement was last heard.
+    last_advert: Option<Instant>,
+    cards_read: u32,
+    cards_failed: u32,
     // The server, by the asking device's id.
     answers: HashMap<String, Vec<u8>>,
     writes: HashMap<String, Vec<u8>>,
@@ -105,6 +116,12 @@ struct Running {
     provider: Option<GattServiceProvider>,
     watcher: BluetoothLEAdvertisementWatcher,
     cards: mpsc::Sender<String>,
+    /// When the watcher was last started, and checked.
+    scanning_since: Instant,
+    checked: Instant,
+    scan_starts: u32,
+    advert_starts: u32,
+    last_failure: Option<String>,
 }
 
 impl std::fmt::Debug for WindowsRadio {
@@ -193,11 +210,76 @@ impl WindowsRadio {
                 ))?;
             }
         }
+        Self::advertise(&provider)?;
+        Ok(provider)
+    }
+
+    /// Advertises the service, connectable and discoverable.
+    fn advertise(provider: &GattServiceProvider) -> windows::core::Result<()> {
         let advertising = GattServiceProviderAdvertisingParameters::new()?;
         advertising.SetIsConnectable(true)?;
         advertising.SetIsDiscoverable(true)?;
-        provider.StartAdvertisingWithParameters(&advertising)?;
-        Ok(provider)
+        provider.StartAdvertisingWithParameters(&advertising)
+    }
+
+    /// Starts scanning or advertising again where Windows stopped it, and
+    /// scanning that has been quiet too long.
+    fn revive(&self) {
+        let mut running = lock(&self.running);
+        let Some(r) = running.as_mut() else {
+            return;
+        };
+        if r.checked.elapsed() < CHECK {
+            return;
+        }
+        r.checked = Instant::now();
+        let status = r.watcher.Status().ok();
+        let heard_lately = lock(&self.shared.state)
+            .last_advert
+            .is_some_and(|at| at.elapsed() < QUIET);
+        let quiet = !heard_lately && r.scanning_since.elapsed() > QUIET;
+        if status != Some(BluetoothLEAdvertisementWatcherStatus::Started) || quiet {
+            tracing::info!(
+                "Bluetooth: scanning again (watcher {status:?}{})",
+                if quiet { ", quiet" } else { "" }
+            );
+            let _ = r.watcher.Stop();
+            match Self::scan(&self.shared, &r.cards) {
+                Ok(watcher) => {
+                    r.watcher = watcher;
+                    r.scan_starts += 1;
+                }
+                Err(err) => r.last_failure = Some(format!("scan: {}", explain(err))),
+            }
+            r.scanning_since = Instant::now();
+        }
+        if let Some(provider) = &r.provider {
+            let advertising = provider.AdvertisementStatus().ok();
+            if matches!(
+                advertising,
+                Some(
+                    GattServiceProviderAdvertisementStatus::Stopped
+                        | GattServiceProviderAdvertisementStatus::Aborted
+                )
+            ) {
+                tracing::info!("Bluetooth: advertising again ({advertising:?})");
+                let _ = provider.StopAdvertising();
+                match Self::advertise(provider) {
+                    Ok(()) => r.advert_starts += 1,
+                    Err(err) => {
+                        // The service itself may be gone (Bluetooth turned
+                        // off and on): made again.
+                        match Self::serve(&self.shared) {
+                            Ok(fresh) => {
+                                r.provider = Some(fresh);
+                                r.advert_starts += 1;
+                            }
+                            Err(_) => r.last_failure = Some(format!("advertise: {}", explain(err))),
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The watcher: devices advertising DexDrop's service.
@@ -338,6 +420,7 @@ fn written(shared: &Shared, device: String, offset: usize, value: &[u8]) {
 fn heard(shared: &Shared, cards: &mpsc::Sender<String>, handle: String, rssi: Option<i16>) {
     let mut state = lock(&shared.state);
     state.last_seen.insert(handle.clone(), Instant::now());
+    state.last_advert = Some(Instant::now());
     if let Some(dbm) = rssi.filter(|d| *d < 0)
         && state.card_of.contains_key(&handle)
     {
@@ -404,12 +487,14 @@ impl Radio for WindowsRadio {
                 state.reading.remove(&handle);
                 match card.as_deref().and_then(Card::decode) {
                     Some(card) => {
+                        state.cards_read += 1;
                         if state.card_of.get(&handle) != Some(&card) {
                             state.card_of.insert(handle.clone(), card.clone());
                             state.events.push_back(RadioEvent::Seen { handle, card });
                         }
                     }
                     None => {
+                        state.cards_failed += 1;
                         state.failed_at.insert(handle, Instant::now());
                     }
                 }
@@ -419,6 +504,11 @@ impl Radio for WindowsRadio {
             provider,
             watcher,
             cards,
+            scanning_since: Instant::now(),
+            checked: Instant::now(),
+            scan_starts: 1,
+            advert_starts: 1,
+            last_failure: None,
         });
         Ok(())
     }
@@ -441,6 +531,7 @@ impl Radio for WindowsRadio {
     }
 
     fn poll(&self) -> Vec<RadioEvent> {
+        self.revive();
         let mut state = lock(&self.shared.state);
         let stale: Vec<String> = state
             .last_seen
@@ -455,6 +546,31 @@ impl Radio for WindowsRadio {
             }
         }
         state.events.drain(..).collect()
+    }
+
+    fn status(&self) -> Option<String> {
+        let running = lock(&self.running);
+        let state = lock(&self.shared.state);
+        let Some(r) = running.as_ref() else {
+            return Some("bluetooth=stopped".into());
+        };
+        let advertising = match &r.provider {
+            Some(p) => format!("{:?}", p.AdvertisementStatus().ok()),
+            None => "unsupported".into(),
+        };
+        Some(format!(
+            "scanning={:?} (starts {}) advertising={advertising} (starts {}) devices={} cards={} failed={} last_heard={} last_failure={:?}",
+            r.watcher.Status().ok(),
+            r.scan_starts,
+            r.advert_starts,
+            state.card_of.len(),
+            state.cards_read,
+            state.cards_failed,
+            state
+                .last_advert
+                .map_or("never".into(), |at| format!("{}s", at.elapsed().as_secs())),
+            r.last_failure.as_deref().unwrap_or(""),
+        ))
     }
 
     fn respond(&self, id: u64, answer: &[u8]) {

@@ -98,8 +98,37 @@ public final class AwareBridge {
     // Messages sent, awaiting their outcome, by message id.
     private final Map<Integer, BlockingQueue<Boolean>> sending = new HashMap<>();
 
+    /** The bridge the Rust side made, for {@link #yieldWifi}. */
+    private static volatile AwareBridge instance;
+    /** Wi-Fi Direct needs the radio: Aware waits until it is done. */
+    private static volatile boolean yielded;
+
+    /**
+     * Gives the Wi-Fi radio to Wi-Fi Direct ({@code true}) or takes it back.
+     * Most phones' Wi-Fi cannot run Aware and a Wi-Fi Direct group at once:
+     * Android answers "busy" to a group while Aware holds the radio.
+     * Stopping says {@code off} to the Rust side; giving it back says
+     * {@code on}, which starts Aware again.
+     */
+    static void yieldWifi(boolean yield) {
+        if (yielded == yield) {
+            return;
+        }
+        yielded = yield;
+        AwareBridge bridge = instance;
+        if (bridge == null) {
+            return;
+        }
+        Log.i(TAG, yield ? "stopping for Wi-Fi Direct" : "Wi-Fi Direct is done");
+        if (yield) {
+            bridge.stopSessions();
+        }
+        bridge.events.offer(yield ? "off" : "on");
+    }
+
     /** {@code context}: the application's, which NSH gives the Rust side. */
     public AwareBridge(Context context) {
+        instance = this;
         this.context = context;
         this.manager = Build.VERSION.SDK_INT >= 29
                 ? (WifiAwareManager) context.getSystemService(Context.WIFI_AWARE_SERVICE)
@@ -127,6 +156,9 @@ public final class AwareBridge {
         }
         if (!manager.isAvailable()) {
             return "Wi-Fi Aware is off (Wi-Fi off, or a hotspot on).";
+        }
+        if (yielded) {
+            return "Wi-Fi Aware waits while a Wi-Fi Direct link runs.";
         }
         return null;
     }

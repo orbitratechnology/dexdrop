@@ -503,6 +503,11 @@ async fn wifi_aware_that_cannot_host_falls_back_to_wifi_direct() {
         why.starts_with("hosting over Wi-Fi Aware failed: Wi-Fi Aware did not publish."),
         "{report}"
     );
+    // What this device's direct link can do, so a device that offers none
+    // (a PC without Wi-Fi) says why.
+    assert_eq!(json["direct_link"]["can_host"], true, "{report}");
+    assert_eq!(json["direct_link"]["can_join"], true, "{report}");
+    assert!(json["direct_link"]["unavailable"].is_null(), "{report}");
 }
 
 /// A radio that cannot start (Bluetooth off, not allowed) says so: the app

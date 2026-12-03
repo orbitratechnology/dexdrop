@@ -36,6 +36,9 @@ const ADVERT: &str = "/dev/dexdrop/ble/advertisement";
 const LOST: Duration = Duration::from_secs(30);
 /// A card that could not be read is tried again after this long.
 const RETRY: Duration = Duration::from_secs(20);
+/// How often discovery is checked: BlueZ ends it by itself when the
+/// adapter is powered off and on, or suspended.
+const CHECK: Duration = Duration::from_secs(10);
 /// How long a connection may take to resolve the device's services.
 const RESOLVE: Duration = Duration::from_secs(10);
 
@@ -217,6 +220,7 @@ struct Running {
     conn: Connection,
     adapter: OwnedObjectPath,
     cards: mpsc::Sender<String>,
+    checked: Instant,
 }
 
 impl std::fmt::Debug for BlueZRadio {
@@ -303,6 +307,30 @@ impl BlueZRadio {
             &(ObjectPath::try_from(ADVERT)?, &options),
         )?;
         Ok(())
+    }
+
+    /// Starts discovery again when BlueZ has ended it (the adapter is on
+    /// but no longer discovering).
+    fn revive(&self) {
+        let mut running = lock(&self.running);
+        let Some(r) = running.as_mut() else {
+            return;
+        };
+        if r.checked.elapsed() < CHECK {
+            return;
+        }
+        r.checked = Instant::now();
+        let Ok(proxy) = Proxy::new(&r.conn, BLUEZ, r.adapter.as_str(), "org.bluez.Adapter1") else {
+            return;
+        };
+        let powered = proxy.get_property::<bool>("Powered").unwrap_or(false);
+        let discovering = proxy.get_property::<bool>("Discovering").unwrap_or(true);
+        if powered && !discovering {
+            tracing::info!("Bluetooth: discovering again");
+            if let Err(err) = Self::scan(&r.conn, &r.adapter) {
+                tracing::info!("Bluetooth: could not discover again: {}", explain(err));
+            }
+        }
     }
 
     fn scan(conn: &Connection, adapter: &OwnedObjectPath) -> zbus::Result<()> {
@@ -530,6 +558,7 @@ impl Radio for BlueZRadio {
             conn,
             adapter,
             cards,
+            checked: Instant::now(),
         });
         Ok(())
     }
@@ -569,6 +598,7 @@ impl Radio for BlueZRadio {
     }
 
     fn poll(&self) -> Vec<RadioEvent> {
+        self.revive();
         let mut state = lock(&self.shared.state);
         let stale: Vec<String> = state
             .last_seen

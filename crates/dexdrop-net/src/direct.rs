@@ -87,6 +87,12 @@ pub trait DirectLink: Send + Sync + std::fmt::Debug + 'static {
     fn host_aware(&self) -> Result<Hosted, String> {
         Err("This device has no Wi-Fi Aware.".into())
     }
+    /// Why this device cannot host or join, in words for the diagnostics
+    /// (no Wi-Fi adapter, its service not running), when the platform
+    /// knows.
+    fn unavailable(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A network this device hosts.
