@@ -2,7 +2,7 @@
 //! FR-075), in grouped rows with the platform's own switches.
 
 use dexdrop_core::{
-    api::{Command, NoticeKind},
+    api::{Command, NoticeKind, RadioState},
     store::TrustedPeer,
 };
 use nsh_base::theme;
@@ -200,6 +200,33 @@ fn pretty_path(dir: &std::path::Path) -> String {
     }
 }
 
+/// What Bluetooth does, under "Visible to nearby devices" (ADR-018): so a
+/// phone that finds no one says why (off, not allowed). Nothing where the
+/// device has no radio.
+fn radio_status() -> impl IntoElement {
+    let line = move || engine::radio().with(|engine::Radio(state)| state.as_ref().map(radio_words));
+    when(
+        move || line().is_some(),
+        move || {
+            muted(move || line().unwrap_or_default())
+                .test_id("bluetooth-status")
+                .px(px(space::L))
+                .pl(px(58.0))
+                .pb(px(space::S))
+                .text_size(px(ui::size::CAPTION))
+        },
+    )
+}
+
+/// The radio's state in the user's words.
+pub fn radio_words(state: &RadioState) -> String {
+    match state {
+        RadioState::Looking => "Bluetooth: looking for devices nearby".into(),
+        RadioState::Hidden => "Bluetooth: off while this device is hidden".into(),
+        RadioState::Unavailable(why) => why.clone(),
+    }
+}
+
 /// Where received files go, in a few words (FR-041, FR-073).
 pub fn saves_to() -> String {
     format!("Saves to {}", save_place())
@@ -218,6 +245,7 @@ fn receiving() -> impl IntoElement {
                     move || settings().visible,
                     |on| set(|s| s.visible = on, Command::SetVisible(on)),
                 ))
+                .child(radio_status())
                 .child(ui::separator(58.0))
                 .child(
                     ui::switch_row(

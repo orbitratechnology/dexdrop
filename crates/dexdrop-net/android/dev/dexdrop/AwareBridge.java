@@ -185,6 +185,17 @@ public final class AwareBridge {
         return "";
     }
 
+    /** One line for diagnostics: whether Aware can run, and what runs. */
+    public String status() {
+        String why = unusable();
+        synchronized (lock) {
+            return "aware=" + (why != null ? "\"" + why + "\"" : session != null ? "running" : "stopped")
+                    + " published=" + (publishing != null ? "yes" : "no")
+                    + " subscribed=" + (subscribing != null ? "yes" : "no")
+                    + " devices=" + cardOf.size();
+        }
+    }
+
     private void stopSessions() {
         synchronized (lock) {
             for (Object s : new Object[] {publishing, subscribing, near}) {

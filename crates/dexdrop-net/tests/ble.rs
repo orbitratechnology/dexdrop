@@ -448,3 +448,41 @@ async fn devices_found_over_wifi_aware_alone_send_over_it() {
         std::fs::read(src.path().join("aware.mov")).unwrap()
     );
 }
+
+/// A radio that cannot start (Bluetooth off, not allowed) says so: the app
+/// is told why, the diagnostics report carries it with the radio's own
+/// line, and once the radio can start, the app is told it looks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_radio_that_cannot_start_says_why() {
+    let radio = ble::Loopback::in_room("a_radio_that_cannot_start_says_why");
+    radio.refuse_to_start(Some("Bluetooth is off."));
+    let shared: Arc<dyn ble::Radio> = Arc::new(radio.clone());
+    let mut a = Node::start_with("Pixel", move |c| c.radio = Some(shared)).await;
+    a.wait("the radio's reason", |e| match e {
+        Event::Radio(dexdrop_core::api::RadioState::Unavailable(why)) => {
+            assert_eq!(why, "Bluetooth is off.");
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+
+    a.send(Command::ExportDiagnostics);
+    let report = a
+        .wait("diagnostics", |e| match e {
+            Event::Diagnostics(report) => Some(report.clone()),
+            _ => None,
+        })
+        .await;
+    let json: serde_json::Value = serde_json::from_str(&report).expect("diagnostics are JSON");
+    assert_eq!(json["bluetooth"]["state"], "unavailable: Bluetooth is off.");
+    assert_eq!(json["bluetooth"]["radio"], "loopback=stopped seen=0");
+
+    // Turned on, and the app looks again (as when the permission is given).
+    radio.refuse_to_start(None);
+    a.send(Command::RefreshDiscovery);
+    a.wait("looking", |e| {
+        matches!(e, Event::Radio(dexdrop_core::api::RadioState::Looking)).then_some(())
+    })
+    .await;
+}

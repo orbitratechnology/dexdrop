@@ -231,6 +231,7 @@ remaining check.
 
 | Change | Motion | Reduced |
 |---|---|---|
+| Bluetooth's state changes (under "Visible to nearby devices") | Its words change; no motion | — |
 | Switch | The native one on phones; on desktops the thumb slides and the track colors in 150 ms; it moves at once, before the engine saves | Instant |
 | Name field focus | Border becomes `ring` in `instant` | Instant |
 | Avatar color or emoji chosen | Choice shadow and check appear; press 0.95 | No scale |

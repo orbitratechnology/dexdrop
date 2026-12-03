@@ -510,9 +510,26 @@ pub enum NoticeKind {
     Error,
 }
 
+/// What this device's radio (Bluetooth, and Wi-Fi Aware on Android) is
+/// doing (ADR-018): shown in Settings so a device that finds no one says
+/// why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RadioState {
+    /// Advertising and looking for devices.
+    Looking,
+    /// Stopped: this device is hidden from others.
+    Hidden,
+    /// It could not start: why, in words for the user ("Bluetooth is
+    /// off.").
+    Unavailable(String),
+}
+
 /// What the engine reports.
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// The radio started, stopped or could not start (only where there is
+    /// one).
+    Radio(RadioState),
     Status(Status),
     Settings(Settings),
     Peers(Vec<PeerInfo>),

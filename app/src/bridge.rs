@@ -148,7 +148,7 @@ mod native {
         };
         // Bluetooth (ADR-018): the platform's radio (Android, iPhone, Mac,
         // Linux), the loopback stand-in for headless tests, or none
-        // (`DEXDROP_BLE=none`).
+        // (`DEXDROP_BLE=none`); `refusing:<why>`, one that cannot start.
         // `DEXDROP_AWARE=loopback` adds a loopback Wi-Fi Aware radio beside
         // it, as on an Android phone (ADR-019).
         config.radio = match std::env::var("DEXDROP_BLE").as_deref() {
@@ -162,6 +162,12 @@ mod native {
                 } else {
                     Some(bluetooth)
                 }
+            }
+            // A radio that cannot start, saying why (headless tests).
+            Ok(other) if other.starts_with("refusing:") => {
+                let radio = dexdrop_net::ble::Loopback::default();
+                radio.refuse_to_start(Some(&other["refusing:".len()..]));
+                Some(std::sync::Arc::new(radio))
             }
             Ok("none") => None,
             _ => dexdrop_net::ble::platform(),
@@ -491,6 +497,7 @@ fn apply(event: Event) {
         Event::Diagnostics(report) => {
             crate::state::sheet().set(crate::state::Sheet::Diagnostics(report))
         }
+        Event::Radio(state) => engine::radio().set(engine::Radio(Some(state))),
         Event::Stopped => engine::offline().set(engine::Offline(Some(
             "The transfer service stopped.".into(),
         ))),

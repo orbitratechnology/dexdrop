@@ -41,8 +41,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.ArrayDeque;
+import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -59,7 +62,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@code seen handle card}, {@code lost handle},
  * {@code req id handle bytes}, {@code rssi handle dBm at} (a device whose
  * card was read heard again, at {@code SystemClock.elapsedRealtime()}) and
- * last {@code now at}, the time of the poll; bytes are hex.
+ * last {@code now at}, the time of the poll; bytes are hex. {@link #status}
+ * says in one line what runs and what failed, for diagnostics.
  *
  * <p>Build with scripts/build-nsd-dex.sh.
  */
@@ -71,6 +75,20 @@ public final class BleBridge {
     /** A card that could not be read is tried again after this long. */
     private static final long RETRY_MS = 20_000;
     private static final long STEP_MS = 10_000;
+    /** How long the MTU's answer is waited for before the read goes on
+     *  without it (some stacks never answer; long reads need no MTU). */
+    private static final long MTU_MS = 2_000;
+    /** Before discovering services, once connected: some stacks drop a
+     *  discovery started at once. */
+    private static final long SETTLE_MS = 400;
+    /** A card read that failed is tried again after these, then waits
+     *  {@link #RETRY_MS}. */
+    private static final long[] AGAIN_MS = {1_000, 3_000};
+    /** Advertising or scanning that failed starts again after this. */
+    private static final long RESTART_MS = 5_000;
+    /** A scan that heard nothing for this long is started again: some
+     *  phones stop delivering results without saying so. */
+    private static final long QUIET_MS = 120_000;
     private static final byte[] EMPTY = new byte[0];
 
     private final Context context;
@@ -79,6 +97,10 @@ public final class BleBridge {
     private final AtomicLong nextId = new AtomicLong(1);
     /** Reads cards one at a time: Android handles few GATT connections at once. */
     private final ExecutorService cards = Executors.newSingleThreadExecutor();
+    /** Advertising and scanning started again later. */
+    private final ScheduledExecutorService later = Executors.newSingleThreadScheduledExecutor();
+    private final Random random = new Random();
+    private final ScanStarts starts = new ScanStarts();
 
     private UUID service;
     private UUID cardUuid;
@@ -94,6 +116,21 @@ public final class BleBridge {
     private boolean seeking;
     /** Bluetooth turning on or off, followed once the radio was started. */
     private BroadcastReceiver adapterWatch;
+    /** Started (and not stopped since): what is scheduled later runs only then. */
+    private boolean running;
+    private boolean scanPending;
+    private boolean advertisePending;
+
+    // What diagnostics say (status()).
+    private String advertisingState = "stopped";
+    private String scanningState = "stopped";
+    private long scanStartedAt;
+    private long lastResultAt;
+    private int scanStartCount;
+    private int cardsRead;
+    private int cardsFailed;
+    private String lastFailure;
+    private final Set<String> heard = new HashSet<>();
 
     // What the scanner knows, by device address.
     private final Map<String, Long> lastSeen = new HashMap<>();
@@ -171,23 +208,28 @@ public final class BleBridge {
         cardUuid = UUID.fromString(cardId);
         handoverUuid = UUID.fromString(handoverId);
         try {
+            running = true;
             if (server == null) {
                 serve();
             }
-            if (advertising == null) {
+            if (advertising == null && !advertisePending) {
                 advertise();
             }
-            if (scanning == null) {
+            if (scanning == null && !scanPending) {
                 scan();
             }
         } catch (SecurityException | IllegalStateException e) {
             stop();
+            lastFailure = e.getMessage();
             return "Bluetooth could not start: " + e.getMessage();
         }
         return "";
     }
 
     public synchronized String stop() {
+        running = false;
+        advertisingState = "stopped";
+        scanningState = "stopped";
         try {
             if (advertiser != null && advertising != null) {
                 advertiser.stopAdvertising(advertising);
@@ -272,6 +314,7 @@ public final class BleBridge {
 
     /** What happened since the last call, one event a line. */
     public String poll() {
+        watchScan();
         long now = System.currentTimeMillis();
         synchronized (lastSeen) {
             Iterator<Map.Entry<String, Long>> it = lastSeen.entrySet().iterator();
@@ -294,6 +337,121 @@ public final class BleBridge {
         return out.toString();
     }
 
+    /**
+     * One line for diagnostics (Settings › Export diagnostics): whether
+     * Bluetooth can be used, whether advertising and scanning run, how many
+     * DexDrop devices were heard, how many cards were read or failed, and
+     * the last failure.
+     */
+    public synchronized String status() {
+        String why = unusable();
+        long now = SystemClock.elapsedRealtime();
+        StringBuilder out = new StringBuilder();
+        out.append("bluetooth=").append(why == null ? "ready" : "\"" + why + "\"");
+        out.append(" advertising=").append(advertisingState);
+        out.append(" scanning=").append(scanningState)
+                .append(" (").append(scanStartCount).append(" starts)");
+        synchronized (lastSeen) {
+            out.append(" heard=").append(heard.size());
+            out.append(" cards=").append(cardsRead);
+            out.append(" failed=").append(cardsFailed);
+            if (lastResultAt > 0) {
+                out.append(" last_heard=").append((now - lastResultAt) / 1000).append("s");
+            }
+            if (lastFailure != null) {
+                out.append(" last_failure=\"").append(lastFailure).append('"');
+            }
+        }
+        return out.toString();
+    }
+
+    /** A scan that heard nothing for {@link #QUIET_MS} starts again. */
+    private synchronized void watchScan() {
+        if (!running || scanning == null || scanner == null) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        long since = Math.max(scanStartedAt, lastResultAt);
+        if (now - since < QUIET_MS) {
+            return;
+        }
+        try {
+            scanner.stopScan(scanning);
+        } catch (SecurityException | IllegalStateException e) {
+            Log.w(TAG, "quiet scan: " + e);
+        }
+        scanning = null;
+        Log.i(TAG, "nothing heard for " + QUIET_MS / 1000 + " s: scanning again");
+        scanAgain();
+    }
+
+    /** Scans again, now or as soon as Android allows another start. */
+    private void scanAgain() {
+        try {
+            scan();
+        } catch (SecurityException | IllegalStateException e) {
+            scanningState = "failed (" + e.getMessage() + ")";
+            Log.w(TAG, "scan: " + e);
+        }
+    }
+
+    /** Later, from {@link #later}: scanning or advertising starts again
+     *  if the radio still runs and nothing else started it meanwhile. */
+    private synchronized void scanLater() {
+        scanPending = false;
+        if (running && scanning == null && unusable() == null) {
+            scanAgain();
+        }
+    }
+
+    private synchronized void advertiseLater() {
+        advertisePending = false;
+        if (running && advertising == null && unusable() == null) {
+            try {
+                advertise();
+            } catch (SecurityException | IllegalStateException e) {
+                advertisingState = "failed (" + e.getMessage() + ")";
+                Log.w(TAG, "advertise: " + e);
+            }
+        }
+    }
+
+    private void scheduleScan(long delayMs) {
+        if (!scanPending) {
+            scanPending = true;
+            later.schedule(this::scanLater, delayMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void scheduleAdvertising(long delayMs) {
+        if (!advertisePending) {
+            advertisePending = true;
+            later.schedule(this::advertiseLater, delayMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
+     * Android allows an app 5 scan starts in 30 s; a sixth is not started
+     * and nothing says so. DexDrop keeps to 4 and waits for the next.
+     */
+    static final class ScanStarts {
+        static final int MAX = 4;
+        static final long WINDOW_MS = 30_000;
+        private final ArrayDeque<Long> times = new ArrayDeque<>();
+
+        /** How long to wait before the next start (0: now). */
+        synchronized long waitFor(long now) {
+            while (!times.isEmpty() && now - times.peekFirst() >= WINDOW_MS) {
+                times.pollFirst();
+            }
+            return times.size() < MAX ? 0 : times.peekFirst() + WINDOW_MS - now;
+        }
+
+        synchronized void started(long now) {
+            times.addLast(now);
+        }
+    }
+
     /** {@code "1"}: scan and advertise at low latency (a device brought
      *  close is heard within a fraction of a second); {@code "0"}: balanced.
      *  Both are started again in the new mode when running. */
@@ -307,6 +465,7 @@ public final class BleBridge {
             if (scanner != null && scanning != null) {
                 scanner.stopScan(scanning);
                 scanning = null;
+                // In the new mode now, or once Android allows another start.
                 scan();
             }
             if (advertiser != null && advertising != null) {
@@ -341,10 +500,34 @@ public final class BleBridge {
                 .addServiceUuid(new ParcelUuid(service))
                 .build();
         advertising = new AdvertiseCallback() {
+            @Override public void onStartSuccess(AdvertiseSettings in) {
+                synchronized (BleBridge.this) {
+                    advertisingState = "started";
+                }
+            }
+
             @Override public void onStartFailure(int errorCode) {
                 Log.w(TAG, "advertising failed: " + errorCode);
+                synchronized (BleBridge.this) {
+                    if (errorCode == ADVERTISE_FAILED_ALREADY_STARTED) {
+                        advertisingState = "started";
+                        return;
+                    }
+                    advertisingState = "failed (" + errorCode + ")";
+                    if (advertising != this) {
+                        return;
+                    }
+                    advertising = null;
+                    // Too much data or no peripheral role: trying again
+                    // changes nothing; a busy or failing stack, it may.
+                    if (errorCode != ADVERTISE_FAILED_DATA_TOO_LARGE
+                            && errorCode != ADVERTISE_FAILED_FEATURE_UNSUPPORTED) {
+                        scheduleAdvertising(RESTART_MS);
+                    }
+                }
             }
         };
+        advertisingState = "starting";
         advertiser.startAdvertising(settings, data, advertising);
     }
 
@@ -352,6 +535,13 @@ public final class BleBridge {
         scanner = manager.getAdapter().getBluetoothLeScanner();
         if (scanner == null) {
             throw new IllegalStateException("this device cannot scan");
+        }
+        long now = SystemClock.elapsedRealtime();
+        long wait = starts.waitFor(now);
+        if (wait > 0) {
+            scanningState = "waiting (Android's limit on scan starts)";
+            scheduleScan(wait);
+            return;
         }
         List<ScanFilter> filters = new ArrayList<>();
         filters.add(new ScanFilter.Builder().setServiceUuid(new ParcelUuid(service)).build());
@@ -373,8 +563,25 @@ public final class BleBridge {
 
             @Override public void onScanFailed(int errorCode) {
                 Log.w(TAG, "scan failed: " + errorCode);
+                synchronized (BleBridge.this) {
+                    if (errorCode == SCAN_FAILED_ALREADY_STARTED) {
+                        return;
+                    }
+                    scanningState = "failed (" + errorCode + ")";
+                    if (scanning != this) {
+                        return;
+                    }
+                    scanning = null;
+                    if (errorCode != SCAN_FAILED_FEATURE_UNSUPPORTED) {
+                        scheduleScan(RESTART_MS);
+                    }
+                }
             }
         };
+        starts.started(now);
+        scanStartCount++;
+        scanStartedAt = now;
+        scanningState = "started";
         scanner.startScan(filters, settings, scanning);
     }
 
@@ -386,6 +593,8 @@ public final class BleBridge {
         long now = System.currentTimeMillis();
         synchronized (lastSeen) {
             lastSeen.put(address, now);
+            heard.add(address);
+            lastResultAt = SystemClock.elapsedRealtime();
             if (cardOf.containsKey(address) && rssi < 0) {
                 events.offer("rssi" + SEP + address + SEP + rssi + SEP + (nanos / 1_000_000));
             }
@@ -399,24 +608,58 @@ public final class BleBridge {
             reading.add(address);
         }
         cards.execute(() -> {
-            byte[] value = null;
-            try {
-                value = new Client(device).read(cardUuid);
-            } catch (Exception e) {
-                Log.i(TAG, "card of " + address + ": " + e.getMessage());
-            }
+            byte[] value = readCard(device);
             synchronized (lastSeen) {
                 reading.remove(address);
                 if (value == null || value.length == 0) {
+                    cardsFailed++;
                     failedAt.put(address, System.currentTimeMillis());
                     return;
                 }
+                cardsRead++;
                 String text = hex(value);
                 if (!text.equals(cardOf.put(address, text))) {
                     events.offer("seen" + SEP + address + SEP + text);
                 }
             }
         });
+    }
+
+    /**
+     * Reads a device's card, trying again after {@link #AGAIN_MS} when the
+     * connection fails (GATT's 133 is common while both phones advertise,
+     * scan and connect); null when it could not. Starts after up to half a
+     * second, so two phones that heard each other at once do not connect to
+     * each other at the same instant.
+     */
+    private byte[] readCard(BluetoothDevice device) {
+        String address = device.getAddress();
+        try {
+            Thread.sleep(random.nextInt(500));
+            for (int attempt = 0; ; attempt++) {
+                try {
+                    byte[] value = new Client(device).read(cardUuid);
+                    if (value != null && value.length > 0) {
+                        return value;
+                    }
+                    throw new Exception("an empty card");
+                } catch (InterruptedException e) {
+                    throw e;
+                } catch (Exception e) {
+                    Log.i(TAG, "card of " + address + " (attempt " + (attempt + 1) + "): " + e.getMessage());
+                    synchronized (lastSeen) {
+                        lastFailure = e.getMessage();
+                    }
+                    if (attempt >= AGAIN_MS.length) {
+                        return null;
+                    }
+                    Thread.sleep(AGAIN_MS[attempt]);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
     }
 
     // ------------------------------------------------------------ the server
@@ -561,18 +804,38 @@ public final class BleBridge {
         }
 
         private Object next(String what) throws Exception {
-            Object result = results.poll(STEP_MS, TimeUnit.MILLISECONDS);
-            if (result == null) throw new Exception(what + " timed out");
-            if (result instanceof Exception) throw (Exception) result;
-            return result;
+            return next(what, STEP_MS);
+        }
+
+        /** The next step's result; an MTU answer that came late is skipped. */
+        private Object next(String what, long timeoutMs) throws Exception {
+            long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+            while (true) {
+                long left = deadline - SystemClock.elapsedRealtime();
+                Object result = left > 0 ? results.poll(left, TimeUnit.MILLISECONDS) : null;
+                if (result == null) throw new Exception(what + " timed out");
+                if (result instanceof Exception) throw (Exception) result;
+                if ("mtu".equals(result) && !"the MTU".equals(what)) continue;
+                return result;
+            }
         }
 
         private BluetoothGattCharacteristic open(UUID characteristic) throws Exception {
-            gatt = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE);
+            gatt = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE,
+                    BluetoothDevice.PHY_LE_1M_MASK);
             if (gatt == null) throw new Exception("no connection");
             next("connecting");
-            if (gatt.requestMtu(512)) {
-                next("the MTU");
+            Thread.sleep(SETTLE_MS);
+            // Android 14+ asks for the largest MTU by itself, and may not
+            // answer another request; earlier, a larger MTU saves round
+            // trips, but a read works without it (long reads).
+            if (Build.VERSION.SDK_INT < 34 && gatt.requestMtu(512)) {
+                try {
+                    next("the MTU", MTU_MS);
+                } catch (Exception e) {
+                    if (!e.getMessage().startsWith("the MTU")) throw e;
+                    Log.i(TAG, "no MTU answer: reading without it");
+                }
             }
             if (!gatt.discoverServices()) throw new Exception("no service discovery");
             next("service discovery");

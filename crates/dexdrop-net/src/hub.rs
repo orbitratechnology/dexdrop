@@ -24,6 +24,7 @@ use tokio::sync::mpsc;
 #[derive(Default)]
 struct Present {
     status: Option<Event>,
+    radio: Option<Event>,
     settings: Option<Event>,
     peers: Option<Event>,
     trusted: Option<Event>,
@@ -39,6 +40,7 @@ impl Present {
     fn apply(&mut self, event: &Event) {
         match event {
             Event::Status(_) => self.status = Some(event.clone()),
+            Event::Radio(_) => self.radio = Some(event.clone()),
             Event::Settings(_) => self.settings = Some(event.clone()),
             Event::Peers(_) => self.peers = Some(event.clone()),
             Event::Trusted(_) => self.trusted = Some(event.clone()),
@@ -72,6 +74,7 @@ impl Present {
     fn replay(&self) -> Vec<Event> {
         let mut out: Vec<Event> = [
             &self.status,
+            &self.radio,
             &self.settings,
             &self.peers,
             &self.trusted,

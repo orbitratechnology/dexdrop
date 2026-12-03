@@ -401,6 +401,7 @@ pub async fn spawn(
         radio_card: None,
         radio_failed: None,
         radio_polling: false,
+        radio_state: None,
         proximity: dexdrop_core::proximity::Estimator::new(&own_platform),
         seeking: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         pending_handovers: Vec::new(),
@@ -834,6 +835,8 @@ struct Actor {
     radio_failed: Option<Instant>,
     /// Whether the radio's events are being read.
     radio_polling: bool,
+    /// What the app was last told of the radio (Settings shows it).
+    radio_state: Option<dexdrop_core::api::RadioState>,
     /// How close each device in radio range is (ADR-019).
     proximity: dexdrop_core::proximity::Estimator,
     /// The app has files to send and is in front: the radios are read more
@@ -884,6 +887,14 @@ const STALE_JOURNAL_SECS: u64 = 7 * 24 * 3600;
 impl Actor {
     fn emit(&self, event: Event) {
         let _ = self.events.send(event);
+    }
+
+    /// Tells the app what the radio does, when that changed.
+    fn radio_is(&mut self, state: dexdrop_core::api::RadioState) {
+        if self.radio_state.as_ref() != Some(&state) {
+            self.radio_state = Some(state.clone());
+            self.emit(Event::Radio(state));
+        }
     }
 
     fn notice(&self, kind: NoticeKind, text: impl Into<String>) {
@@ -1349,7 +1360,16 @@ impl Actor {
             }
             Command::ExportDiagnostics => {
                 let report = self.diagnostics();
-                self.emit(Event::Diagnostics(report));
+                // The radio's own account comes from its platform (a call
+                // into Java on Android): read off the engine's thread.
+                let radio = self.ctx.radio.clone();
+                let state = self.radio_state.clone();
+                let events = self.events.clone();
+                tokio::task::spawn_blocking(move || {
+                    let status = radio.as_ref().and_then(|r| r.status());
+                    let report = with_radio(&report, state.as_ref(), status.as_deref());
+                    let _ = events.send(Event::Diagnostics(report));
+                });
             }
             Command::Shutdown => {}
         }
@@ -1827,6 +1847,9 @@ impl Actor {
             platform: self.ctx.platform.clone(),
             avatar: settings.avatar.clone(),
         });
+        if wanted.is_none() {
+            self.radio_is(dexdrop_core::api::RadioState::Hidden);
+        }
         if wanted == self.radio_card {
             return;
         }
@@ -1950,6 +1973,10 @@ impl Actor {
                     self.radio_failed = (!on).then(Instant::now);
                     if on {
                         self.sync_radio();
+                    } else {
+                        self.radio_is(dexdrop_core::api::RadioState::Unavailable(
+                            "Bluetooth is off.".into(),
+                        ));
                     }
                 }
                 RadioEvent::Request { id, request, .. } => {
@@ -2346,11 +2373,19 @@ impl Actor {
             Internal::DirectHosted(result) => self.direct_hosted(result),
             Internal::Ble(events) => self.ble_events(events),
             Internal::RadioStarted(result) => match result {
-                Ok(()) => self.radio_failed = None,
+                Ok(()) => {
+                    self.radio_failed = None;
+                    // Started for a card no longer wanted (hidden meanwhile):
+                    // that state stands.
+                    if self.radio_card.is_some() {
+                        self.radio_is(dexdrop_core::api::RadioState::Looking);
+                    }
+                }
                 Err(why) => {
                     tracing::info!("Bluetooth: {why}");
                     self.radio_card = None;
                     self.radio_failed = Some(Instant::now());
+                    self.radio_is(dexdrop_core::api::RadioState::Unavailable(why));
                 }
             },
             Internal::RelayKnown => {
@@ -3275,6 +3310,38 @@ impl Actor {
             by_state,
             outcomes.join(","),
         )
+    }
+}
+
+/// The diagnostics report with the radio's part (ADR-018): what the app
+/// was told (`state`) and the platform's own line (`status`: advertising,
+/// scanning, devices heard, cards read, the last failure). `report` is the
+/// engine's JSON object; the radio's is added as its last field.
+fn with_radio(
+    report: &str,
+    state: Option<&dexdrop_core::api::RadioState>,
+    status: Option<&str>,
+) -> String {
+    use dexdrop_core::api::RadioState;
+    let state = match state {
+        None => "none".to_owned(),
+        Some(RadioState::Looking) => "looking".to_owned(),
+        Some(RadioState::Hidden) => "hidden".to_owned(),
+        Some(RadioState::Unavailable(why)) => format!("unavailable: {why}"),
+    };
+    let field = format!(
+        "  \"bluetooth\": {{\"state\": {}, \"radio\": {}}}\n",
+        serde_json::Value::String(state),
+        status.map_or(serde_json::Value::Null, |s| serde_json::Value::String(
+            s.to_owned()
+        )),
+    );
+    match report.rfind('}') {
+        Some(end) => {
+            let body = report[..end].trim_end();
+            format!("{body},\n{field}}}\n")
+        }
+        None => report.to_owned(),
     }
 }
 

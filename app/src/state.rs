@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 /// Only the bridge writes them.
 pub mod engine {
     use dexdrop_core::{
-        api::{IncomingRequest, InvitationView, PeerInfo, Status, TransferSnapshot},
+        api::{IncomingRequest, InvitationView, PeerInfo, RadioState, Status, TransferSnapshot},
         store::{Settings, TrustedPeer},
     };
     use nsh_core::prelude::*;
@@ -67,6 +67,10 @@ pub mod engine {
     concern!(
         /// Why the engine is not running (the web preview, a startup error).
         Offline(Option<String>), offline
+    );
+    concern!(
+        /// What Bluetooth (and Wi-Fi Aware) does (none: no radio here).
+        Radio(Option<RadioState>), radio
     );
 }
 

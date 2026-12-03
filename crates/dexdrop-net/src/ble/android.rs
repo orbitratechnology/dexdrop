@@ -46,6 +46,14 @@ impl Radio for AndroidRadio {
         })
     }
 
+    fn status(&self) -> Option<String> {
+        Some(
+            BRIDGE
+                .call("status", &[])
+                .unwrap_or_else(|e| format!("status unknown ({e})")),
+        )
+    }
+
     fn respond(&self, id: u64, answer: &[u8]) {
         let _ = BRIDGE.call("respond", &[&id.to_string(), &dexdrop_core::hex(answer)]);
     }

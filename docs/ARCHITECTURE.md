@@ -1252,6 +1252,50 @@ this: discovery and the handover of credentials, nothing more.
   BlueZ's server side by unit tests, Apple's and Windows' radios are
   type-checked (on Linux) and compiled (on their CI runners).
 
+**Two Android phones did not find each other (2026-12-03).** With
+Bluetooth on and Wi-Fi off, neither phone listed the other. The earlier
+run (2026-12-01) had worked only with Wi-Fi on, so the phones had found
+each other over the network, not Bluetooth. Every failure on Android's
+path was silent. Changes:
+
+- *Reading a card* (`BleBridge.Client`):
+  - The MTU request no longer fails the read. Android 14+ asks for the
+    largest MTU by itself and is not asked again; before 14, the answer
+    is waited for 2 s, then the read goes on without it (long reads need
+    no MTU).
+  - It connects over LE 1M (`PHY_LE_1M_MASK`) and waits 400 ms before
+    discovering services.
+  - A failed read is tried again after 1 s, then 3 s, before waiting
+    20 s.
+  - Each new device is read after a random 0–500 ms, so two phones that
+    hear each other at once do not connect to each other at the same
+    instant.
+- *Advertising and scanning start again after a failure.*
+  - `onStartFailure` and `onScanFailed` record the code and retry after
+    5 s, except where retrying cannot help (data too large, the role not
+    supported).
+  - A scan that heard nothing for 2 minutes is started again.
+  - Scan starts keep to 4 in any 30 s (`BleBridge.ScanStarts`): beyond
+    5, Android stops delivering results without saying so. A start over
+    the limit, as when seeking (ADR-019) changes the scan mode, waits for
+    the next allowed moment.
+- *Saying what happens.*
+  - `Radio::status` gives one line from the platform. On Android it
+    says:
+    - whether Bluetooth can be used;
+    - advertising's and scanning's state and number of starts;
+    - the DexDrop devices heard, the cards read and failed;
+    - the last failure.
+
+    Wi-Fi Aware gives a line of its own, and `Multi` joins them, marking
+    each radio started or not.
+  - The engine reports the radio as `Event::Radio(RadioState)`
+    (looking, hidden, or why it cannot start), which the hub replays.
+    Settings shows it under "Visible to nearby devices"
+    (`bluetooth-status`).
+  - The diagnostics report carries `"bluetooth": {"state", "radio"}`.
+    A phone that finds no one now says why, and its report can be sent.
+
 ## ADR-019: Bringing devices close — Bluetooth proximity, every device still listed
 
 **Context.** Phones tap each other (ADR-015), but computers have no NFC,

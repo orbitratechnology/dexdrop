@@ -141,6 +141,11 @@ pub trait Radio: Send + Sync + fmt::Debug + 'static {
     /// within a fraction of a second (ADR-019); otherwise the radio's
     /// usual, gentler pace.
     fn seeking(&self, _on: bool) {}
+    /// One line on what runs and what failed, for diagnostics (Settings ›
+    /// Export diagnostics); `None` where the radio has nothing to say.
+    fn status(&self) -> Option<String> {
+        None
+    }
 }
 
 /// This platform's radio: Android (Bluetooth and Wi-Fi Aware, as one:
@@ -452,6 +457,24 @@ impl Radio for Multi {
             }
         }
         events
+    }
+
+    fn status(&self) -> Option<String> {
+        let state = lock(&self.state);
+        let lines: Vec<String> = self
+            .radios
+            .iter()
+            .enumerate()
+            .filter_map(|(i, radio)| {
+                let started = match state.started.get(i).copied().flatten() {
+                    Some(true) => "started",
+                    Some(false) => "not started",
+                    None => "stopped",
+                };
+                radio.status().map(|line| format!("{line} [{started}]"))
+            })
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("; "))
     }
 
     fn respond(&self, id: u64, answer: &[u8]) {
@@ -773,6 +796,8 @@ struct Shared {
     handle: String,
     /// Its signal as the others hear it (`None`: not heard).
     signal: Mutex<Option<Sample>>,
+    /// Why it does not start, as a radio that is off or not allowed.
+    refusal: Mutex<Option<String>>,
     /// Radios see only those of their room (tests run side by side in one
     /// process).
     room: String,
@@ -813,6 +838,12 @@ impl Loopback {
         Loopback::make(format!("aware{SEP}{room}"), AWARE_PREFIX)
     }
 
+    /// From now on it does not start, saying `why` (as "Bluetooth is
+    /// off."); `None`: it starts again.
+    pub fn refuse_to_start(&self, why: Option<&str>) {
+        *lock(&self.0.refusal) = why.map(str::to_owned);
+    }
+
     /// The others hear this radio at `rssi` dBm from now on (ADR-019).
     pub fn set_rssi(&self, rssi: i16) {
         *lock(&self.0.signal) = Some(Sample::Rssi(rssi));
@@ -834,6 +865,7 @@ impl Loopback {
         let shared = Arc::new(Shared {
             handle: format!("{prefix}loopback-{n}"),
             signal: Mutex::new(None),
+            refusal: Mutex::new(None),
             room,
             state: Mutex::new(State::default()),
             answered: Condvar::new(),
@@ -863,8 +895,24 @@ impl Loopback {
 
 impl Radio for Loopback {
     fn start(&self, card: &Card) -> Result<(), String> {
+        if let Some(why) = lock(&self.0.refusal).clone() {
+            return Err(why);
+        }
         lock(&self.0.state).card = Some(card.clone());
         Ok(())
+    }
+
+    fn status(&self) -> Option<String> {
+        // Its own state let go before the others' are read.
+        let started = lock(&self.0.state).card.is_some();
+        Some(format!(
+            "loopback={} seen={}",
+            if started { "started" } else { "stopped" },
+            self.others()
+                .iter()
+                .filter(|s| lock(&s.state).card.is_some())
+                .count()
+        ))
     }
 
     fn stop(&self) {
@@ -1240,6 +1288,29 @@ mod tests {
         assert!(read.name.starts_with("ÜÜÜ"));
         let short = card(1, "Pixel");
         assert_eq!(fit_card(&short, AWARE_CARD), short.encode());
+    }
+
+    /// Bluetooth that cannot start beside Aware that can: the two still
+    /// start as one, and the status line says which of them runs.
+    #[test]
+    fn multi_says_which_radio_runs() {
+        let room = "multi_says_which_radio_runs";
+        let bluetooth = Loopback::in_room(room);
+        bluetooth.refuse_to_start(Some("Bluetooth is off."));
+        let multi = Multi::new(vec![
+            Arc::new(bluetooth.clone()),
+            Arc::new(Loopback::aware(room)),
+        ]);
+        assert_eq!(
+            multi.status(),
+            Some("loopback=stopped seen=0 [stopped]; loopback=stopped seen=0 [stopped]".into())
+        );
+        multi.start(&card(1, "Pixel")).unwrap();
+        assert_eq!(
+            multi.status(),
+            Some("loopback=stopped seen=0 [not started]; loopback=started seen=0 [started]".into())
+        );
+        assert_eq!(Multi::new(Vec::new()).status(), None);
     }
 
     /// Bluetooth and Wi-Fi Aware as one radio: each device is seen on
