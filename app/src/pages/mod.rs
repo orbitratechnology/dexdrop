@@ -71,7 +71,6 @@ pub fn page(tab: Tab, route: Route) -> (Title, AnyElement) {
         ),
         (_, Route::Send) => (fixed("Send"), send::page().into_element()),
         (_, Route::Devices) => (fixed("Send to"), send::devices_page().into_element()),
-        (_, Route::Code) => (fixed("Enter a code"), send::code_page().into_element()),
         (_, Route::Text) => (fixed("Text"), send::text_page().into_element()),
         (_, Route::Receive) => (fixed("Receive"), receive::page().into_element()),
         (_, Route::Transfer(id)) => (

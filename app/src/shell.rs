@@ -233,6 +233,7 @@ pub fn shell() -> impl IntoElement {
         ))
         .child(pages::transfer::request_overlay())
         .child(pages::tap::overlay())
+        .child(pages::send::code_overlay())
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
         .child(toast_stack())
@@ -264,6 +265,8 @@ fn drop_hint() -> impl IntoElement {
 fn nothing_over_the_page() -> bool {
     engine::requests().with(|engine::Requests(requests)| requests.is_empty())
         && sheet().with(|s| *s == Sheet::None)
+        && !pages::send::code_showing()
+        && !pages::receive::take_sheet().get().0
         && crate::state::toasts_showing().get().0 == 0
         && !pages::close::showing()
 }

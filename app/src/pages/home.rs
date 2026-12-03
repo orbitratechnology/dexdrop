@@ -125,21 +125,47 @@ fn actions() -> impl IntoElement {
                 .style_when(ui::large_text, |s| s.flex_col())
                 .child(
                     when(choosing, || {
-                        // Choosing devices: put the choice away, or send
-                        // to them (now, with files chosen; else choose).
+                        // Choosing devices: put the choice away, how many
+                        // are chosen, and send to them (now, with files
+                        // chosen; else on to choose them). Icons alone, so
+                        // no words overflow at any width.
                         view()
                             .flex_1()
+                            .min_h(px(ACTION))
                             .flex_row()
-                            .gap(px(space::M))
-                            .style_when(ui::large_text, |s| s.flex_col())
-                            .child(action(Icon::ArrowRight, "Cancel", false, || {
-                                picked().set(Picked::default())
-                            }))
+                            .items_center()
+                            .justify_between()
+                            .px(px(space::S))
                             .child(
-                                ui::hero_btn_with(Icon::Send, send_to_chosen_label, true)
-                                    .test_id("send-chosen")
-                                    .on_press(send_to_chosen)
-                                    .flex_1(),
+                                ui::icon_action(Icon::X, "Cancel", Variant::Plain)
+                                    .test_id("cancel-chosen")
+                                    .on_press(|| picked().set(Picked::default())),
+                            )
+                            .child(
+                                view()
+                                    .px(px(space::L))
+                                    .min_h(px(36.0))
+                                    .justify_center()
+                                    .rounded(px(ui::radius::FULL))
+                                    .bg(ui::surface)
+                                    .shadow_md()
+                                    .child(
+                                        text(chosen_count_label)
+                                            .number_of_lines(1)
+                                            .text_size(px(ui::size::SMALL))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || theme().foreground),
+                                    ),
+                            )
+                            .child(
+                                ui::icon_action_live(
+                                    Icon::Send,
+                                    "Send",
+                                    send_to_chosen_label,
+                                    Variant::Primary,
+                                )
+                                .test_id("send-chosen")
+                                .on_press(send_to_chosen),
                             )
                     })
                     .otherwise(|| {
@@ -160,6 +186,10 @@ fn actions() -> impl IntoElement {
 /// Several devices are being chosen (a long press on one started it).
 fn choosing() -> bool {
     picked().with(|p| p.choosing)
+}
+
+fn chosen_count_label() -> String {
+    format!("{} chosen", picked().with(|p| p.ids.len()))
 }
 
 fn send_to_chosen_label() -> String {
@@ -268,20 +298,58 @@ fn active_row(t: ReadSignal<TransferSnapshot>) -> impl IntoElement {
 
 // ---------------------------------------------------------------- nearby
 
-fn nearby() -> impl IntoElement {
-    let peers = move || {
-        engine::peers().with(|engine::Peers(peers)| {
-            peers
-                .iter()
-                .filter(|p| p.nearby)
-                .cloned()
-                .collect::<Vec<_>>()
+/// The nearby devices, in the engine's order (held close first).
+fn nearby_peers() -> Vec<PeerInfo> {
+    engine::peers().with(|engine::Peers(peers)| {
+        peers
+            .iter()
+            .filter(|p| p.nearby)
+            .cloned()
+            .collect::<Vec<_>>()
+    })
+}
+
+/// The ring a nearby device belongs on: held close, heard well (in the
+/// room), or further (heard faintly, or found on the network only).
+fn ring_of(p: &PeerInfo) -> usize {
+    use dexdrop_core::api::{Proximity, Reach};
+    match (p.proximity, p.reach) {
+        (Proximity::Close | Proximity::Closest, _) => 0,
+        (_, Reach::Strong) => 1,
+        _ => 2,
+    }
+}
+
+/// Where `id` sits on a radar `side` across: on its ring, spread among
+/// the devices sharing it; a full ring sends the rest outwards, and past
+/// the outer ring a device is only in the list.
+fn orbit_of(id: dexdrop_core::identity::PeerId, side: f32) -> Option<ui::Orbit> {
+    let peers = nearby_peers();
+    let mut rings: [Vec<dexdrop_core::identity::PeerId>; 3] = Default::default();
+    for p in &peers {
+        let mut ring = ring_of(p);
+        while ring < 3 && rings[ring].len() >= ui::ring_room(side, ring) {
+            ring += 1;
+        }
+        if ring < 3 {
+            rings[ring].push(p.peer_id);
+        }
+    }
+    rings.iter().enumerate().find_map(|(ring, ids)| {
+        let index = ids.iter().position(|x| *x == id)?;
+        Some(ui::Orbit {
+            ring,
+            angle: ui::spread(ring, index, ids.len()),
         })
-    };
+    })
+}
+
+fn nearby() -> impl IntoElement {
     let empty =
         move || engine::peers().with(|engine::Peers(peers)| !peers.iter().any(|p| p.nearby));
+    let side = ui::radar_side();
     view()
-        .gap(px(space::M))
+        .gap(px(space::L))
         // "Nearby" centered, over the centered radar; Look again (computers)
         // at the end, out of the way of the centering.
         .child(
@@ -311,11 +379,79 @@ fn nearby() -> impl IntoElement {
                     },
                 )),
         )
-        .child(
-            when(empty, looking).otherwise(move || {
-                devices(each(peers, |p: &PeerInfo| p.peer_id, |p, _| bubble(p)))
-            }),
-        )
+        // This device in the middle, the nearby ones around it by how
+        // close they are; waves go out while nobody is there yet.
+        .child(ui::radar_field(
+            side,
+            empty,
+            me(),
+            view()
+                .size_full()
+                // Nobody yet: the words and the two ways with a code, in
+                // the empty radar under this device, on the first screen.
+                .child(when(empty, move || {
+                    view()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(side / 2.0 + 40.0))
+                        .items_center()
+                        .child(looking())
+                }))
+                .child(each(
+                    nearby_peers,
+                    |p: &PeerInfo| p.peer_id,
+                    move |p, _| {
+                        let id = p.with_untracked(|p| p.peer_id);
+                        ui::orbiting(
+                            side,
+                            ui::ORBITER,
+                            move || orbit_of(id, side),
+                            radar_device(p),
+                        )
+                    },
+                )),
+        ))
+        .child(when(empty, open_settings).otherwise(move || {
+            ui::bleed(ui::group()).test_id("devices").child(each(
+                nearby_peers,
+                |p: &PeerInfo| p.peer_id,
+                |p, i| {
+                    view()
+                        .child(when(move || i.get() > 0, || ui::separator(68.0)))
+                        .child(row(p))
+                },
+            ))
+        }))
+}
+
+/// This device, in the middle of the radar: its avatar on a ring of the
+/// card's color.
+fn me() -> impl IntoElement {
+    let name = move || {
+        engine::status().with(|engine::EngineStatus(status)| {
+            status
+                .as_ref()
+                .map(|s| s.device_name.clone())
+                .unwrap_or_default()
+        })
+    };
+    let platform = move || {
+        engine::status().with(|engine::EngineStatus(status)| {
+            status
+                .as_ref()
+                .map(|s| s.platform.clone())
+                .unwrap_or_default()
+        })
+    };
+    view()
+        .test_id("me")
+        .p(px(4.0))
+        .rounded(px(ui::radius::FULL))
+        .bg(ui::surface)
+        .shadow_md()
+        .accessible(false)
+        .child(ui::avatar(name, platform, crate::state::my_avatar, 56.0))
 }
 
 /// Devices this one exchanged files with, not on this network: reached over
@@ -335,61 +471,136 @@ fn far_devices() -> impl IntoElement {
         move || {
             view()
                 .gap(px(space::M))
-                .child(ui::section("Your devices").w_full().text_center())
-                .child(devices(each(
+                .child(ui::section("Your devices"))
+                .child(ui::bleed(ui::group()).child(each(
                     far,
                     |p: &PeerInfo| p.peer_id,
-                    |p, _| known_bubble(p),
+                    |p, i| {
+                        view()
+                            .child(when(move || i.get() > 0, || ui::separator(68.0)))
+                            .child(known_row(p))
+                    },
                 )))
         },
     )
 }
 
-/// Devices, centered under their heading, in rows that wrap: one device
-/// sits in the middle, more spread from it.
-fn devices(each: impl IntoElement) -> impl IntoElement {
-    view()
-        .test_id("devices")
-        .w_full()
-        .flex_row()
-        .flex_wrap()
-        .justify_center()
-        .gap(px(space::L))
-        .py(px(space::XS))
-        .child(each)
+/// What tapping a device does: in a choice of several, adds it or takes it
+/// out; with files chosen, sends them to it; else on to choose files for
+/// it. A Shift-, Ctrl- or Cmd-click on a nearby device starts a choice.
+fn press_device(id: dexdrop_core::identity::PeerId, choosable: bool, e: &PressEvent) {
+    let m = e.modifiers;
+    if choosable && (choosing() || m.shift || m.ctrl || m.cmd) {
+        toggle_chosen(id);
+    } else if send::has_selection() {
+        send::send_to(dexdrop_core::api::Target::Peer(id));
+    } else {
+        picked().set(Picked::one(id));
+        crate::state::picked_code().set(crate::state::PickedCode(None));
+        push(Route::Send);
+    }
 }
 
-/// A nearby device: tap to send to it. A long press (Shift-, Ctrl- or
-/// Cmd-click on a computer) starts choosing several: taps then add or take
-/// one out, each chosen with a ring and a check.
-fn bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
-    let b = device_bubble(peer, true);
+/// A device on the radar: its avatar, ringed when chosen, glowing when
+/// held close. The list under the radar names it to screen readers; this
+/// is the same device for the eye and the finger.
+fn radar_device(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
     let id = peer.with_untracked(|p| p.peer_id);
-    b.on_long_press(move || toggle_chosen(id))
+    let chosen = move || picked().with(|p| p.choosing && p.ids.contains(&id));
+    let close = move || peer.with(|p| p.proximity != dexdrop_core::api::Proximity::Far);
+    view()
+        .test_id("radar-device")
+        .accessible(false)
+        .size(px(ui::ORBITER))
+        .on_press(move |e: &PressEvent| press_device(id, true, e))
+        .on_long_press(move || toggle_chosen(id))
+        .active(|s| s.scale(ui::pressed(ui::motion::PRESS_ICON)))
+        .rounded(px(ui::radius::FULL))
+        .border(px(2.0))
+        .border_color(move || {
+            if chosen() {
+                theme().primary
+            } else if close() {
+                ui::tone_color(Tone::Accent)
+            } else {
+                ui::surface()
+            }
+        })
+        .bg(ui::surface)
+        .shadow_md()
+        .items_center()
+        .justify_center()
+        .child(ui::avatar(
+            move || peer.with(|p| p.name.clone()),
+            move || peer.with(|p| p.platform.clone()),
+            move || peer.with(|p| p.avatar.clone()),
+            ui::ORBITER - 6.0,
+        ))
+        .child(when(chosen, || {
+            view()
+                .absolute()
+                .right(px(-4.0))
+                .top(px(-4.0))
+                .size(px(20.0))
+                .rounded(px(ui::radius::FULL))
+                .items_center()
+                .justify_center()
+                .bg(move || theme().primary)
+                .border(px(2.0))
+                .border_color(ui::surface)
+                .child(ui::icon(Icon::Check, 11.0, move || {
+                    theme().primary_foreground
+                }))
+        }))
 }
 
-/// A device's bubble; `choosable`: a nearby device, which a long press or
-/// a modified click adds to the devices being chosen (a device known from
+/// A nearby device's row under the radar: tap to send to it. A long press
+/// (Shift-, Ctrl- or Cmd-click on a computer) starts choosing several: taps
+/// then add or take one out, each chosen with a tick.
+fn row(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
+    let id = peer.with_untracked(|p| p.peer_id);
+    device_row(peer, true).on_long_press(move || toggle_chosen(id))
+}
+
+/// What a device's row says under its name: held close, how it was found,
+/// or that it is reached over the internet.
+fn detail(p: &PeerInfo) -> String {
+    use dexdrop_core::api::Reach;
+    if p.proximity != dexdrop_core::api::Proximity::Far {
+        return ui::CLOSE_BY.to_owned();
+    }
+    if !p.nearby {
+        return "Over the internet".to_owned();
+    }
+    let how = ui::via_label(p.via).unwrap_or("Nearby");
+    match p.reach {
+        Reach::Strong => format!("In the room · {how}"),
+        _ => how.to_owned(),
+    }
+}
+
+/// A device's row; `choosable`: a nearby device, which a long press or a
+/// modified click adds to the devices being chosen (a device known from
 /// before keeps its long press for its menu).
-fn device_bubble(peer: ReadSignal<PeerInfo>, choosable: bool) -> View {
+fn device_row(peer: ReadSignal<PeerInfo>, choosable: bool) -> View {
     let name = move || peer.with(|p| p.name.clone());
     let platform = move || peer.with(|p| p.platform.clone());
     let id = peer.with_untracked(|p| p.peer_id);
     let chosen = move || picked().with(|p| p.choosing && p.ids.contains(&id));
+    let close = move || peer.with(|p| p.proximity != dexdrop_core::api::Proximity::Far);
     view()
         .test_id("device")
         .role(nsh_core::element::AccessibilityRole::Button)
         .focusable(true)
         .focus_visible(ui::ring)
         .label(move || {
-            let name = peer.with(|p| p.name.clone());
-            let close = peer.with(|p| p.proximity != dexdrop_core::api::Proximity::Far);
-            let label = match (choosing(), chosen()) {
+            let name = name();
+            let label = match (choosing() && choosable, chosen()) {
                 (true, true) => format!("{name}, chosen"),
                 (true, false) => format!("Choose {name}"),
                 _ => format!("Send to {name}"),
             };
-            if close {
+            if close() {
                 format!("{label}, {}", ui::CLOSE_BY.to_lowercase())
             } else {
                 label
@@ -399,86 +610,64 @@ fn device_bubble(peer: ReadSignal<PeerInfo>, choosable: bool) -> View {
             selected: chosen(),
             ..Default::default()
         })
-        .on_press(move |e: &PressEvent| {
-            let m = e.modifiers;
-            if choosable && (choosing() || m.shift || m.ctrl || m.cmd) {
-                toggle_chosen(id);
-            } else if send::has_selection() {
-                send::send_to(dexdrop_core::api::Target::Peer(id));
-            } else {
-                picked().set(Picked::one(id));
-                crate::state::picked_code().set(crate::state::PickedCode(None));
-                push(Route::Send);
-            }
-        })
-        .w(px(84.0))
+        .on_press(move |e: &PressEvent| press_device(id, choosable, e))
+        .flex_row()
         .items_center()
-        .gap(px(space::S))
-        .active(|s| s.scale(ui::pressed(ui::motion::PRESS_ICON)))
+        .gap(px(space::M))
+        .min_h(px(ui::hit() + 16.0))
+        .px(px(space::L))
+        .py(px(space::S))
+        .hover(move |s| s.bg(move || theme().muted.opacity(0.6)))
+        .active(move |s| s.bg(move || theme().muted))
+        .child(ui::far_avatar(
+            name,
+            platform,
+            move || peer.with(|p| p.avatar.clone()),
+            40.0,
+            move || !peer.with(|p| p.nearby),
+        ))
         .child(
             view()
-                .p(px(3.0))
-                .rounded(px(ui::radius::FULL))
-                .border(px(2.0))
-                .border_color(move || {
-                    if chosen() {
-                        theme().primary
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .child(ui::far_avatar(
-                    name,
-                    platform,
-                    move || peer.with(|p| p.avatar.clone()),
-                    60.0,
-                    move || !peer.with(|p| p.nearby),
-                ))
-                .child(when(chosen, || {
-                    view()
-                        .absolute()
-                        .right(px(-2.0))
-                        .top(px(-2.0))
-                        .size(px(22.0))
-                        .rounded(px(ui::radius::FULL))
-                        .items_center()
-                        .justify_center()
-                        .bg(move || theme().primary)
-                        .border(px(2.0))
-                        .border_color(move || theme().background)
-                        .child(ui::icon(Icon::Check, 12.0, move || {
-                            theme().primary_foreground
-                        }))
-                })),
+                .flex_1()
+                .gap(px(2.0))
+                .child(
+                    ui::body(name)
+                        .font_weight(FontWeight::MEDIUM)
+                        .number_of_lines(1),
+                )
+                // Held close (ADR-019): said in the accent color.
+                .child(
+                    when(close, || {
+                        view().test_id("close-by").child(
+                            text(ui::CLOSE_BY)
+                                .number_of_lines(1)
+                                .text_size(px(ui::size::SMALL))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || ui::tone_color(Tone::Accent)),
+                        )
+                    })
+                    .otherwise(move || {
+                        text(move || peer.with(detail))
+                            .number_of_lines(1)
+                            .text_size(px(ui::size::SMALL))
+                            .text_color(move || theme().muted_foreground)
+                    }),
+                ),
         )
         .child(
-            text(name)
-                .text_size(px(ui::size::CAPTION))
-                .font_weight(FontWeight::MEDIUM)
-                .number_of_lines(2)
-                .text_center()
-                .w_full()
-                .text_color(move || theme().foreground),
+            when(
+                move || choosing() && choosable,
+                move || ui::tick(chosen, ui::TickOn::Row),
+            )
+            .otherwise(|| ui::icon(Icon::ChevronRight, 18.0, move || theme().muted_foreground)),
         )
-        // Held close (ADR-019): marked, and first in the list.
-        .child(when(
-            move || peer.with(|p| p.proximity != dexdrop_core::api::Proximity::Far),
-            || {
-                let pop = motion().entering(MotionPreset::ZoomIn);
-                view()
-                    .bind_motion(&pop)
-                    .test_id("close-by")
-                    .self_center()
-                    .child(ui::pill(ui::CLOSE_BY, || ui::Tone::Accent))
-            },
-        ))
 }
 
 /// A device known from before (Your devices): its context menu (a right
 /// click, a held finger, Shift+F10 or the Menu key) offers Forget.
-fn known_bubble(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
+fn known_row(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
     let forget = ui::Action::new("Forget", move || ask_forget(peer.get_untracked())).destructive();
-    ui::context_menu(device_bubble(peer, false), vec![forget])
+    ui::context_menu(device_row(peer, false), vec![forget])
 }
 
 /// Asks, then forgets a device known from before: it leaves Your devices
@@ -497,12 +686,11 @@ fn ask_forget(peer: PeerInfo) {
     );
 }
 
-/// No device yet: a small radar while discovery looks. When this network
-/// keeps devices apart, or nobody turned up after a while, the two ways
-/// that need no discovery are right there: this device's code (for the
-/// other to send here), and the other's code (to send there).
+/// No device yet, under the radar: a few words while discovery looks. When
+/// this network keeps devices apart, or nobody turned up after a while, the
+/// two ways that need no discovery are right there: this device's code
+/// (for the other to send here), and the other's code (to send there).
 fn looking() -> impl IntoElement {
-    let can_open = crate::device::can_open_settings();
     let blocked = move || {
         engine::status().with(|engine::EngineStatus(status)| {
             matches!(
@@ -526,58 +714,58 @@ fn looking() -> impl IntoElement {
             "Looking for devices…"
         }
     };
-    // The radar centered, the Wi‑Fi mark large in it (dimmed while this
-    // network keeps devices apart), a few words below, on the page itself
-    // (no card).
     view()
         .test_id("looking")
         .items_center()
         .gap(px(space::M))
-        .py(px(space::XL))
-        .child(ui::radar(
-            120.0,
-            ui::icon(Icon::Wifi, 44.0, move || {
-                if blocked() {
-                    theme().muted_foreground
-                } else {
-                    theme().foreground
-                }
-            }),
-        ))
+        .px(px(space::L))
         .child(
-            muted(line)
+            text(line)
                 .text_center()
-                .w_full()
-                .max_w(px(320.0))
-                .self_center(),
+                .number_of_lines(2)
+                .text_size(px(ui::size::SMALL))
+                .text_color(move || theme().muted_foreground),
         )
         .child(when(stuck, || {
             view()
                 .flex_row()
-                .flex_wrap()
                 .justify_center()
                 .gap(px(space::S))
                 .child(
-                    ui::icon_btn(Icon::Qr, "Show my code", Variant::Secondary)
+                    ui::small_btn("My code", Variant::Secondary)
+                        .accessibility_label("Show my code")
                         .test_id("show-code")
                         .on_press(|| push(Route::Receive)),
                 )
                 .child(
-                    ui::icon_btn(Icon::Keypad, "Enter a code", Variant::Secondary)
+                    ui::small_btn("Enter code", Variant::Secondary)
+                        .accessibility_label("Enter a code")
                         .test_id("enter-code")
-                        .on_press(|| push(Route::Code)),
+                        .on_press(crate::pages::send::open_code),
                 )
         }))
-        // A phone that refused the local network turns it back on in the
-        // system's settings (FR-014).
-        .child(when(
-            move || blocked() && can_open.get(),
-            || {
-                ui::icon_btn(Icon::Gear, "Open Settings", Variant::Plain)
-                    .test_id("open-settings")
-                    .on_press(crate::device::open_settings)
-            },
-        ))
+}
+
+/// A phone that refused the local network turns it back on in the
+/// system's settings (FR-014): under the radar while nobody is found.
+fn open_settings() -> impl IntoElement {
+    let can_open = crate::device::can_open_settings();
+    let blocked = move || {
+        engine::status().with(|engine::EngineStatus(status)| {
+            matches!(
+                status.as_ref().map(|s| &s.discovery),
+                Some(dexdrop_core::api::DiscoveryStatus::Unavailable(_))
+            )
+        })
+    };
+    view().items_center().child(when(
+        move || blocked() && can_open.get(),
+        || {
+            ui::icon_btn(Icon::Gear, "Open Settings", Variant::Plain)
+                .test_id("open-settings")
+                .on_press(crate::device::open_settings)
+        },
+    ))
 }
 
 /// What a past transfer says in one line.

@@ -352,7 +352,7 @@ section).
        its relay once known (a browser needs it), and the network it hosts
        when the user starts a direct link on that page.
      - The receiving device takes it on Receive (scanned, pasted or read
-       from a picture; on Send's code page too; `dexdrop receive --from`):
+       from a picture; on the *Enter a code* sheet too; `dexdrop receive --from`):
        `Command::Take` dials it as a sender would (`outgoing::connect`:
        the network in common, then joining the network it carries, then
        the internet) with the invitation's token in its Hello, verifying

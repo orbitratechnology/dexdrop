@@ -1,6 +1,6 @@
 # Scanning QR codes live
 
-*Scan QR* (Send's code page, Receive's *Take from their QR*) opens the
+*Scan QR* (the *Enter a code* sheet, Receive's *Take from their QR* sheet) opens the
 camera full screen and reads every frame until it sees a DexDrop
 invitation, or the web page's link to one (ADR-016). The scanner then
 closes by itself and the invitation goes where a typed or pasted one goes:

@@ -10,8 +10,8 @@
 //! - **Reading to send** ([`send_tap`], on Send with files chosen): Android
 //!   reads by itself while the page shows; an iPhone has one button, as
 //!   iOS starts reading only when asked (and shows its own sheet).
-//! - **Reading to receive** ([`read_button`], Receive's *Take from their
-//!   QR*): a sender's invitation, the way an iPhone takes an Android phone's
+//! - **Reading to receive** ([`read`], Receive's *Take from their QR*
+//!   sheet): a sender's invitation, the way an iPhone takes an Android phone's
 //!   files (an iPhone can read but not be read).
 //!
 //! What the device can do comes from `dexdrop_nfc`, a fake's in headless
@@ -138,39 +138,54 @@ pub fn offer(invitation: String) {
     cleanup(|| offered().set(Offer(None)));
 }
 
-/// Says a phone held to this one reads it (Android), or how to switch NFC
-/// on; nothing where this device cannot be read (iPhones, computers).
+/// One line under a pass's QR code saying a phone held to this one reads
+/// it (Android, NFC on); nothing elsewhere ([`off_row`] says NFC is off).
 pub fn share_line() -> impl IntoElement {
     let card = watch(dexdrop_nfc::card);
-    dynamic(move || match card() {
-        State::Unavailable => None,
-        State::Ready => Some(
-            // As the direct link's line: the mark, then words that wrap.
+    when(
+        move || card() == State::Ready,
+        || {
             view()
                 .test_id("tap-share")
-                .self_stretch()
                 .flex_row()
                 .items_center()
-                .gap(px(space::S))
-                .child(ui::icon(Icon::Nfc, 16.0, move || theme().muted_foreground))
-                .child(muted("Or hold the other phone to the back of this one").flex_1())
-                .into_element(),
-        ),
-        State::Off => Some(off_line().into_element()),
-    })
+                .justify_center()
+                .gap(px(space::XS))
+                .child(ui::icon(Icon::Nfc, 14.0, move || theme().muted_foreground))
+                .child(
+                    muted("Or hold the phones back to back")
+                        .text_size(px(ui::size::SMALL))
+                        .number_of_lines(1),
+                )
+        },
+    )
 }
 
-/// NFC is switched off: say so, with the way to its settings.
+/// Whether this device's NFC card is switched off (so it cannot be read by
+/// tapping). Tracked; asked again as the app comes back to the front.
+pub fn card_off() -> impl Fn() -> bool + Copy {
+    let card = watch(dexdrop_nfc::card);
+    move || card() == State::Off
+}
+
+/// A row of an options group: NFC is switched off, with the way to its
+/// settings. Put it in only while [`card_off`].
+pub fn off_row() -> impl IntoElement {
+    ui::option_row(
+        ui::soft_glyph(Icon::Nfc, Tone::Accent, 36.0),
+        "Tap phones",
+        muted("NFC is off").number_of_lines(1),
+        ui::small_btn("Turn on", Variant::Secondary)
+            .accessibility_label("NFC settings")
+            .test_id("tap-settings")
+            .on_press(dexdrop_nfc::open_settings),
+    )
+    .test_id("tap-off")
+}
+
+/// NFC is switched off on Send: say so, with the way to its settings.
 fn off_line() -> impl IntoElement {
-    view()
-        .items_center()
-        .gap(px(space::XS))
-        .child(muted("Switch on NFC to send and receive by tapping phones"))
-        .child(
-            ui::icon_btn(Icon::Nfc, "NFC settings", Variant::Plain)
-                .test_id("tap-settings")
-                .on_press(dexdrop_nfc::open_settings),
-        )
+    ui::group().self_stretch().child(off_row())
 }
 
 // ---------------------------------------------------------------- reading to send
@@ -304,21 +319,11 @@ fn read_by_itself(reader: impl Fn() -> State + Copy + 'static) {
 
 // ---------------------------------------------------------------- reading to receive
 
-/// *Tap phones*: reads the other phone's invitation and gives it to
-/// `then`, as Scan QR does. Only where this device reads NFC.
-pub fn read_button(
-    test_id: &'static str,
-    then: impl Fn(String) + Copy + 'static,
-) -> impl IntoElement {
+/// Whether this device reads NFC (on or off): *Tap phones* is offered.
+/// Tracked.
+pub fn can_read() -> impl Fn() -> bool + Copy {
     let reader = watch(dexdrop_nfc::reader);
-    when(
-        move || reader() != State::Unavailable,
-        move || {
-            ui::icon_btn(Icon::Nfc, "Tap phones", Variant::Secondary)
-                .test_id(test_id)
-                .on_press(move || read(then))
-        },
-    )
+    move || reader() != State::Unavailable
 }
 
 /// Reads the other phone's invitation; says what went wrong, if anything.

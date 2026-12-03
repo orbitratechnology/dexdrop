@@ -63,6 +63,8 @@ fn start() -> (Headless, tempfile::TempDir, Vec<ble::Loopback>) {
 #[test]
 fn a_long_press_chooses_several_devices_and_cancel_ends_it() {
     let (mut app, _dir, _nearby) = start();
+    // The list under the radar: scrolled into view.
+    app.scroll("id:devices", px(400.0)).ok();
     app.long_press("label:Send to Pixel").unwrap();
     app.wait_for_within("label:Pixel, chosen", WAIT).unwrap();
     app.wait_for_within("label:Send to 1 device", WAIT).unwrap();

@@ -294,6 +294,8 @@ fn tapping_phones_sends_with_no_device_to_choose() {
     app.press("id:tap-to-iphone").unwrap();
     app.wait_for_within("id:browser-invitation", Duration::from_secs(10))
         .unwrap();
+    assert!(app.shows("Or hold the phones back to back"));
+    camera.shoot(&mut app, &out, "shown-invitation");
     until(&mut app, &fake, "a sender's invitation shared", |i| {
         i.shared
             .as_deref()
@@ -358,7 +360,10 @@ fn tapping_phones_sends_with_no_device_to_choose() {
     app.wait_for_within("id:receive", Duration::from_secs(5))
         .unwrap();
     app.press("id:receive").unwrap();
-    app.wait_for_within("id:take-tap", Duration::from_secs(10))
+    app.wait_for_within("id:take-open", Duration::from_secs(10))
+        .unwrap();
+    app.press("id:take-open").unwrap();
+    app.wait_for_within("id:take-tap", Duration::from_secs(5))
         .unwrap();
     app.press("id:take-tap").unwrap();
     app.wait_for_within("id:tap-waiting", Duration::from_secs(5))

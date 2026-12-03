@@ -176,8 +176,6 @@ pub enum Route {
     Send,
     /// Choosing who to send it to.
     Devices,
-    /// Sending with a code or an invitation.
-    Code,
     /// Send: text typed or pasted, sent as a `.txt` file (FR-037).
     Text,
     /// Showing this device to others: radar, code and QR.

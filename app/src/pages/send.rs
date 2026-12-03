@@ -1619,7 +1619,7 @@ pub fn devices_page() -> impl IntoElement {
                             ui::glyph(Icon::Keypad, 30.0),
                             "Use a code",
                             "",
-                            || push(Route::Code),
+                            open_code,
                         ))
                         // Whoever opens the invitation dials this device: a
                         // browser through its relay (ADR-012), a device
@@ -1902,13 +1902,55 @@ fn device_row(
 
 // ---------------------------------------------------------------- code
 
-/// Send with a typed code or a pasted invitation (FR-021).
-pub fn code_page() -> impl IntoElement {
+/// Whether the code sheet shows (Home's and Send's *Enter a code*).
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct CodeSheet(pub bool);
+
+fn code_sheet() -> Signal<CodeSheet> {
+    global::<CodeSheet>()
+}
+
+/// Opens *Enter a code*: a sheet over the page, its field focused.
+pub fn open_code() {
+    code_sheet().set(CodeSheet(true));
+}
+
+/// Whether *Enter a code* shows. Tracked.
+pub fn code_showing() -> bool {
+    code_sheet().get().0
+}
+
+fn close_code() {
+    code_sheet().set(CodeSheet(false));
+}
+
+/// *Enter a code* (FR-021), mounted once by the shell: a sheet with the
+/// field focused, Paste inside it, the QR code's two ways under it, and
+/// Send. A whole code typed, or an invitation pasted, scanned or read from
+/// a picture, goes at once.
+pub fn code_overlay() -> impl IntoElement {
+    ui::panel_sheet(
+        "Enter a code",
+        "code-close",
+        code_showing,
+        close_code,
+        code_form(),
+    )
+}
+
+/// Send with a typed code or a pasted invitation (FR-021). Made each time
+/// the sheet opens, so it starts empty.
+fn code_form() -> impl IntoElement {
     let entry = signal(String::new());
     // Phones with a camera scan the other device's QR code (FR-024).
     let camera = signal(false);
     spawn(async move { camera.set(can_scan().await) });
     let submit = move || {
+        // Once one went, the sheet is on its way down: what is still typed
+        // or pasted meanwhile goes nowhere.
+        if !code_sheet().get_untracked().0 {
+            return;
+        }
         let value = entry.get_untracked();
         let value = value.trim();
         if value.is_empty() {
@@ -1917,6 +1959,7 @@ pub fn code_page() -> impl IntoElement {
         // A sender's invitation (it shows one for whoever takes its
         // files): this device takes them, nothing to choose.
         if sender_invitation(value).is_some() {
+            close_code();
             take(value);
             return;
         }
@@ -1929,6 +1972,7 @@ pub fn code_page() -> impl IntoElement {
             );
             return;
         }
+        close_code();
         if !has_selection() {
             // Nothing chosen yet (Home's "Enter a code"): choose, then
             // Send's button goes to this code.
@@ -1967,63 +2011,87 @@ pub fn code_page() -> impl IntoElement {
             || dexdrop_core::invitation::normalize_code(value).is_some();
         go(value, ready);
     };
-    body(
-        view()
-            .gap(px(space::XL))
-            .items_center()
-            .child(ui::glyph(Icon::Keypad, 64.0))
-            .child(
-                ui::field("Code or invitation", ui::FieldSize::Large)
-                    .value(move || entry.get())
-                    .on_change(move |v: &str| typed(v.to_owned()))
-                    .on_submit(move |_: &str| submit())
-                    .placeholder("K7P2-QX9M")
-                    .auto_capitalize(AutoCapitalize::Characters)
-                    // A code, not words: no corrections, and Return goes.
-                    .auto_correct(false)
-                    .return_key_type(ReturnKeyType::Go)
-                    .self_stretch(),
-            )
-            .child(
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .justify_center()
-                    .gap(px(space::S))
-                    .child(
-                        ui::icon_btn(Icon::Copy, "Paste", Variant::Secondary).on_press(move || {
-                            let pasted = clipboard_string();
-                            spawn(async move {
-                                let text = pasted.await;
-                                if text.trim().is_empty() {
-                                    toast(NoticeKind::Info, "The clipboard is empty.");
-                                } else {
-                                    enter(text.trim().to_owned());
-                                }
-                            });
-                        }),
-                    )
-                    .child(when(
-                        move || camera.get(),
-                        move || {
-                            ui::icon_btn(Icon::Camera, "Scan QR", Variant::Secondary)
-                                .test_id("scan-qr")
-                                .on_press(move || scan_qr(enter))
-                        },
-                    ))
-                    .child(
-                        ui::icon_btn(Icon::Qr, "QR picture", Variant::Secondary)
-                            .on_press(move || read_qr_picture(enter)),
-                    ),
-            )
-            .child(
-                ui::icon_btn(Icon::Paperplane, "Send", Variant::Primary)
-                    .test_id("code-send")
-                    .self_stretch()
-                    .disabled(move || entry.with(|e| e.trim().is_empty()))
-                    .on_press(submit),
-            ),
-    )
+    let paste = move || {
+        let pasted = clipboard_string();
+        spawn(async move {
+            let text = pasted.await;
+            if text.trim().is_empty() {
+                toast(NoticeKind::Info, "The clipboard is empty.");
+            } else {
+                enter(text.trim().to_owned());
+            }
+        });
+    };
+    view()
+        .gap(px(space::L))
+        .child(
+            muted("The 8 characters the other device shows, or its invitation")
+                .text_size(px(ui::size::SMALL)),
+        )
+        // The field, with Paste at its end, inside it.
+        .child(
+            view()
+                .self_stretch()
+                .child(
+                    ui::field("Code or invitation", ui::FieldSize::Large)
+                        .test_id("code-entry")
+                        .auto_focus(true)
+                        .value(move || entry.get())
+                        .on_change(move |v: &str| typed(v.to_owned()))
+                        .on_submit(move |_: &str| submit())
+                        .placeholder("K7P2-QX9M")
+                        .auto_capitalize(AutoCapitalize::Characters)
+                        // A code, not words: no corrections, and Return goes.
+                        .auto_correct(false)
+                        .return_key_type(ReturnKeyType::Go)
+                        // Room for Paste on both sides, so the code stays
+                        // centered.
+                        .px(px(56.0))
+                        .self_stretch(),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right(px(space::S))
+                        .justify_center()
+                        .child(
+                            ui::round_btn(Icon::Copy, "Paste", Variant::Secondary, 40.0)
+                                .test_id("code-paste")
+                                .on_press(paste),
+                        ),
+                ),
+        )
+        // Scan QR only on a device with a camera: rebuilt when that is
+        // known.
+        .child(dynamic(move || {
+            let mut tiles = Vec::new();
+            if camera.get() {
+                tiles.push(
+                    ui::action_tile(Icon::Camera, "Scan QR", Variant::Plain)
+                        .bg(move || theme().muted)
+                        .test_id("scan-qr")
+                        .on_press(move || scan_qr(enter))
+                        .into_element(),
+                );
+            }
+            tiles.push(
+                ui::action_tile(Icon::Photo, "QR picture", Variant::Plain)
+                    .bg(move || theme().muted)
+                    .test_id("code-picture")
+                    .on_press(move || read_qr_picture(enter))
+                    .into_element(),
+            );
+            ui::tile_row(tiles)
+        }))
+        .child(
+            ui::icon_btn(Icon::Paperplane, "Send", Variant::Primary)
+                .test_id("code-send")
+                .self_stretch()
+                .disabled(move || entry.with(|e| e.trim().is_empty()))
+                .on_press(submit),
+        )
 }
 
 /// The sending device's name, if `text` is a sender's invitation (one that

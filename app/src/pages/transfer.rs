@@ -225,30 +225,23 @@ fn one(id: TransferId) -> impl IntoElement {
     })
 }
 
-/// What to do with a waiting transfer's invitation: on a device, take it
-/// on Receive; in a browser, open its link (only when it carries this
-/// device's relay, which a browser needs).
-pub fn invitation_help(for_browser_too: bool) -> String {
-    let device = "On the other device, open DexDrop's Receive and scan this code or paste the \
-                  invitation.";
+/// What to do with a waiting transfer's invitation, in a line or two: on a
+/// device, take it on Receive; in a browser, scan it with a phone's camera
+/// (only when it carries this device's relay, which a browser needs).
+pub fn invitation_help(for_browser_too: bool) -> &'static str {
     if for_browser_too {
-        format!(
-            "{device} In a browser, open the link, or scan the code with a phone's camera ({}). \
-             It works once, for 10 minutes; both screens then show the same number.",
-            dexdrop_core::invitation::WEB_PAGE
-                .trim_start_matches("https://")
-                .trim_end_matches('/')
-        )
+        "Scan it in DexDrop's Receive, or with a phone's camera to open it in a browser. \
+         Works once, for 10 minutes."
     } else {
-        format!("{device} It works once, for 10 minutes; both screens then show the same number.")
+        "Scan it in DexDrop's Receive on the other device. Works once, for 10 minutes."
     }
 }
 
 /// A transfer that waits to be dialed (ADR-012, ADR-011 phase 5): the
 /// invitation a device takes on Receive or a browser opens on DexDrop's
-/// web page, copied or scanned, until one does. Not on the same Wi-Fi as
-/// the other device, this one can host a direct link, which the invitation
-/// then carries.
+/// web page, on this device's pass, copied or scanned, until one does. Not
+/// on the same Wi-Fi as the other device, this one can host a direct link,
+/// which the invitation then carries.
 fn browser_invitation(id: TransferId, text: String) -> impl IntoElement {
     let link = dexdrop_core::invitation::link(&text);
     // A phone's camera opens the page from the code; the apps read the
@@ -260,56 +253,65 @@ fn browser_invitation(id: TransferId, text: String) -> impl IntoElement {
     crate::pages::tap::offer(text.clone());
     let for_browser_too = dexdrop_core::invitation::Invitation::decode(&text, 0)
         .is_ok_and(|inv| inv.remote.is_some_and(|r| r.relay.is_some()));
+    let side = crate::pages::receive::qr_side();
     view()
         .items_center()
         .gap(px(space::L))
-        .pt(px(space::L))
-        .child(ui::soft_glyph(Icon::Qr, Tone::Accent, 48.0))
         .child(
-            ui::title("Open it on the other side")
-                .test_id("browser-invitation")
-                .text_center(),
+            crate::pages::receive::my_pass(
+                crate::pages::receive::status_line(
+                    ui::spinner(12.0),
+                    "Waiting for it to be opened…",
+                )
+                .test_id("browser-waiting"),
+                view()
+                    .self_stretch()
+                    .items_center()
+                    .gap(px(space::M))
+                    .child(match qr {
+                        Some((width, modules)) => ui::qr(width, modules, side).into_element(),
+                        None => view().into_element(),
+                    })
+                    .child(
+                        muted(invitation_help(for_browser_too))
+                            .text_size(px(ui::size::SMALL))
+                            .w_full()
+                            .text_center(),
+                    )
+                    // A phone held to this one reads the invitation (Android).
+                    .child(crate::pages::tap::share_line()),
+            )
+            .test_id("browser-invitation"),
         )
-        .child(
-            muted(invitation_help(for_browser_too))
-                .text_center()
-                .w_full(),
-        )
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .justify_center()
-                .gap(px(space::S))
-                // The link only once a browser can open it (with this
-                // device's relay); the invitation is then the second way.
-                .child(for_browser_too.then(|| {
-                    ui::icon_btn(Icon::Link, "Copy link", Variant::Primary)
+        .child({
+            // The link only once a browser can open it (with this device's
+            // relay); the invitation is then the second way.
+            let mut actions = Vec::new();
+            if for_browser_too {
+                actions.push(
+                    ui::icon_action(Icon::Link, "Copy browser link", Variant::Primary)
                         .test_id("copy-browser-link")
                         .on_press(move || crate::state::copy(link.clone(), "Link copied."))
-                }))
-                .child(
-                    ui::icon_btn(
-                        Icon::Copy,
-                        "Copy invitation",
-                        if for_browser_too {
-                            Variant::Secondary
-                        } else {
-                            Variant::Primary
-                        },
-                    )
-                    .test_id("copy-browser-invitation")
-                    .on_press(move || crate::state::copy(copied.clone(), "Invitation copied.")),
-                ),
-        )
-        .child(crate::pages::receive::direct_link())
-        // A phone held to this one reads the invitation (Android).
-        .child(crate::pages::tap::share_line())
-        .child(match qr {
-            Some((width, modules)) => ui::qr(width, modules, 188.0).into_element(),
-            None => view().into_element(),
+                        .into_element(),
+                );
+            }
+            actions.push(
+                ui::icon_action(
+                    Icon::Copy,
+                    "Copy invitation",
+                    if for_browser_too {
+                        Variant::Plain
+                    } else {
+                        Variant::Primary
+                    },
+                )
+                .test_id("copy-browser-invitation")
+                .on_press(move || crate::state::copy(copied.clone(), "Invitation copied."))
+                .into_element(),
+            );
+            ui::icon_row(actions)
         })
-        .child(muted("Waiting for it to be opened…").test_id("browser-waiting"))
+        .child(crate::pages::receive::link_options())
         .child(
             ui::btn("Cancel", Variant::Plain)
                 .test_id("cancel-browser")
@@ -339,8 +341,11 @@ fn in_group(group: TransferId) -> Vec<TransferSnapshot> {
     })
 }
 
-/// The same files going to several devices: all of them together, then
-/// each with its own progress (a tap for its details, Pause or Cancel).
+/// The same files going to several devices, as Home's radar shows them:
+/// the files in the middle, each device on the ring with its own progress
+/// around its avatar, how far all of them have gone along the edge. Under
+/// it the figures (devices reached, size, speed), then each device's row
+/// (a tap for its details, Pause or Cancel), then Pause all or Resume all.
 fn group_progress(group: TransferId) -> impl IntoElement {
     let all = move || in_group(group);
     let overall = move || {
@@ -361,27 +366,107 @@ fn group_progress(group: TransferId) -> impl IntoElement {
             .count();
         format!("Sent to {sent} of {}", all.len())
     };
+    let moving = move || {
+        all().iter().any(|t| {
+            matches!(
+                t.state,
+                TransferState::Transferring | TransferState::Connecting
+            )
+        })
+    };
     let can_pause = move || all().iter().any(|t| t.can_pause());
     let can_resume = move || {
         all()
             .iter()
             .any(|t| t.can_resume() && !t.state.is_finished())
     };
+    let side = ui::radar_side();
+    let ids = move || all().iter().map(|t| t.id).collect::<Vec<_>>();
     view()
         .gap(px(space::L))
-        .pt(px(space::L))
-        .child(
+        .pt(px(space::M))
+        .items_center()
+        .child(ui::radar_field(
+            side,
+            moving,
+            // The files, going out.
             view()
-                .gap(px(space::S))
-                .child(ui::title(summary))
-                .child(ui::progress(overall, true).accessibility_label("All devices")),
+                .size(px(64.0))
+                .rounded(px(ui::radius::FULL))
+                .items_center()
+                .justify_center()
+                .bg_linear(nsh_core::prelude::deg(135.0))
+                .gradient_from(ui::primary_from)
+                .gradient_to(ui::primary_to)
+                .shadow_md()
+                .accessible(false)
+                .child(ui::icon(Icon::Paperplane, 28.0, move || {
+                    theme().primary_foreground
+                })),
+            view()
+                .size_full()
+                .child(ui::edge_progress(side, "All devices", overall))
+                .child(each(
+                    all,
+                    |t: &TransferSnapshot| t.id,
+                    move |t, _| {
+                        let id = t.with_untracked(|t| t.id);
+                        let orbit = move || {
+                            let ids = ids();
+                            let i = ids.iter().position(|x| *x == id)?;
+                            Some(ui::Orbit {
+                                ring: 1,
+                                angle: ui::spread(1, i, ids.len()),
+                            })
+                        };
+                        ui::orbiting(side, ui::ORBITER + 8.0, orbit, group_orbiter(t))
+                    },
+                )),
+        ))
+        .child(
+            ui::title(summary)
+                .text_center()
+                .w_full()
+                .test_id("group-summary"),
         )
-        .child(ui::group().child(each(
+        .child(ui::stats(vec![
+            (
+                "Devices",
+                Box::new(move || {
+                    let all = all();
+                    let sent = all
+                        .iter()
+                        .filter(|t| t.state == TransferState::Completed)
+                        .count();
+                    format!("{sent}/{}", all.len())
+                }),
+            ),
+            (
+                "Size",
+                Box::new(move || {
+                    // The same files to each: one device's size.
+                    let size = all().first().map_or(0, |t| t.total_bytes);
+                    dexdrop_core::format::bytes(size)
+                }),
+            ),
+            (
+                "Speed",
+                Box::new(move || {
+                    let rate: f64 = all().iter().filter_map(|t| t.rate).sum();
+                    if rate > 0.0 {
+                        dexdrop_core::format::rate(rate)
+                    } else {
+                        "—".to_owned()
+                    }
+                }),
+            ),
+        ]))
+        .child(ui::bleed(ui::group()).self_stretch().child(each(
             all,
             |t: &TransferSnapshot| t.id,
             |t, i| {
                 view()
-                    .child(when(move || i.get() > 0, || ui::separator(16.0)))
+                    .child(when(move || i.get() > 0, || ui::separator(68.0)))
                     .child(group_row(t))
             },
         )))
@@ -414,7 +499,33 @@ fn group_progress(group: TransferId) -> impl IntoElement {
         )
 }
 
-/// One device of a group: its name, state and progress.
+/// What marks a device of a group on the radar: arrived, or stopped short.
+fn group_mark(state: &TransferState) -> Option<(Icon, Tone)> {
+    match state {
+        TransferState::Completed => Some((Icon::Check, Tone::Success)),
+        TransferState::Failed(_) | TransferState::Declined(_) | TransferState::Cancelled { .. } => {
+            Some((Icon::X, Tone::Danger))
+        }
+        _ => None,
+    }
+}
+
+/// A device of a group on the radar: its avatar in its own progress.
+fn group_orbiter(t: ReadSignal<TransferSnapshot>) -> impl IntoElement {
+    ui::orbiter_progress(
+        ui::avatar(
+            move || t.with(|t| t.peer_name.clone()),
+            move || t.with(|t| t.peer_platform.clone()),
+            move || t.with(|t| t.peer_avatar.clone()),
+            ui::ORBITER - 6.0,
+        ),
+        move || t.with(|t| t.progress()),
+        move || t.with(|t| group_mark(&t.state)),
+    )
+    .test_id("group-device")
+}
+
+/// One device of a group: its avatar, name, state and progress.
 fn group_row(t: ReadSignal<TransferSnapshot>) -> impl IntoElement {
     let line = move || {
         t.with(|t| match t.state {
@@ -433,23 +544,41 @@ fn group_row(t: ReadSignal<TransferSnapshot>) -> impl IntoElement {
             })))
         })
         .on_press(move || crate::state::push(Route::Transfer(Some(t.with_untracked(|t| t.id)))))
-        .gap(px(4.0))
+        .flex_row()
+        .items_center()
+        .gap(px(space::M))
         .px(px(space::L))
         .py(px(space::M))
         .hover(move |s| s.bg(move || theme().muted.opacity(0.5)))
         .active(move |s| s.bg(move || theme().muted))
+        .child(ui::avatar(
+            move || t.with(|t| t.peer_name.clone()),
+            move || t.with(|t| t.peer_platform.clone()),
+            move || t.with(|t| t.peer_avatar.clone()),
+            40.0,
+        ))
         .child(
             view()
-                .flex_row()
-                .justify_between()
-                .gap(px(space::S))
-                .child(ui::strong(move || t.with(|t| t.peer_name.clone())).number_of_lines(1))
-                .child(muted(line).number_of_lines(1)),
-        )
-        .child(
-            ui::progress(move || t.with(|t| t.progress()), false).accessibility_label(move || {
-                Some(SharedString::from(t.with(|t| t.peer_name.clone())))
-            }),
+                .flex_1()
+                .gap(px(6.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_between()
+                        .gap(px(space::S))
+                        .child(
+                            ui::body(move || t.with(|t| t.peer_name.clone()))
+                                .font_weight(FontWeight::MEDIUM)
+                                .number_of_lines(1)
+                                .flex_shrink(1.0),
+                        )
+                        .child(muted(line).number_of_lines(1)),
+                )
+                .child(
+                    ui::progress(move || t.with(|t| t.progress()), false).accessibility_label(
+                        move || Some(SharedString::from(t.with(|t| t.peer_name.clone()))),
+                    ),
+                ),
         )
 }
 
