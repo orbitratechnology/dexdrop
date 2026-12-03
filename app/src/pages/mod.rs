@@ -1,6 +1,7 @@
 //! The app's pages, one module per area.
 
 pub mod apps;
+pub mod close;
 pub mod history;
 pub mod home;
 #[cfg(not(target_arch = "wasm32"))]

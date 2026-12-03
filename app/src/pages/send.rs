@@ -1817,9 +1817,15 @@ fn device_row(
             };
         }
         peer.with(|p| {
-            let mut parts = vec![platform_label(&p.platform).to_owned()];
-            if !p.nearby {
-                parts.push("Over the internet".into());
+            let mut parts = Vec::new();
+            if p.proximity != dexdrop_core::api::Proximity::Far {
+                parts.push(ui::CLOSE_BY.to_owned());
+            }
+            parts.push(platform_label(&p.platform).to_owned());
+            match ui::via_label(p.via) {
+                Some(via) => parts.push(via.into()),
+                None if !p.nearby => parts.push("Over the internet".into()),
+                None => {}
             }
             if p.trusted {
                 parts.push("Trusted".into());
@@ -1839,6 +1845,7 @@ fn device_row(
             .is_some_and(|(_, s, _)| s == TransferState::Completed)
     };
     ui::pressable()
+        .test_id("device-row")
         .accessibility_label(move || {
             let name = peer.with(|p| p.name.clone());
             Some(SharedString::from(match sent.get() {

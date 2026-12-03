@@ -219,6 +219,16 @@ fn receiving() -> impl IntoElement {
                     |on| set(|s| s.visible = on, Command::SetVisible(on)),
                 ))
                 .child(ui::separator(58.0))
+                .child(
+                    ui::switch_row(
+                        g(Icon::Paperplane),
+                        "Send to a device held close",
+                        move || settings().close_send,
+                        |on| set(|s| s.close_send = on, Command::SetCloseSend(on)),
+                    )
+                    .test_id("close-send-setting"),
+                )
+                .child(ui::separator(58.0))
                 .child(ui::switch_row(
                     g(Icon::UserCheck),
                     "Auto-accept trusted devices",

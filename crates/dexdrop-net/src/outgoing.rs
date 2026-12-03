@@ -653,9 +653,12 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
             .pinned
             .and_then(|id| lock(&ctx.peers).get(&id).map(|p| !p.addrs.is_empty()))
             .unwrap_or(false);
-        let in_range = route
-            .pinned
-            .and_then(|id| lock(&ctx.ble_peers).get(&id).map(|p| p.handle.clone()));
+        let can_aware = ctx.direct.as_ref().is_some_and(|d| d.can_aware());
+        let in_range = route.pinned.and_then(|id| {
+            lock(&ctx.ble_peers)
+                .get(&id)
+                .and_then(|p| p.handle(can_aware).map(str::to_owned))
+        });
         if !lan
             && let (Some(handle), Some(radio)) = (in_range, ctx.radio.clone())
             && let Some(key) = handover(ctx, radio, handle.clone(), route).await?

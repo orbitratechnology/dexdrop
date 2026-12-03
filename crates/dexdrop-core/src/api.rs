@@ -83,6 +83,11 @@ pub enum Command {
     Take(String),
     SetDownloadDir(Option<PathBuf>),
     SetAutoAcceptTrusted(bool),
+    /// Send to a device held close without choosing it (ADR-019).
+    SetCloseSend(bool),
+    /// The app has files to send and is in front: the radios look for a
+    /// device brought close more often (ADR-019).
+    Seeking(bool),
     SetKeepHistory(bool),
     /// Computers: keep an icon in the menu bar or tray (Settings).
     SetMenuBar(bool),
@@ -195,6 +200,36 @@ pub struct PeerInfo {
     /// internet.
     pub nearby: bool,
     pub avatar: Option<String>,
+    /// How it was found nearby: more than one way can hold at once (none for
+    /// a device reached over the internet).
+    pub via: Via,
+    /// How close it is (ADR-019): held against this device or not.
+    pub proximity: Proximity,
+}
+
+/// The ways a nearby device was found. A device found several ways is
+/// listed once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Via {
+    /// The local network (mDNS/Bonjour/NSD; Apple's peer-to-peer Wi-Fi).
+    pub network: bool,
+    /// Bluetooth LE (ADR-018).
+    pub bluetooth: bool,
+    /// Wi-Fi Aware (Android).
+    pub aware: bool,
+}
+
+/// How close a nearby device is, from its radio's signal (ADR-019).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Proximity {
+    /// In range, or found another way: not held close.
+    #[default]
+    Far,
+    /// Held close to this device.
+    Close,
+    /// Held close, and clearly closer than any other device: the one to
+    /// send to.
+    Closest,
 }
 
 /// Where a transfer stands.

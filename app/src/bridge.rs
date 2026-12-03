@@ -149,8 +149,20 @@ mod native {
         // Bluetooth (ADR-018): the platform's radio (Android, iPhone, Mac,
         // Linux), the loopback stand-in for headless tests, or none
         // (`DEXDROP_BLE=none`).
+        // `DEXDROP_AWARE=loopback` adds a loopback Wi-Fi Aware radio beside
+        // it, as on an Android phone (ADR-019).
         config.radio = match std::env::var("DEXDROP_BLE").as_deref() {
-            Ok("loopback") => Some(std::sync::Arc::new(dexdrop_net::ble::Loopback::default())),
+            Ok("loopback") => {
+                let bluetooth = std::sync::Arc::new(dexdrop_net::ble::Loopback::default());
+                if std::env::var("DEXDROP_AWARE").as_deref() == Ok("loopback") {
+                    Some(std::sync::Arc::new(dexdrop_net::ble::Multi::new(vec![
+                        bluetooth,
+                        std::sync::Arc::new(dexdrop_net::ble::Loopback::aware("")),
+                    ])))
+                } else {
+                    Some(bluetooth)
+                }
+            }
             Ok("none") => None,
             _ => dexdrop_net::ble::platform(),
         };

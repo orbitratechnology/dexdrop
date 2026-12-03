@@ -36,7 +36,10 @@ use windows::{
     core::{GUID, Ref},
 };
 
-use super::{CARD_UUID, Card, HANDOVER_TIMEOUT, HANDOVER_UUID, Radio, RadioEvent, SERVICE_UUID};
+use super::{
+    CARD_UUID, Card, HANDOVER_TIMEOUT, HANDOVER_UUID, Radio, RadioEvent, SERVICE_UUID, Sample,
+    now_ms,
+};
 
 /// A device not heard from for this long is gone.
 const LOST: Duration = Duration::from_secs(30);
@@ -213,8 +216,11 @@ impl WindowsRadio {
         let cards = cards.clone();
         watcher.Received(&TypedEventHandler::new(
             move |_, args: Ref<BluetoothLEAdvertisementReceivedEventArgs>| {
-                let address = args.ok()?.BluetoothAddress()?;
-                heard(&shared, &cards, format!("{address:012x}"));
+                let args = args.ok()?;
+                let address = args.BluetoothAddress()?;
+                // How strongly, for proximity (ADR-019).
+                let rssi = args.RawSignalStrengthInDBm().ok();
+                heard(&shared, &cards, format!("{address:012x}"), rssi);
                 Ok(())
             },
         ))?;
@@ -327,10 +333,20 @@ fn written(shared: &Shared, device: String, offset: usize, value: &[u8]) {
     }
 }
 
-/// A device advertising DexDrop's service was heard: its card is read once.
-fn heard(shared: &Shared, cards: &mpsc::Sender<String>, handle: String) {
+/// A device advertising DexDrop's service was heard (how strongly, when
+/// the adapter says): its card is read once.
+fn heard(shared: &Shared, cards: &mpsc::Sender<String>, handle: String, rssi: Option<i16>) {
     let mut state = lock(&shared.state);
     state.last_seen.insert(handle.clone(), Instant::now());
+    if let Some(dbm) = rssi.filter(|d| *d < 0)
+        && state.card_of.contains_key(&handle)
+    {
+        state.events.push_back(RadioEvent::Heard {
+            handle: handle.clone(),
+            at_ms: now_ms(),
+            sample: Sample::Rssi(dbm),
+        });
+    }
     let known = state.card_of.contains_key(&handle) || state.reading.contains(&handle);
     let recent = state
         .failed_at

@@ -975,7 +975,9 @@ drop target is now the whole window.
 - *Capability flags in `Hello`*: the protocol version both sides
   negotiate already gates new messages.
 - *Sending without choosing a device when only one is nearby*: a wrong
-  guess sends files to the wrong device; the list takes one tap.
+  guess sends files to the wrong device; the list takes one tap. (ADR-019
+  sends without a tap only to a device the user holds close, clearly
+  closer than any other, with 3 s to cancel: nothing is guessed.)
 
 ## ADR-015: Tapping phones hands over the invitation (NFC)
 
@@ -1232,6 +1234,11 @@ this: discovery and the handover of credentials, nothing more.
   the files as any. The device that dials in must be the one offered to.
   If hosting fails, the offer still carries the internet address; if the
   offer cannot be delivered, the wait ends and the send retries.
+- *Two radios, one trait* (ADR-019). `ble::Radio` also has a Wi-Fi Aware
+  implementation on Android (`ble/aware.rs`), which finds devices and
+  carries the handover as Aware messages; `ble::Multi` joins the two so
+  the engine sees one radio. Radios also report each advertisement's
+  signal (`RadioEvent::Heard`) for closeness.
 - *Fitting a GATT value.* Invitations sent over Bluetooth (answers,
   offers) leave out the device's name (its card says it), then addresses,
   then the relay hint, until sealed they fit 512 bytes (`ble::fit`).
@@ -1244,3 +1251,95 @@ this: discovery and the handover of credentials, nothing more.
   the runners no adapter): the engine is tested with the loopback radio,
   BlueZ's server side by unit tests, Apple's and Windows' radios are
   type-checked (on Linux) and compiled (on their CI runners).
+
+## ADR-019: Bringing devices close — Bluetooth proximity, every device still listed
+
+**Context.** Phones tap each other (ADR-015), but computers have no NFC,
+and an iPhone cannot be read by another. Bringing two devices together
+should still be enough to send between a phone and a computer, or between
+two computers, with as few steps as possible. Every radio already heard
+each advertisement's signal strength (RSSI) and dropped it. One rule
+holds throughout: closeness is added to the device list and replaces
+nothing in it. Devices on the same network (mDNS, Bonjour, AWDL), in
+Bluetooth range and over Wi-Fi Aware stay listed as before.
+
+**Decision.**
+
+- *One list, saying where each device was found.* `PeerInfo` carries
+  `via` (`network`, `bluetooth`, `aware`) and `proximity` (`Far`,
+  `Close`, `Closest`). The engine merges a device found several ways
+  into one entry by peer ID, where it used to drop the radio's copy. It
+  lists close devices first, then trusted ones, then by name, and
+  re-emits `Peers` only when an entry or a proximity changes, never on
+  each reading.
+- *Readings from every radio.* `RadioEvent::Heard { handle, at_ms,
+  sample }` carries `Sample::Rssi(dBm)` or `Sample::DistanceMm`. Android
+  reports its scan results with the time it heard them; the poll's last
+  line gives Android's clock, which places them on the process clock.
+  Apple reports `didDiscoverPeripheral`'s RSSI, except 127 ("not
+  available"). Windows reports `RawSignalStrengthInDBm`. Linux reports
+  BlueZ's `RSSI` from `PropertiesChanged`, and only an RSSI or
+  advertising-data change counts as hearing the device.
+- *Estimating closeness* (`dexdrop_core::proximity::Estimator`, pure,
+  with no clock of its own). It smooths with the median of the last 5
+  readings within 1 s. A device becomes close at −50 dBm or stronger held
+  for 400 ms, and stops being close below −60 dBm or after 1.5 s without
+  a reading. A Wi-Fi Aware ranged distance of 300 mm or less is close;
+  more than 500 mm is not. **Closest** means close and at least 10 dB
+  stronger than every other device heard. Two devices held about equally
+  close are both marked, and neither is guessed. A per-platform-pair
+  offset table is in place, at 0 for every pair until tuned on devices.
+- *Looking harder only when it helps* (`Command::Seeking`). While files
+  are chosen, the setting is on and the app is in front, the engine polls
+  its radios every 150 ms instead of every 500 ms. Android then scans
+  with `SCAN_MODE_LOW_LATENCY` and advertises at low latency; otherwise
+  it uses the balanced modes.
+- *Wi-Fi Aware is a way to find devices* (Android ⇄ Android,
+  `ble/aware.rs`, `AwareBridge.java`). It is a second `ble::Radio`. It
+  publishes and subscribes to one fixed service, `dexdrop`, whose
+  service-specific info is the card fitted to 255 bytes (`ble::fit_card`:
+  no avatar, then a shorter name). A device found this way shows in the
+  list as one in Bluetooth range does. The handover travels as Aware
+  messages, framed and chunked, carrying the same sealed request and
+  answer as Bluetooth. `ble::Multi` joins the Bluetooth and Aware radios
+  so the engine sees one radio: Aware handles are prefixed `aware:`, and
+  request IDs are remapped so the two radios' IDs never collide. A send
+  goes over Aware when the sender can join an Aware data path and the
+  device was found that way, and over Bluetooth otherwise. Before Android
+  14 there is no "lost" callback, so the bridge subscribes again every
+  25 s and drops devices it has not seen for 60 s. Ranging needs fine
+  location, so it runs only where that is granted; otherwise Bluetooth's
+  RSSI decides. No new permission is asked for.
+- *In the app* (`pages/close.rs`):
+  - Home and Send mark a close device "Close by" and list it first.
+  - Send's rows also say how each device was found ("On this network",
+    "Bluetooth", "Wi-Fi Aware", or both radios).
+  - With files chosen and the setting on, a device that becomes Closest
+    gets a medium haptic and a banner, placed where toasts show: "Sending
+    to {name}. Held close", with Cancel and a 3 s countdown on the app's
+    clock. Then the files go to it as if it had been tapped
+    (`send::send_to`).
+  - Cancel (or Escape) keeps the files chosen. The device is not offered
+    again until it has moved away and come back.
+  - The offer is withdrawn if another device comes as close, the device
+    moves away, the files are sent another way, or the setting is turned
+    off.
+  - Settings › "Send to a device held close" is on by default
+    (`Settings::close_send`, `Command::SetCloseSend`).
+  - The receiver's consent is unchanged: it is asked as for any send,
+    unless it trusts the sender.
+- *This amends ADR-014.* Its "no sending without choosing" was about
+  guessing when one device is nearby. Here nothing is guessed: the user
+  brings the device close, it has to be clearly the closest, and there is
+  time to cancel.
+
+**Not done yet.**
+
+- Thresholds and offsets are not yet tuned on real radios. Still to run:
+  a phone held to a Mac, a Windows laptop and a Linux laptop; two laptops
+  together; and two Android phones with Bluetooth off finding each other
+  over Wi-Fi Aware and transferring. The per-pair offsets, and learning
+  each pair's touch strength, come from those runs.
+- Nothing shows while the app is hidden: a computer does not notify when
+  a device comes close.
+- iPhones are not on Wi-Fi Aware (ADR-018).

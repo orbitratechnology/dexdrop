@@ -10,7 +10,7 @@ use std::sync::{Arc, atomic::Ordering};
 
 use common::{Node, write_file};
 use dexdrop_core::{
-    api::{DirectState, Route},
+    api::{DirectState, Proximity, Route},
     identity::PeerId,
     invitation::{Band, Invitation},
     naming::ConflictPolicy,
@@ -250,5 +250,201 @@ async fn a_device_that_cannot_host_is_hosted_for_by_the_sender() {
     assert_eq!(
         std::fs::read(bob.downloads().join("beach.heic")).unwrap(),
         std::fs::read(src.path().join("beach.heic")).unwrap()
+    );
+}
+
+/// A node with its own loopback radio kept, to set how strongly the
+/// others hear it.
+async fn node_heard(name: &str, room: &str) -> (Node, ble::Loopback) {
+    let radio = ble::Loopback::in_room(room);
+    let kept = radio.clone();
+    let link: Arc<dyn direct::DirectLink> = Arc::new(direct::Loopback::default());
+    let node = Node::start_with(name, move |c| {
+        c.radio = Some(Arc::new(radio));
+        c.direct_link = Some(link);
+    })
+    .await;
+    (node, kept)
+}
+
+/// Waits until `node` lists all of `peers` as nearby.
+async fn sees_all(node: &mut Node, peers: &[PeerId]) {
+    node.wait("the other devices in range", |e| match e {
+        Event::Peers(list)
+            if peers
+                .iter()
+                .all(|id| list.iter().any(|p| p.peer_id == *id && p.nearby)) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await
+}
+
+/// Waits until `node` lists `peer` with `proximity`; returns the list.
+async fn proximity_of(
+    node: &mut Node,
+    peer: PeerId,
+    proximity: Proximity,
+) -> Vec<dexdrop_core::api::PeerInfo> {
+    node.wait("the device's proximity", |e| match e {
+        Event::Peers(peers)
+            if peers
+                .iter()
+                .any(|p| p.peer_id == peer && p.proximity == proximity) =>
+        {
+            Some(peers.clone())
+        }
+        _ => None,
+    })
+    .await
+}
+
+/// Held close (a strong signal for a moment), a device found over
+/// Bluetooth becomes the closest and is listed first; moved away, it is in
+/// range as before (ADR-019). Proximity adds to the list, never removes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_held_close_is_the_closest_and_listed_first() {
+    let room = "a_device_held_close_is_the_closest";
+    let (mut alice, _) = node_heard("Alice", room).await;
+    let (bob, bob_radio) = node_heard("Zed", room).await;
+    let (carol, carol_radio) = node_heard("Carol", room).await;
+    let (bob_id, carol_id) = (bob.status.peer_id, carol.status.peer_id);
+    sees_all(&mut alice, &[bob_id, carol_id]).await;
+    alice.send(Command::Seeking(true));
+    carol_radio.set_rssi(-80);
+    bob_radio.set_rssi(-40);
+    let peers = proximity_of(&mut alice, bob_id, Proximity::Closest).await;
+    assert_eq!(peers[0].peer_id, bob_id, "the closest first: {peers:?}");
+    let bob_info = &peers[0];
+    assert!(bob_info.nearby && bob_info.via.bluetooth && !bob_info.via.network);
+    assert!(
+        peers
+            .iter()
+            .any(|p| p.peer_id == carol_id && p.proximity == Proximity::Far)
+    );
+    // Moved away: still listed, no longer close.
+    bob_radio.set_rssi(-85);
+    let peers = proximity_of(&mut alice, bob_id, Proximity::Far).await;
+    assert!(peers.iter().any(|p| p.peer_id == bob_id && p.nearby));
+}
+
+/// Two devices held close together: both close, neither the one to send
+/// to without choosing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_devices_held_close_are_both_close_neither_closest() {
+    let room = "two_devices_held_close";
+    let (mut alice, _) = node_heard("Alice", room).await;
+    let (bob, bob_radio) = node_heard("Bob", room).await;
+    let (carol, carol_radio) = node_heard("Carol", room).await;
+    let (bob_id, carol_id) = (bob.status.peer_id, carol.status.peer_id);
+    sees_all(&mut alice, &[bob_id, carol_id]).await;
+    alice.send(Command::Seeking(true));
+    bob_radio.set_rssi(-40);
+    carol_radio.set_rssi(-44);
+    let peers = alice
+        .wait("both close", |e| match e {
+            Event::Peers(peers)
+                if [bob_id, carol_id].iter().all(|id| {
+                    peers
+                        .iter()
+                        .any(|p| p.peer_id == *id && p.proximity == Proximity::Close)
+                }) =>
+            {
+                Some(peers.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert!(peers.iter().all(|p| p.proximity != Proximity::Closest));
+}
+
+/// A node whose radio is Bluetooth (in `bluetooth_room`) and Wi-Fi Aware
+/// (in `aware_room`) as one, as on an Android phone, with a link that can
+/// do Wi-Fi Aware data paths.
+async fn android_node(
+    name: &str,
+    bluetooth_room: &str,
+    aware_room: &str,
+) -> (Node, Arc<direct::Loopback>) {
+    let radio: Arc<dyn ble::Radio> = Arc::new(ble::Multi::new(vec![
+        Arc::new(ble::Loopback::in_room(bluetooth_room)),
+        Arc::new(ble::Loopback::aware(aware_room)),
+    ]));
+    let link = aware_link();
+    let kept = link.clone();
+    let node = Node::start_with(name, move |c| {
+        c.radio = Some(radio);
+        c.direct_link = Some(link as Arc<dyn direct::DirectLink>);
+    })
+    .await;
+    (node, kept)
+}
+
+/// Found over Bluetooth and over Wi-Fi Aware: listed once, with both ways.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_found_over_bluetooth_and_wifi_aware_is_listed_once() {
+    let room = "found_over_bluetooth_and_wifi_aware";
+    let (mut alice, _) = android_node("Alice", room, room).await;
+    let (bob, _) = android_node("Bob", room, room).await;
+    let bob_id = bob.status.peer_id;
+    let peers = alice
+        .wait("Bob over both radios", |e| match e {
+            Event::Peers(peers)
+                if peers
+                    .iter()
+                    .any(|p| p.peer_id == bob_id && p.via.bluetooth && p.via.aware) =>
+            {
+                Some(peers.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert_eq!(peers.iter().filter(|p| p.peer_id == bob_id).count(), 1);
+    assert!(peers.iter().all(|p| !p.via.network));
+}
+
+/// Two Android phones with Bluetooth out of reach of each other (other
+/// rooms) find each other over Wi-Fi Aware alone: the handover goes as
+/// Aware messages and the file over an Aware data path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_found_over_wifi_aware_alone_send_over_it() {
+    let room = "found_over_wifi_aware_alone";
+    let (mut alice, _) = android_node("Alice", &format!("{room}-a"), room).await;
+    let (mut bob, bob_link) = android_node("Bob", &format!("{room}-b"), room).await;
+    let bob_id = bob.status.peer_id;
+    let peers = alice
+        .wait("Bob over Wi-Fi Aware", |e| match e {
+            Event::Peers(peers) if peers.iter().any(|p| p.peer_id == bob_id) => Some(peers.clone()),
+            _ => None,
+        })
+        .await;
+    let found = peers.iter().find(|p| p.peer_id == bob_id).unwrap();
+    assert!(found.nearby && found.via.aware && !found.via.bluetooth);
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("aware.mov"), 512 * 1024, 6);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("aware.mov")],
+    });
+    let request = bob.wait_request().await;
+    assert_eq!(request.peer_name, "Alice");
+    bob.send(Command::Respond {
+        id: request.id,
+        accept: true,
+        trust: false,
+        conflict: ConflictPolicy::KeepBoth,
+    });
+    let got = bob.wait_state("received", |s| s.is_finished()).await;
+    assert_eq!(got.state, TransferState::Completed, "{got:?}");
+    assert_eq!(got.route, Some(Route::PeerToPeer));
+    assert_eq!(bob_link.aware_hosts.load(Ordering::SeqCst), 1);
+    let sent = alice.wait_state("sent", |s| s.is_finished()).await;
+    assert_eq!(sent.peer_name, "Bob", "named from its card");
+    assert_eq!(
+        std::fs::read(bob.downloads().join("aware.mov")).unwrap(),
+        std::fs::read(src.path().join("aware.mov")).unwrap()
     );
 }

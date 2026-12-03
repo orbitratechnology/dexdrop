@@ -202,6 +202,8 @@ pub fn shell() -> impl IntoElement {
     shortcuts();
     // Android: a phone held to this one can send to it (docs/NFC.md).
     pages::tap::keep_sharing();
+    // A device held close is sent to (ADR-019).
+    pages::close::watch();
     let dragging = crate::state::dragging;
     // Files dropped anywhere in the window go to Send: one target around
     // everything, so whatever is under the pointer leads to it (Windows
@@ -234,6 +236,7 @@ pub fn shell() -> impl IntoElement {
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
         .child(toast_stack())
+        .child(pages::close::banner())
         .child(when(nothing_over_the_page, escape_goes_back))
 }
 
@@ -262,6 +265,7 @@ fn nothing_over_the_page() -> bool {
     engine::requests().with(|engine::Requests(requests)| requests.is_empty())
         && sheet().with(|s| *s == Sheet::None)
         && crate::state::toasts_showing().get().0 == 0
+        && !pages::close::showing()
 }
 
 /// Escape and ← go back, → goes forward again, while nothing is over the

@@ -74,6 +74,9 @@ pub struct Settings {
     /// (on by default: a device is trusted only after a first transfer
     /// from it was accepted).
     pub auto_accept_trusted: bool,
+    /// With files chosen, a device held close is sent to without choosing
+    /// it, after a moment to cancel (ADR-019).
+    pub close_send: bool,
     /// Keep a local history of transfers.
     pub keep_history: bool,
     /// Allow transfers over cellular / metered connections (FR-072).
@@ -107,6 +110,7 @@ impl Default for Settings {
             visible: true,
             download_dir: None,
             auto_accept_trusted: true,
+            close_send: true,
             keep_history: true,
             allow_metered: false,
             port: 0,

@@ -383,10 +383,16 @@ fn device_bubble(peer: ReadSignal<PeerInfo>, choosable: bool) -> View {
         .focus_visible(ui::ring)
         .label(move || {
             let name = peer.with(|p| p.name.clone());
-            match (choosing(), chosen()) {
+            let close = peer.with(|p| p.proximity != dexdrop_core::api::Proximity::Far);
+            let label = match (choosing(), chosen()) {
                 (true, true) => format!("{name}, chosen"),
                 (true, false) => format!("Choose {name}"),
                 _ => format!("Send to {name}"),
+            };
+            if close {
+                format!("{label}, {}", ui::CLOSE_BY.to_lowercase())
+            } else {
+                label
             }
         })
         .accessibility_state(move || AccessibilityState {
@@ -454,6 +460,18 @@ fn device_bubble(peer: ReadSignal<PeerInfo>, choosable: bool) -> View {
                 .w_full()
                 .text_color(move || theme().foreground),
         )
+        // Held close (ADR-019): marked, and first in the list.
+        .child(when(
+            move || peer.with(|p| p.proximity != dexdrop_core::api::Proximity::Far),
+            || {
+                let pop = motion().entering(MotionPreset::ZoomIn);
+                view()
+                    .bind_motion(&pop)
+                    .test_id("close-by")
+                    .self_center()
+                    .child(ui::pill(ui::CLOSE_BY, || ui::Tone::Accent))
+            },
+        ))
 }
 
 /// A device known from before (Your devices): its context menu (a right

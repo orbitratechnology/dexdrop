@@ -29,6 +29,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.ParcelUuid;
+import android.os.SystemClock;
 import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
@@ -55,8 +56,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>Made by the Rust radio (src/ble/android.rs), which reads what happened
  * with {@link #poll}: lines of fields separated by U+0001,
- * {@code seen handle card}, {@code lost handle} and
- * {@code req id handle bytes}; bytes are hex.
+ * {@code seen handle card}, {@code lost handle},
+ * {@code req id handle bytes}, {@code rssi handle dBm at} (a device whose
+ * card was read heard again, at {@code SystemClock.elapsedRealtime()}) and
+ * last {@code now at}, the time of the poll; bytes are hex.
  *
  * <p>Build with scripts/build-nsd-dex.sh.
  */
@@ -86,6 +89,9 @@ public final class BleBridge {
     private BluetoothLeScanner scanner;
     private AdvertiseCallback advertising;
     private ScanCallback scanning;
+    /** The app looks for a device brought close (ADR-019): scanning and
+     *  advertising as often as Android allows, rather than balanced. */
+    private boolean seeking;
     /** Bluetooth turning on or off, followed once the radio was started. */
     private BroadcastReceiver adapterWatch;
 
@@ -284,7 +290,34 @@ public final class BleBridge {
         while ((event = events.poll()) != null) {
             out.append(event).append('\n');
         }
+        out.append("now").append(SEP).append(SystemClock.elapsedRealtime()).append('\n');
         return out.toString();
+    }
+
+    /** {@code "1"}: scan and advertise at low latency (a device brought
+     *  close is heard within a fraction of a second); {@code "0"}: balanced.
+     *  Both are started again in the new mode when running. */
+    public synchronized String seeking(String on) {
+        boolean wanted = "1".equals(on);
+        if (wanted == seeking) {
+            return "";
+        }
+        seeking = wanted;
+        try {
+            if (scanner != null && scanning != null) {
+                scanner.stopScan(scanning);
+                scanning = null;
+                scan();
+            }
+            if (advertiser != null && advertising != null) {
+                advertiser.stopAdvertising(advertising);
+                advertising = null;
+                advertise();
+            }
+        } catch (SecurityException | IllegalStateException e) {
+            Log.w(TAG, "seeking: " + e);
+        }
+        return "";
     }
 
     // ------------------------------------------------------------ advertising and scanning
@@ -295,7 +328,9 @@ public final class BleBridge {
             throw new IllegalStateException("this device cannot advertise");
         }
         AdvertiseSettings settings = new AdvertiseSettings.Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+                .setAdvertiseMode(seeking
+                        ? AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY
+                        : AdvertiseSettings.ADVERTISE_MODE_BALANCED)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
                 .setConnectable(true)
                 .setTimeout(0)
@@ -321,16 +356,18 @@ public final class BleBridge {
         List<ScanFilter> filters = new ArrayList<>();
         filters.add(new ScanFilter.Builder().setServiceUuid(new ParcelUuid(service)).build());
         ScanSettings settings = new ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+                .setScanMode(seeking
+                        ? ScanSettings.SCAN_MODE_LOW_LATENCY
+                        : ScanSettings.SCAN_MODE_BALANCED)
                 .build();
         scanning = new ScanCallback() {
             @Override public void onScanResult(int callbackType, ScanResult result) {
-                seen(result.getDevice());
+                seen(result.getDevice(), result.getRssi(), result.getTimestampNanos());
             }
 
             @Override public void onBatchScanResults(List<ScanResult> results) {
                 for (ScanResult r : results) {
-                    seen(r.getDevice());
+                    seen(r.getDevice(), r.getRssi(), r.getTimestampNanos());
                 }
             }
 
@@ -341,12 +378,17 @@ public final class BleBridge {
         scanner.startScan(filters, settings, scanning);
     }
 
-    /** A device advertising DexDrop: its card is read once. */
-    private void seen(BluetoothDevice device) {
+    /** A device advertising DexDrop: its card is read once; once read, how
+     *  strongly it is heard ({@code rssi} dBm, at {@code nanos} since boot)
+     *  goes to the Rust side for proximity (ADR-019). */
+    private void seen(BluetoothDevice device, int rssi, long nanos) {
         String address = device.getAddress();
         long now = System.currentTimeMillis();
         synchronized (lastSeen) {
             lastSeen.put(address, now);
+            if (cardOf.containsKey(address) && rssi < 0) {
+                events.offer("rssi" + SEP + address + SEP + rssi + SEP + (nanos / 1_000_000));
+            }
             if (cardOf.containsKey(address) || reading.contains(address)) {
                 return;
             }

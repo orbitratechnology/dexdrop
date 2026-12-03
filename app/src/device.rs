@@ -346,6 +346,7 @@ pub fn buzz(what: Buzz) {
     haptic(match what {
         Buzz::Tap => Haptic::Selection,
         Buzz::Request => Haptic::Impact(HapticImpact::Medium),
+        Buzz::Close => Haptic::Impact(HapticImpact::Medium),
         Buzz::Done => Haptic::Notification(HapticNotification::Success),
         Buzz::Issues => Haptic::Notification(HapticNotification::Warning),
         Buzz::Failed => Haptic::Notification(HapticNotification::Error),
@@ -359,6 +360,8 @@ pub enum Buzz {
     Tap,
     /// Another device wants to send something.
     Request,
+    /// A device was brought close: the files are about to go to it.
+    Close,
     /// A transfer finished, verified.
     Done,
     /// A transfer finished with files failed or skipped.

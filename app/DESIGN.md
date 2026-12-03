@@ -70,7 +70,7 @@ selection, shows the radar's still circles, and pulses instead of spinning.
 | `text` | `title`, `body`, `strong`, `muted`, `section` |
 | `controls` | `pressable` (ring and eased states), `btn`, `icon_btn`, `btn_then`, `hero_btn`, `round_btn`, `captioned_btn`, `link_btn`, `chip`, `field`, `search_field` + `search_bar`, `progress`, `tick`, `toggle`, `switch_row`, `segmented`, `sliding_selection`, `ring` |
 | `surfaces` | `group`, `flat_group`, `bleed` (a list edge to edge on phones), `side_scroll` (a sideways row to the screen's edges on phones), `tile`, `row`, `nav_row`, `separator`, `pill`, `dot`, `art`, `empty` |
-| `people` | `face`, `avatar`, `far_avatar`, `badge_disc`, `route_label` |
+| `people` | `face`, `avatar`, `far_avatar`, `badge_disc`, `route_label`, `via_label` (how a device was found), `CLOSE_BY` |
 | `indicators` | `progress_ring`, `radar`, `spinner`, `skeleton`, `skeleton_rows`, `qr` |
 | `dialogs` | `ask`, `confirm` (the system's alerts), `sheet` (`nsh_base::sheet`), `dialog` and `cover` (`nsh_base::dialog`), `context_menu` + `Action` (`nsh_base::context_menu`), `tooltip` (`nsh_base::tooltip`) |
 
@@ -115,6 +115,7 @@ remaining check.
 | Diagnostics dialog | `ui::dialog`: the modal fades, the card rises (FadeInUp) | Appears at once |
 | Local-network cover | `ui::cover`: it fades, the content rises | Appears at once |
 | History badge count changes | No motion (a count) | — |
+| A device held close, files chosen (ADR-019) | A medium haptic; the banner rises in (FadeInUp) where toasts show (across the width above the tab bar on phones, the bottom corner on desktops): "Sending to … Held close", Cancel, and a progress bar emptying over 3 s on the app's clock (it runs only while the banner shows); it leaves when sent, cancelled (Cancel, Escape) or withdrawn | Appears at once; the bar still counts down |
 
 ### Home
 
@@ -127,6 +128,7 @@ remaining check.
 | A device appears | Bubble enters with its list; the centered row spreads around it | Instant |
 | Long press on a device: choosing several | A selection haptic; the chosen one gets a primary ring and a check badge (`fast`); Send and Receive give way to Cancel and "Send to N devices", whose words follow the count | Instant |
 | Device row: hover and press | Wash `instant`; press wash | Same |
+| A device comes close (ADR-019) | A "Close by" pill pops in under its bubble (ZoomIn), and the bubble moves to the front of the row with its list; it goes when the device moves away | Instant |
 
 ### Send
 
@@ -138,6 +140,7 @@ remaining check.
 | Text page: Add to send | Back to Send, the text's file row appears with the selection | Instant |
 | Device list: send progress | `ui::progress` fill eases `base` | Instant |
 | Sent / waiting | Glyph changes color (`soft_glyph`) | Instant |
+| A device comes close (ADR-019) | Its row moves to the top with its list; its detail starts "Close by", then says how it was found ("On this network", "Bluetooth", "Wi-Fi Aware") | Instant |
 | Scan QR (code page; Receive's Take from their QR) | The scanner covers the screen as the platform presents a full-screen page (iOS's modal rise, Android's activity), the camera live under a dimmed viewfinder (Android) with a line of help and Cancel; it closes by itself once it sees an invitation, and the page moves on as a typed code does | Platform's |
 | Files chosen (phones that read NFC) | *Tap to send* sits above the selection, still: Android reads while it shows, with no motion of its own; a phone read sends at once, and the page gives way to the transfer as Send does | — |
 | *Tap an Android phone* (iPhone) | iOS's own sheet | Platform's |

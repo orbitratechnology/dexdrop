@@ -372,6 +372,7 @@ pub async fn spawn(
         }
     });
 
+    let own_platform = ctx.platform.clone();
     let mut actor = Actor {
         config,
         ctx,
@@ -400,6 +401,8 @@ pub async fn spawn(
         radio_card: None,
         radio_failed: None,
         radio_polling: false,
+        proximity: dexdrop_core::proximity::Estimator::new(&own_platform),
+        seeking: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         pending_handovers: Vec::new(),
         ble_offers: Vec::new(),
         bluetooth_waits: std::collections::HashSet::new(),
@@ -831,6 +834,11 @@ struct Actor {
     radio_failed: Option<Instant>,
     /// Whether the radio's events are being read.
     radio_polling: bool,
+    /// How close each device in radio range is (ADR-019).
+    proximity: dexdrop_core::proximity::Estimator,
+    /// The app has files to send and is in front: the radios are read more
+    /// often, so a device brought close is noticed at once.
+    seeking: Arc<std::sync::atomic::AtomicBool>,
     /// Handover requests waiting for the direct link this device starts
     /// for them.
     pending_handovers: Vec<(u64, crate::ble::Request)>,
@@ -854,6 +862,11 @@ const HANDOVER_HOSTING: Duration = Duration::from_secs(180);
 
 /// How long a radio that could not start waits to be tried again.
 const RADIO_RETRY: Duration = Duration::from_secs(30);
+
+/// How often the radios are read: usually, and while the app looks for a
+/// device brought close (ADR-019).
+const RADIO_POLL: Duration = Duration::from_millis(500);
+const RADIO_POLL_SEEKING: Duration = Duration::from_millis(150);
 
 /// How long an invitation waits for its home relay before it stays as it
 /// is (devices on the same network or with a direct path still use it).
@@ -1256,6 +1269,15 @@ impl Actor {
             Command::SetAutoAcceptTrusted(on) => {
                 self.update_settings(|s| s.auto_accept_trusted = on)
             }
+            Command::SetCloseSend(on) => self.update_settings(|s| s.close_send = on),
+            Command::Seeking(on) => {
+                let was = self.seeking.swap(on, std::sync::atomic::Ordering::Relaxed);
+                if was != on
+                    && let Some(radio) = self.ctx.radio.clone()
+                {
+                    tokio::task::spawn_blocking(move || radio.seeking(on));
+                }
+            }
             Command::SetKeepHistory(on) => {
                 self.update_settings(|s| s.keep_history = on);
                 if !on {
@@ -1415,6 +1437,10 @@ impl Actor {
                     // Known from before, now over the internet.
                     snap.peer_name = known.name.clone();
                     snap.peer_platform = known.platform.clone();
+                } else if let Some(in_range) = lock(&self.ctx.ble_peers).get(peer_id) {
+                    // Found over Bluetooth or Wi-Fi Aware only: its card.
+                    snap.peer_name = in_range.card.name.clone();
+                    snap.peer_platform = in_range.card.platform.clone();
                 }
             }
             Target::Invitation(text) => match invitation::Invitation::decode(text, unix_now()) {
@@ -1824,16 +1850,24 @@ impl Actor {
         if !self.radio_polling {
             self.radio_polling = true;
             let internal = self.ctx.internal.clone();
+            let seeking = self.seeking.clone();
             tokio::spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_millis(500));
                 loop {
-                    tick.tick().await;
+                    // Faster while the app looks for a device brought close.
+                    let pace = if seeking.load(std::sync::atomic::Ordering::Relaxed) {
+                        RADIO_POLL_SEEKING
+                    } else {
+                        RADIO_POLL
+                    };
+                    tokio::time::sleep(pace).await;
                     let polling = radio.clone();
                     let Ok(events) = tokio::task::spawn_blocking(move || polling.poll()).await
                     else {
                         return;
                     };
-                    if !events.is_empty() && internal.send(Internal::Ble(events)).is_err() {
+                    // Sent even when empty: a device no longer heard stops
+                    // being close.
+                    if internal.send(Internal::Ble(events)).is_err() {
                         return;
                     }
                 }
@@ -1853,15 +1887,61 @@ impl Actor {
                         continue;
                     }
                     found.push(card.peer_id);
-                    lock(&self.ctx.ble_peers)
-                        .insert(card.peer_id, crate::ble::InRange { handle, card });
+                    let mut peers = lock(&self.ctx.ble_peers);
+                    // A handle is one device's: one that now says it is
+                    // another (a new identity) leaves the old entry.
+                    for p in peers.values_mut() {
+                        if p.card.peer_id != card.peer_id {
+                            p.handles.retain(|h| *h != handle);
+                        }
+                    }
+                    peers.retain(|_, p| !p.handles.is_empty());
+                    let entry = peers
+                        .entry(card.peer_id)
+                        .or_insert_with(|| crate::ble::InRange {
+                            handles: Vec::new(),
+                            card: card.clone(),
+                        });
+                    entry.card = card;
+                    if !entry.handles.contains(&handle) {
+                        entry.handles.push(handle);
+                    }
                     changed = true;
                 }
                 RadioEvent::Lost { handle } => {
                     let mut peers = lock(&self.ctx.ble_peers);
-                    let before = peers.len();
-                    peers.retain(|_, p| p.handle != handle);
-                    changed |= peers.len() != before;
+                    let mut gone = Vec::new();
+                    for (id, p) in peers.iter_mut() {
+                        let before = p.handles.len();
+                        p.handles.retain(|h| *h != handle);
+                        changed |= p.handles.len() != before;
+                        if p.handles.is_empty() {
+                            gone.push(*id);
+                        }
+                    }
+                    for id in gone {
+                        peers.remove(&id);
+                        self.proximity.forget(&id);
+                    }
+                }
+                RadioEvent::Heard {
+                    handle,
+                    at_ms,
+                    sample,
+                } => {
+                    let peers = lock(&self.ctx.ble_peers);
+                    if let Some(p) = peers.values().find(|p| p.handles.contains(&handle)) {
+                        let reading = match sample {
+                            crate::ble::Sample::Rssi(dbm) => {
+                                dexdrop_core::proximity::Reading::Rssi(dbm)
+                            }
+                            crate::ble::Sample::DistanceMm(mm) => {
+                                dexdrop_core::proximity::Reading::DistanceMm(mm)
+                            }
+                        };
+                        self.proximity
+                            .hear(p.card.peer_id, &p.card.platform, at_ms, reading);
+                    }
                 }
                 // On: started again now, not at the next retry; off: what it
                 // found is gone (the radio said so), and it starts once on.
@@ -1881,6 +1961,7 @@ impl Actor {
                 }
             }
         }
+        changed |= self.proximity.tick(crate::ble::now_ms());
         if changed {
             self.emit_peers();
         }
@@ -3011,23 +3092,40 @@ impl Actor {
     }
 
     fn emit_peers(&self) {
+        let radio = lock(&self.ctx.ble_peers);
+        let via_radio = |id: &PeerId| {
+            radio
+                .get(id)
+                .map(|p| (p.bluetooth(), p.aware()))
+                .unwrap_or_default()
+        };
         let mut peers: Vec<PeerInfo> = lock(&self.ctx.peers)
             .values()
-            .map(|d| PeerInfo {
-                peer_id: d.peer_id,
-                name: d.name.clone(),
-                platform: d.platform.clone(),
-                fingerprint: d.peer_id.fingerprint(),
-                trusted: self.trust.get(&d.peer_id).is_some(),
-                code_open: d.code_open,
-                last_rate: self.last_rate(&d.peer_id),
-                nearby: true,
-                avatar: d.avatar.clone(),
+            .map(|d| {
+                let (bluetooth, aware) = via_radio(&d.peer_id);
+                PeerInfo {
+                    peer_id: d.peer_id,
+                    name: d.name.clone(),
+                    platform: d.platform.clone(),
+                    fingerprint: d.peer_id.fingerprint(),
+                    trusted: self.trust.get(&d.peer_id).is_some(),
+                    code_open: d.code_open,
+                    last_rate: self.last_rate(&d.peer_id),
+                    nearby: true,
+                    avatar: d.avatar.clone(),
+                    via: Via {
+                        network: true,
+                        bluetooth,
+                        aware,
+                    },
+                    proximity: self.proximity.proximity(&d.peer_id),
+                }
             })
             .collect();
-        // Devices in Bluetooth range only: nearby too, reached through a
-        // handover.
-        for (id, in_range) in lock(&self.ctx.ble_peers).iter() {
+        // Devices in radio range only (Bluetooth, Wi-Fi Aware): nearby too,
+        // reached through a handover. One also on the network is listed
+        // once, above, with both ways.
+        for (id, in_range) in radio.iter() {
             if peers.iter().any(|p| p.peer_id == *id) {
                 continue;
             }
@@ -3042,8 +3140,15 @@ impl Actor {
                 last_rate: self.last_rate(id),
                 nearby: true,
                 avatar: card.avatar.clone(),
+                via: Via {
+                    network: false,
+                    bluetooth: in_range.bluetooth(),
+                    aware: in_range.aware(),
+                },
+                proximity: self.proximity.proximity(id),
             });
         }
+        drop(radio);
         // Known devices not on this network: over the internet.
         if self.ctx.remote.is_some() {
             for k in &lock(&self.ctx.known).peers {
@@ -3060,12 +3165,16 @@ impl Actor {
                     last_rate: self.last_rate(&k.peer_id),
                     nearby: false,
                     avatar: k.avatar.clone(),
+                    via: Via::default(),
+                    proximity: Proximity::Far,
                 });
             }
         }
+        // Held close first (ADR-019), then trusted, then by name.
         peers.sort_by(|a, b| {
-            b.trusted
-                .cmp(&a.trusted)
+            b.proximity
+                .cmp(&a.proximity)
+                .then_with(|| b.trusted.cmp(&a.trusted))
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         self.emit(Event::Peers(peers));

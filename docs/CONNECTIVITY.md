@@ -398,6 +398,16 @@ BLE does what the survey assigns it, and nothing more.
   (CoreBluetooth, `objc2`), Windows (WinRT), Linux (BlueZ over D-Bus with
   `zbus`, rather than `bluer`, so as not to add a second D-Bus stack).
 
+**Closeness** (ADR-019). Every radio also reports each advertisement's
+signal strength. The engine smooths it and marks a device *Close* (about
+−50 dBm or stronger, held 400 ms) or *Closest* (close, and 10 dB ahead of
+every other device). Close devices are listed first and marked. With
+files chosen, the closest one is sent to after 3 s that the user can
+cancel: a computer gets the tap that NFC gives two phones. Nothing
+leaves the list: devices on the network, in Bluetooth range and over
+Wi-Fi Aware all stay, each row saying how it was found. Thresholds are
+to be tuned on real radios.
+
 ### 4.4a Wi-Fi Aware between two Android phones
 
 **Status:** built on Android (ADR-018), the engine tested with the
@@ -421,6 +431,23 @@ never carry it (versions before it could not read them), and a sender
 without Aware gets the Wi-Fi Direct group. iPhones are not included:
 iOS 26's WiFiAware framework is Swift-only and needs a managed
 entitlement, which a Rust app built by NSH cannot use yet.
+
+### 4.4b Wi-Fi Aware finds devices too
+
+**Status:** built on Android (ADR-019), the engine and app tested with
+loopback radios; not yet run between two real phones.
+
+Two Android phones with Wi-Fi Aware find each other over it, even with
+Bluetooth off. Each publishes and subscribes to the fixed service
+`dexdrop`, its service-specific info the device's card (at most 255
+bytes: no avatar, the name shortened if needed). A device found this way
+is listed as "Wi-Fi Aware"; one found over both radios appears once. The
+handover goes as Aware messages carrying the same sealed request and
+answer as Bluetooth, and the files then go over an Aware data path
+(4.4a). Where fine location is granted (before Android 13), Aware's
+ranging gives a distance, and 30 cm or less counts as close. Discovery
+runs whenever the device is visible to others, as Bluetooth does, and
+needs only the "Nearby devices" permission already asked for.
 
 ### 4.5 An adaptive link manager, and upgrades in the middle of a transfer
 
