@@ -662,7 +662,8 @@ async fn code_guesses_are_limited_even_when_the_guesser_hangs_up() {
         drop(stream);
     }
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    // Now even the right code is refused: the code closed.
+    // Now even the right code is refused to this device: it used its
+    // attempts (each sender has its own, `MAX_CODE_FAILURES`).
     let tcp = tokio::net::TcpStream::connect(b.addr()).await.unwrap();
     let (mut stream, _) = tls::connect(&ctx, tls::tcp_link(tcp)).await.unwrap();
     let (_, msg) = pairing::start(&code);

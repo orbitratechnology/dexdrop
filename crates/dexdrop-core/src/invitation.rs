@@ -26,6 +26,11 @@ use crate::{random_bytes, unix_now};
 pub const DEFAULT_TTL_SECS: u64 = 10 * 60;
 /// Wrong code attempts before every open code closes.
 pub const MAX_CODE_FAILURES: u32 = 5;
+
+/// Wrong code attempts in all, from every sender, before the code closes:
+/// each sender has [`MAX_CODE_FAILURES`], so two people pairing in one room
+/// do not use up each other's, and new identities cannot guess on and on.
+pub const MAX_CODE_FAILURES_IN_ALL: u32 = 20;
 /// The text prefix of encoded invitations (QR alphanumeric-friendly).
 pub const PREFIX: &str = "DEXDROP1:";
 
@@ -313,6 +318,9 @@ struct Open {
     code: Option<String>,
     expires: u64,
     purpose: Purpose,
+    /// The device that first presented this token: it alone may present it
+    /// again (a retry after a dropped connection) until it expires.
+    used_by: Option<PeerId>,
 }
 
 /// What an open invitation is for, so that each closes with what opened
@@ -332,7 +340,10 @@ pub enum Purpose {
 #[derive(Debug, Default)]
 pub struct InvitationBook {
     open: Vec<Open>,
+    /// Wrong attempts at the open code, in all.
     code_failures: u32,
+    /// Wrong attempts at the open code, by sender.
+    code_failures_by: std::collections::HashMap<PeerId, u32>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -375,6 +386,7 @@ impl InvitationBook {
             code: None,
             expires: invitation.expires,
             purpose,
+            used_by: None,
         });
         invitation
     }
@@ -386,6 +398,7 @@ impl InvitationBook {
         self.prune(unix_now());
         self.open.retain(|o| o.code.is_none());
         self.code_failures = 0;
+        self.code_failures_by.clear();
         let code = new_code();
         let expires = unix_now() + ttl;
         self.open.push(Open {
@@ -393,31 +406,36 @@ impl InvitationBook {
             code: Some(code.clone()),
             expires,
             purpose: Purpose::Shown,
+            used_by: None,
         });
         (code, expires)
     }
 
-    /// Starts an attempt to prove the open code, if any. Every attempt
-    /// counts from the start, so a device that disconnects instead of
-    /// answering, or many connections at once, get at most
-    /// [`MAX_CODE_FAILURES`] guesses in total.
-    pub fn begin_code_attempt(&mut self, now: u64) -> Option<String> {
+    /// Starts `sender`'s attempt to prove the open code, if any. Every
+    /// attempt counts from the start, so a device that disconnects instead
+    /// of answering, or many connections at once, get at most
+    /// [`MAX_CODE_FAILURES`] guesses each, and all senders together
+    /// [`MAX_CODE_FAILURES_IN_ALL`].
+    pub fn begin_code_attempt(&mut self, sender: PeerId, now: u64) -> Option<String> {
         self.prune(now);
-        if self.code_failures >= MAX_CODE_FAILURES {
+        let theirs = self.code_failures_by.get(&sender).copied().unwrap_or(0);
+        if self.code_failures >= MAX_CODE_FAILURES_IN_ALL || theirs >= MAX_CODE_FAILURES {
             return None;
         }
         let code = self.open.iter().rev().find_map(|o| o.code.clone())?;
         self.code_failures += 1;
+        *self.code_failures_by.entry(sender).or_default() += 1;
         Some(code)
     }
 
-    /// Ends an attempt: a proven code is used up; after the last allowed
-    /// failure the code closes.
-    pub fn end_code_attempt(&mut self, code: &str, proven: bool) {
+    /// Ends `sender`'s attempt: a proven code is used up (and the attempt
+    /// not counted); after the last failure allowed in all the code closes.
+    pub fn end_code_attempt(&mut self, code: &str, _sender: PeerId, proven: bool) {
         if proven {
             self.open.retain(|o| o.code.as_deref() != Some(code));
             self.code_failures = 0;
-        } else if self.code_failures >= MAX_CODE_FAILURES {
+            self.code_failures_by.clear();
+        } else if self.code_failures >= MAX_CODE_FAILURES_IN_ALL {
             self.open.retain(|o| o.code.is_none());
         }
     }
@@ -440,18 +458,37 @@ impl InvitationBook {
         self.open.retain(|o| o.purpose != Purpose::Shown);
     }
 
-    /// Checks a presented token or code and uses it up.
-    pub fn redeem(&mut self, pairing: &Pairing, now: u64) -> Result<(), InviteError> {
+    /// Spends a token for good: the user answered the offer it came with
+    /// (accepted or declined), so not even its first presenter may use it
+    /// again. A resumed transfer carries no token.
+    pub fn spend(&mut self, token: &[u8; 16]) {
+        self.open
+            .retain(|o| o.code.is_some() || !ct_eq(&o.token, token));
+    }
+
+    /// Checks a presented token or code and uses it up. A token is bound to
+    /// the device that first presents it (`by`, whose certificate the TLS
+    /// handshake proved): that device may present it again until the user
+    /// answers ([`spend`](Self::spend)) or it expires, as a sender retrying
+    /// after a connection dropped before the answer does; another device
+    /// is refused. `Ok(true)` the first time.
+    pub fn redeem(&mut self, pairing: &Pairing, by: PeerId, now: u64) -> Result<bool, InviteError> {
         self.prune(now);
         match pairing {
             Pairing::Token(token) => {
-                let at = self
+                let open = self
                     .open
-                    .iter()
-                    .position(|o| o.code.is_none() && ct_eq(&o.token, token))
+                    .iter_mut()
+                    .find(|o| o.code.is_none() && ct_eq(&o.token, token))
                     .ok_or(InviteError::Unknown)?;
-                self.open.remove(at);
-                Ok(())
+                match open.used_by {
+                    None => {
+                        open.used_by = Some(by);
+                        Ok(true)
+                    }
+                    Some(first) if first == by => Ok(false),
+                    Some(_) => Err(InviteError::Unknown),
+                }
             }
             // Codes are proven with a PAKE (`current_code`, `use_code`,
             // `code_failed`), never redeemed from a message.
@@ -469,7 +506,7 @@ impl InvitationBook {
                 match found {
                     Some(at) => {
                         self.open.remove(at);
-                        Ok(())
+                        Ok(true)
                     }
                     None => {
                         self.code_failures += 1;
@@ -644,11 +681,14 @@ mod tests {
         let now = unix_now();
         assert!(!book.has_open_code(now), "the code stayed open");
         assert_eq!(
-            book.redeem(&Pairing::Token(shown.token), now),
+            book.redeem(&Pairing::Token(shown.token), PeerId([2; 32]), now),
             Err(InviteError::Unknown),
             "the shown invitation stayed open"
         );
-        assert_eq!(book.redeem(&Pairing::Token(handed.token), now), Ok(()));
+        assert_eq!(
+            book.redeem(&Pairing::Token(handed.token), PeerId([2; 32]), now),
+            Ok(true)
+        );
     }
 
     /// A direct link's network travels in the invitation, alone if the
@@ -833,15 +873,63 @@ mod tests {
             60,
         );
         let now = unix_now();
+        let (first, other) = (PeerId([2; 32]), PeerId([3; 32]));
         assert_eq!(
-            book.redeem(&Pairing::Token([0; 16]), now),
+            book.redeem(&Pairing::Token([0; 16]), first, now),
             Err(InviteError::Unknown)
         );
-        assert_eq!(book.redeem(&Pairing::Token(inv.token), now), Ok(()));
         assert_eq!(
-            book.redeem(&Pairing::Token(inv.token), now),
+            book.redeem(&Pairing::Token(inv.token), first, now),
+            Ok(true)
+        );
+        // Another device cannot use it; the first may again (a retry).
+        assert_eq!(
+            book.redeem(&Pairing::Token(inv.token), other, now),
             Err(InviteError::Unknown)
         );
+        assert_eq!(
+            book.redeem(&Pairing::Token(inv.token), first, now),
+            Ok(false)
+        );
+        // Once the user answered, it is spent for everyone.
+        book.spend(&inv.token);
+        assert_eq!(
+            book.redeem(&Pairing::Token(inv.token), first, now),
+            Err(InviteError::Unknown)
+        );
+    }
+
+    /// Each sender has its own wrong attempts at a code: one that used up
+    /// its own leaves the code open for another, until all of them made
+    /// [`MAX_CODE_FAILURES_IN_ALL`].
+    #[test]
+    fn code_attempts_count_by_sender_and_in_all() {
+        let mut book = InvitationBook::default();
+        let (code, _) = book.create_code(60);
+        let now = unix_now();
+        let guesser = PeerId([7; 32]);
+        for _ in 0..MAX_CODE_FAILURES {
+            let c = book.begin_code_attempt(guesser, now).unwrap();
+            book.end_code_attempt(&c, guesser, false);
+        }
+        assert_eq!(book.begin_code_attempt(guesser, now), None);
+        let friend = PeerId([8; 32]);
+        assert_eq!(
+            book.begin_code_attempt(friend, now).as_deref(),
+            Some(code.as_str())
+        );
+        book.end_code_attempt(&code, friend, true);
+        assert!(!book.has_open_code(now), "a proven code is used up");
+
+        // New identities cannot guess on and on.
+        book.create_code(60);
+        for i in 0..MAX_CODE_FAILURES_IN_ALL {
+            let sender = PeerId([i as u8 + 10; 32]);
+            let c = book.begin_code_attempt(sender, now).unwrap();
+            book.end_code_attempt(&c, sender, false);
+        }
+        assert!(!book.has_open_code(now), "the code stayed open");
+        assert_eq!(book.begin_code_attempt(PeerId([99; 32]), now), None);
     }
 
     #[test]
@@ -855,7 +943,7 @@ mod tests {
             60,
         );
         assert_eq!(
-            book.redeem(&Pairing::Token(inv.token), unix_now() + 61),
+            book.redeem(&Pairing::Token(inv.token), PeerId([2; 32]), unix_now() + 61),
             Err(InviteError::Unknown)
         );
     }
@@ -870,16 +958,16 @@ mod tests {
         let now = unix_now();
         for _ in 0..MAX_CODE_FAILURES - 1 {
             assert_eq!(
-                book.redeem(&Pairing::Code("00000000".into()), now),
+                book.redeem(&Pairing::Code("00000000".into()), PeerId([2; 32]), now),
                 Err(InviteError::Unknown)
             );
         }
         assert_eq!(
-            book.redeem(&Pairing::Code("00000000".into()), now),
+            book.redeem(&Pairing::Code("00000000".into()), PeerId([2; 32]), now),
             Err(InviteError::TooManyAttempts)
         );
         assert_eq!(
-            book.redeem(&Pairing::Code(code), now),
+            book.redeem(&Pairing::Code(code), PeerId([2; 32]), now),
             Err(InviteError::TooManyAttempts)
         );
         assert!(!book.has_open_code(now));
@@ -891,11 +979,11 @@ mod tests {
         let (code, _) = book.create_code(60);
         let now = unix_now();
         assert_eq!(
-            book.redeem(&Pairing::Code(display_code(&code)), now),
-            Ok(())
+            book.redeem(&Pairing::Code(display_code(&code)), PeerId([2; 32]), now),
+            Ok(true)
         );
         assert_eq!(
-            book.redeem(&Pairing::Code(code), now),
+            book.redeem(&Pairing::Code(code), PeerId([2; 32]), now),
             Err(InviteError::Unknown)
         );
     }

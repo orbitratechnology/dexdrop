@@ -14,6 +14,7 @@ use dexdrop_core::{
     identity::PeerId,
     invitation::{Band, Invitation},
     naming::ConflictPolicy,
+    store::Direction,
 };
 use dexdrop_net::{Command, Event, Target, TransferState, ble, direct};
 
@@ -629,4 +630,331 @@ async fn a_handover_that_cannot_host_shows_no_failure_on_receive() {
         "Receive would show the handover's failure"
     );
     assert_eq!(bob_link.hosts.load(Ordering::SeqCst), 0);
+}
+
+/// A device listed on the network that does not answer there (it left the
+/// network, or the network keeps devices apart) and is in Bluetooth range
+/// is asked over the radio before the internet: the file goes over the
+/// link it hands over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_listed_but_not_answering_is_asked_over_bluetooth() {
+    let room = "a_device_listed_but_not_answering";
+    let bob_link = Arc::new(direct::Loopback::default());
+    let mut bob = node_with("Bob", room, bob_link.clone()).await;
+    let bob_id = bob.status.peer_id;
+    let radio: Arc<dyn ble::Radio> = Arc::new(ble::Loopback::in_room(room));
+    let link: Arc<dyn direct::DirectLink> = Arc::new(direct::Loopback::default());
+    let mut alice = common::Node::start_with("Alice", move |c| {
+        c.radio = Some(radio);
+        c.direct_link = Some(link);
+        // Listed at an address where nothing answers.
+        c.listed = vec![dexdrop_net::discovery::Discovered {
+            peer_id: bob_id,
+            name: "Bob".into(),
+            platform: "android".into(),
+            addrs: vec!["127.0.0.1:9".parse().unwrap()],
+            code_open: false,
+            avatar: None,
+        }];
+    })
+    .await;
+    sees(&mut alice, bob_id, true).await;
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("menu.pdf"), 64 * 1024, 5);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("menu.pdf")],
+    });
+    let request = bob.wait_request().await;
+    assert_eq!(
+        bob_link.hosts.load(Ordering::SeqCst),
+        1,
+        "the request came without a handover"
+    );
+    bob.send(Command::Respond {
+        id: request.id,
+        accept: true,
+        trust: false,
+        conflict: ConflictPolicy::KeepBoth,
+    });
+    let sent = alice.wait_state("sent", |s| s.is_finished()).await;
+    assert_eq!(sent.state, TransferState::Completed, "{sent:?}");
+}
+
+/// Two phones sending to each other at once over Bluetooth would each host
+/// a Wi-Fi Direct group, and a phone has one: one hosts, the other joins it
+/// and has the files offered there (ADR-020). Both transfers complete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_phones_sending_to_each_other_share_one_group() {
+    let room = "two_phones_sending_to_each_other";
+    let alice_link = Arc::new(direct::Loopback::default());
+    let bob_link = Arc::new(direct::Loopback::default());
+    let mut alice = node_with("Alice", room, alice_link.clone()).await;
+    let mut bob = node_with("Bob", room, bob_link.clone()).await;
+    let (alice_id, bob_id) = (alice.status.peer_id, bob.status.peer_id);
+    sees(&mut alice, bob_id, true).await;
+    sees(&mut bob, alice_id, true).await;
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("to-bob.bin"), 128 * 1024, 1);
+    write_file(&src.path().join("to-alice.bin"), 128 * 1024, 2);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("to-bob.bin")],
+    });
+    bob.send(Command::SendFiles {
+        target: Target::Peer(alice_id),
+        paths: vec![src.path().join("to-alice.bin")],
+    });
+    for node in [&mut alice, &mut bob] {
+        let request = node.wait_request().await;
+        node.send(Command::Respond {
+            id: request.id,
+            accept: true,
+            trust: false,
+            conflict: ConflictPolicy::KeepBoth,
+        });
+    }
+    for (node, name) in [(&mut alice, "to-alice.bin"), (&mut bob, "to-bob.bin")] {
+        let got = node
+            .wait("received", |e| match e {
+                Event::Transfer(t)
+                    if t.direction == Direction::Incoming && t.state.is_finished() =>
+                {
+                    Some(t.clone())
+                }
+                _ => None,
+            })
+            .await;
+        assert_eq!(got.state, TransferState::Completed, "{got:?}");
+        assert!(node.downloads().join(name).exists());
+    }
+    let groups = alice_link.hosts.load(Ordering::SeqCst) + bob_link.hosts.load(Ordering::SeqCst);
+    assert_eq!(groups, 1, "both phones hosted a group");
+}
+
+/// A direct link slow to start (a phone waiting on its Wi-Fi panel) does
+/// not leave the asker without an answer: past the hosting budget it is
+/// answered without the link, tries again, and is answered with it once
+/// up (ADR-020).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_slow_to_start_is_answered_without_it_in_time() {
+    let room = "a_link_slow_to_start";
+    let mut alice = node("Alice", room).await;
+    let bob_link = Arc::new(direct::Loopback::default());
+    *bob_link.host_delay.lock().unwrap() = Some(std::time::Duration::from_secs(8));
+    let radio: Arc<dyn ble::Radio> = Arc::new(ble::Loopback::in_room(room));
+    let link: Arc<dyn direct::DirectLink> = bob_link.clone();
+    let mut bob = common::Node::start_with("Bob", move |c| {
+        c.radio = Some(radio);
+        c.direct_link = Some(link);
+        c.hosting_budget = std::time::Duration::from_secs(1);
+    })
+    .await;
+    let bob_id = bob.status.peer_id;
+    sees(&mut alice, bob_id, true).await;
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("slow.bin"), 32 * 1024, 3);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("slow.bin")],
+    });
+    alice
+        .wait_state("answered without the link", |s| {
+            matches!(s, TransferState::Interrupted { retrying: true, .. })
+        })
+        .await;
+    assert_eq!(
+        bob_link.hosts.load(Ordering::SeqCst),
+        0,
+        "answered only once the link was up"
+    );
+    let request = bob.wait_request().await;
+    bob.send(Command::Respond {
+        id: request.id,
+        accept: true,
+        trust: false,
+        conflict: ConflictPolicy::KeepBoth,
+    });
+    let sent = alice.wait_state("sent", |s| s.is_finished()).await;
+    assert_eq!(sent.state, TransferState::Completed, "{sent:?}");
+}
+
+/// Bob, whose direct link takes `delay` to start.
+async fn slow_host(room: &str, delay: u64) -> (common::Node, Arc<direct::Loopback>) {
+    let link = Arc::new(direct::Loopback::default());
+    *link.host_delay.lock().unwrap() = Some(std::time::Duration::from_secs(delay));
+    (node_with("Bob", room, link.clone()).await, link)
+}
+
+/// Waits until Bob, asked over Bluetooth, starts his link (the sender's
+/// request is out: what it does next is while it connects).
+async fn bob_starts(bob: &mut common::Node) {
+    bob.wait("starting the link", |e| match e {
+        Event::Status(s) if s.direct == DirectState::Starting => Some(()),
+        _ => None,
+    })
+    .await;
+}
+
+/// Cancel while the sender asks over Bluetooth and waits for the link:
+/// it stops at once, not when the link is up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancel_while_connecting_stops_at_once() {
+    let room = "cancel_while_connecting";
+    let mut alice = node("Alice", room).await;
+    let (mut bob, bob_link) = slow_host(room, 4).await;
+    let bob_id = bob.status.peer_id;
+    sees(&mut alice, bob_id, true).await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("c.bin"), 16 * 1024, 4);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("c.bin")],
+    });
+    let connecting = alice
+        .wait_state("connecting", |s| *s == TransferState::Connecting)
+        .await;
+    bob_starts(&mut bob).await;
+    alice.send(Command::Cancel(connecting.id));
+    alice
+        .wait_state("cancelled", |s| {
+            *s == TransferState::Cancelled { by_peer: false }
+        })
+        .await;
+    assert_eq!(
+        bob_link.hosts.load(Ordering::SeqCst),
+        0,
+        "cancelled only once the link was up"
+    );
+    // Bob answers the radio once up (the asking thread ends with it).
+    bob.wait("hosting", |e| match e {
+        Event::Status(s) if matches!(s.direct, DirectState::Hosting { .. }) => Some(()),
+        _ => None,
+    })
+    .await;
+}
+
+/// Pause while connecting is kept: once the other device accepts, the
+/// session pauses rather than sending everything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pause_while_connecting_is_kept() {
+    let room = "pause_while_connecting";
+    let mut alice = node("Alice", room).await;
+    let (mut bob, _bob_link) = slow_host(room, 2).await;
+    let bob_id = bob.status.peer_id;
+    sees(&mut alice, bob_id, true).await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("p.bin"), 256 * 1024, 6);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("p.bin")],
+    });
+    let connecting = alice
+        .wait_state("connecting", |s| *s == TransferState::Connecting)
+        .await;
+    bob_starts(&mut bob).await;
+    alice.send(Command::Pause(connecting.id));
+    let request = bob.wait_request().await;
+    bob.send(Command::Respond {
+        id: request.id,
+        accept: true,
+        trust: false,
+        conflict: ConflictPolicy::KeepBoth,
+    });
+    let paused = alice
+        .wait_state("paused or finished", |s| {
+            s.is_finished() || matches!(s, TransferState::Paused { .. })
+        })
+        .await;
+    assert_eq!(paused.state, TransferState::Paused { by_peer: false });
+    bob.wait_state("the receiver paused", |s| {
+        *s == TransferState::Paused { by_peer: true }
+    })
+    .await;
+}
+
+/// An offer over Bluetooth that does not arrive (the device went out of
+/// range a moment) is tried again as any failed attempt, not taken for an
+/// invitation no one opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_offer_lost_on_the_way_is_made_again() {
+    let room = "an_offer_lost_on_the_way";
+    let radio = ble::Loopback::in_room(room);
+    radio.lose_offers(1);
+    let alice_radio: Arc<dyn ble::Radio> = Arc::new(radio);
+    let alice_link: Arc<dyn direct::DirectLink> = Arc::new(direct::Loopback::default());
+    let mut alice = common::Node::start_with("Alice", move |c| {
+        c.radio = Some(alice_radio);
+        c.direct_link = Some(alice_link);
+    })
+    .await;
+    let bob_link = Arc::new(direct::Loopback::default());
+    bob_link.joins_only.store(true, Ordering::SeqCst);
+    let mut bob = node_with("Bob", room, bob_link).await;
+    let bob_id = bob.status.peer_id;
+    sees(&mut alice, bob_id, true).await;
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("again.bin"), 64 * 1024, 8);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("again.bin")],
+    });
+    alice
+        .wait_state("the lost offer retried", |s| {
+            matches!(s, TransferState::Interrupted { retrying: true, .. })
+        })
+        .await;
+    let request = bob.wait_request().await;
+    bob.send(Command::Respond {
+        id: request.id,
+        accept: true,
+        trust: false,
+        conflict: ConflictPolicy::KeepBoth,
+    });
+    let sent = alice.wait_state("sent", |s| s.is_finished()).await;
+    assert_eq!(sent.state, TransferState::Completed, "{sent:?}");
+}
+
+/// A device without Wi-Fi Aware asking while an idle Aware link is up gets
+/// a Wi-Fi Direct group in its place, not an answer without a link.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_idle_aware_link_gives_way_to_a_group_for_a_device_without_aware() {
+    let room = "an_idle_aware_link_gives_way";
+    let mut alice = node_with("Alice", room, aware_link()).await;
+    let bob_link = aware_link();
+    let mut bob = node_with("Bob", room, bob_link.clone()).await;
+    let mut carol = node("Carol", room).await;
+    let bob_id = bob.status.peer_id;
+    sees(&mut alice, bob_id, true).await;
+    sees(&mut carol, bob_id, true).await;
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("first.bin"), 64 * 1024, 1);
+    write_file(&src.path().join("second.bin"), 64 * 1024, 2);
+    for (sender, file) in [(&mut alice, "first.bin"), (&mut carol, "second.bin")] {
+        sender.send(Command::SendFiles {
+            target: Target::Peer(bob_id),
+            paths: vec![src.path().join(file)],
+        });
+        let request = bob.wait_request().await;
+        bob.send(Command::Respond {
+            id: request.id,
+            accept: true,
+            trust: false,
+            conflict: ConflictPolicy::KeepBoth,
+        });
+        let sent = sender.wait_state("sent", |s| s.is_finished()).await;
+        assert_eq!(sent.state, TransferState::Completed, "{file}: {sent:?}");
+        assert_eq!(sent.route, Some(Route::PeerToPeer), "{file}");
+    }
+    assert_eq!(bob_link.aware_hosts.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        bob_link.hosts.load(Ordering::SeqCst),
+        1,
+        "no Wi-Fi Direct group for the device without Aware"
+    );
 }

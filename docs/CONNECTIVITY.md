@@ -449,6 +449,20 @@ ranging gives a distance, and 30 cm or less counts as close. Discovery
 runs whenever the device is visible to others, as Bluetooth does, and
 needs only the "Nearby devices" permission already asked for.
 
+### 4.4c The order of the ways in, and conflicts between them
+
+**Status:** built (ADR-020), tested with loopback radios and links.
+
+A sender tries, in order: the network in common (a device listed there),
+then a handover over Bluetooth or Wi-Fi Aware when the device is in range
+(its link, its addresses, its internet address), then the internet. A
+device listed on the network that does not answer there is still asked
+over the radio before the internet. What a handover gave is forgotten
+when it fails, so a retry asks again. Two phones sending to each other
+share one Wi-Fi Direct group (one hosts, the other joins and is offered
+to there), and a link slow to start is answered without after 60 s, in
+time for the asker. ADR-020 lists each rule.
+
 ### 4.5 An adaptive link manager, and upgrades in the middle of a transfer
 
 The engine already picks among links (LAN, then Iroh). Grow that into a

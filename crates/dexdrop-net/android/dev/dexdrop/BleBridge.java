@@ -142,6 +142,10 @@ public final class BleBridge {
     private final Map<String, byte[]> answers = new HashMap<>();
     private final Map<String, ByteArrayOutputStream> writes = new HashMap<>();
     private final Map<Long, String> asker = new HashMap<>();
+    /** Each device's latest request: an answer to an earlier one (late,
+     *  after the device gave up and asked again) is not read as the
+     *  answer to the new one. */
+    private final Map<String, Long> latest = new HashMap<>();
 
     /** {@code context}: the application's, which NSH gives the Rust side. */
     public BleBridge(Context context) {
@@ -737,6 +741,7 @@ public final class BleBridge {
         long id = nextId.getAndIncrement();
         synchronized (answers) {
             asker.put(id, address);
+            latest.put(address, id);
         }
         events.offer("req" + SEP + id + SEP + address + SEP + hex(request));
     }
@@ -763,8 +768,11 @@ public final class BleBridge {
     /** The answer to request {@code id}, read by the device that asked. */
     public String respond(String id, String answerHex) {
         synchronized (answers) {
-            String address = asker.remove(Long.parseLong(id));
-            if (address != null) {
+            long key = Long.parseLong(id);
+            String address = asker.remove(key);
+            Long newest = address != null ? latest.get(address) : null;
+            if (newest != null && newest == key) {
+                latest.remove(address);
                 answers.put(address, unhex(answerHex));
             }
         }

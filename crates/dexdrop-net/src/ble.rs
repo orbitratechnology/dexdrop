@@ -318,10 +318,11 @@ impl InRange {
 
     /// The way to ask it for a handover: Wi-Fi Aware's when this device can
     /// use Aware (its answer then carries an Aware data path), else
-    /// Bluetooth's.
+    /// Bluetooth's; of each, the one it was seen by last (`handles` keeps
+    /// the newest last: an earlier one may be a session since closed).
     pub fn handle(&self, can_aware: bool) -> Option<&str> {
-        let aware = self.handles.iter().find(|h| is_aware(h));
-        let bluetooth = self.handles.iter().find(|h| !is_aware(h));
+        let aware = self.handles.iter().rfind(|h| is_aware(h));
+        let bluetooth = self.handles.iter().rfind(|h| !is_aware(h));
         if can_aware {
             aware.or(bluetooth)
         } else {
@@ -530,6 +531,11 @@ pub struct Request {
     /// The requester can host a network: a device that cannot (an iPhone,
     /// a Mac) answers with [`host_for_me`] rather than an invitation.
     pub hosts: bool,
+    /// The requester already hosts a network for the device asked (it
+    /// answered that device's own handover): the device joins it and has
+    /// the files offered there ([`host_for_me`]) rather than host a second
+    /// (ADR-020). Set only then: versions before it refuse the bit.
+    pub hosting: bool,
     pub key: [u8; 32],
 }
 
@@ -544,14 +550,17 @@ impl Request {
         out.extend_from_slice(REQUEST);
         out.extend_from_slice(&self.from.0);
         out.push(
-            u8::from(self.need_direct) | (u8::from(self.aware) << 1) | (u8::from(self.hosts) << 2),
+            u8::from(self.need_direct)
+                | (u8::from(self.aware) << 1)
+                | (u8::from(self.hosts) << 2)
+                | (u8::from(self.hosting) << 3),
         );
         out.extend_from_slice(&self.key);
         out
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Request> {
-        if bytes.len() != 69 || &bytes[..4] != REQUEST || bytes[36] > 7 {
+        if bytes.len() != 69 || &bytes[..4] != REQUEST || bytes[36] > 15 {
             return None;
         }
         Some(Request {
@@ -559,6 +568,7 @@ impl Request {
             need_direct: bytes[36] & 1 == 1,
             aware: bytes[36] & 2 == 2,
             hosts: bytes[36] & 4 == 4,
+            hosting: bytes[36] & 8 == 8,
             key: bytes[37..69].try_into().ok()?,
         })
     }
@@ -816,6 +826,8 @@ struct Shared {
     signal: Mutex<Option<Sample>>,
     /// Why it does not start, as a radio that is off or not allowed.
     refusal: Mutex<Option<String>>,
+    /// Offers still to be lost on the way (as one written out of range).
+    lose_offers: std::sync::atomic::AtomicUsize,
     /// Radios see only those of their room (tests run side by side in one
     /// process).
     room: String,
@@ -862,6 +874,14 @@ impl Loopback {
         *lock(&self.0.refusal) = why.map(str::to_owned);
     }
 
+    /// The next `n` offers this radio writes do not arrive (as written to
+    /// a device that just went out of range).
+    pub fn lose_offers(&self, n: usize) {
+        self.0
+            .lose_offers
+            .store(n, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// The others hear this radio at `rssi` dBm from now on (ADR-019).
     pub fn set_rssi(&self, rssi: i16) {
         *lock(&self.0.signal) = Some(Sample::Rssi(rssi));
@@ -884,6 +904,7 @@ impl Loopback {
             handle: format!("{prefix}loopback-{n}"),
             signal: Mutex::new(None),
             refusal: Mutex::new(None),
+            lose_offers: std::sync::atomic::AtomicUsize::new(0),
             room,
             state: Mutex::new(State::default()),
             answered: Condvar::new(),
@@ -997,6 +1018,19 @@ impl Radio for Loopback {
     }
 
     fn exchange(&self, handle: &str, request: &[u8]) -> Result<Vec<u8>, String> {
+        if request.starts_with(OFFER)
+            && self
+                .0
+                .lose_offers
+                .fetch_update(
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                    |n| n.checked_sub(1),
+                )
+                .is_ok()
+        {
+            return Err("The device went out of range.".into());
+        }
         let target = self
             .others()
             .into_iter()
@@ -1033,6 +1067,20 @@ impl Radio for Loopback {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_device_is_reached_by_the_handle_it_was_seen_by_last() {
+        let in_range = InRange {
+            handles: vec![
+                format!("{AWARE_PREFIX}old"),
+                "bt".into(),
+                format!("{AWARE_PREFIX}new"),
+            ],
+            card: card(1, "Bob"),
+        };
+        assert_eq!(in_range.handle(true), Some(&*format!("{AWARE_PREFIX}new")));
+        assert_eq!(in_range.handle(false), Some("bt"));
+    }
+
     fn card(n: u8, name: &str) -> Card {
         Card {
             peer_id: PeerId([n; 32]),
@@ -1052,17 +1100,19 @@ mod tests {
         assert_eq!(Card::decode(b"something else"), None);
 
         let (_, key) = fresh_key().unwrap();
-        for (need_direct, aware, hosts) in [
-            (false, false, false),
-            (true, false, true),
-            (true, true, false),
-            (true, true, true),
+        for (need_direct, aware, hosts, hosting) in [
+            (false, false, false, false),
+            (true, false, true, false),
+            (true, true, false, false),
+            (true, true, true, false),
+            (true, false, true, true),
         ] {
             let r = Request {
                 from: PeerId([3; 32]),
                 need_direct,
                 aware,
                 hosts,
+                hosting,
                 key,
             };
             assert_eq!(r.encode().len(), 69);
@@ -1114,6 +1164,7 @@ mod tests {
             need_direct: false,
             aware: false,
             hosts: false,
+            hosting: false,
             key,
         };
         let sealed = seal_answer(&sender, &request, &Ok(invitation.clone()));
@@ -1145,6 +1196,7 @@ mod tests {
                 need_direct: false,
                 aware: false,
                 hosts: false,
+                hosting: false,
                 key,
             };
             let answer = seal_answer(identity, &request, &Ok(invitation.clone()));
@@ -1181,6 +1233,7 @@ mod tests {
             need_direct: false,
             aware: false,
             hosts: false,
+            hosting: false,
             key,
         };
         let refused = seal_answer(&device, &request, &Err("The device is hidden.".into()));

@@ -1519,3 +1519,60 @@ whatever opened it.
 - **A start right after a stop waits for the platform's stop**
   (`link_stopping`, `start_after_stop`). Before, both ran at once, and the
   stop could tear the new group down.
+
+Connecting (added the same day):
+
+- **A device listed on the network but not answering there is asked over
+  the radio before the internet**, when it is in Bluetooth or Wi-Fi Aware
+  range (`outgoing::connect_once`). Before, a listed device was never
+  handed over to, so one that had left the network, or a network that
+  keeps devices apart, sent the files over the internet or not at all.
+  The addresses that just failed are not tried again with the handover's.
+- **What a handover gave is forgotten when it fails** (`Route::handed_over`,
+  `forget_handover`): its addresses, token and link. The next attempt
+  asks again, as the link it named may be gone. Out of quick retries, a
+  joined network is left rather than held for the hour of slow retries.
+- **Two phones handing over to each other host one Wi-Fi Direct group.**
+  A phone is in one group at a time. The request says when the asker
+  already hosts a group for the device asked (`ble::Request::hosting`, a
+  new flag bit 8); the device asked then joins that group and has its
+  files offered there (`host_for_me`, as an iPhone does). When both ask at
+  once, the lower peer ID hosts (`ctx.asking`), and a phone just handed a
+  group by a device joins it when that device asks back (`ctx.joining`,
+  2 minutes). Android's `DirectLinkBridge` remembers its role: hosting
+  never removes a group it joined, leaving never removes one it hosts, and
+  a group joined twice (a send and a take) is left after both.
+- **Hosting has a budget** (`EngineConfig::hosting_budget`, 60 s). A
+  handover or an offer that waited that long for the link is answered
+  without it (addresses and the internet), in time for the asker's 75 s
+  wait. The link may still come up and serve the next try.
+- **Wi-Fi Direct and Wi-Fi Aware.** A device without Aware asking while an
+  idle Aware link is up gets a group in its place; while the Aware link
+  carries a transfer, it is answered without a link and the diagnostics
+  say why. A device is reached by the Aware handle it was seen by last
+  (`InRange::handle`). Aware answers go back on the session the request
+  came in on; the subscription is not renewed while an exchange waits;
+  giving the radio to Wi-Fi Direct waits up to 5 s for answers still to
+  send; the Aware session is not dropped under a data path in use.
+  Connections over an Aware link are recognized by the interface they
+  came in on (`incoming::over_hosted_link`), not by `fe80::/10`, which
+  devices on the Wi-Fi network in common have too.
+- **The Wi-Fi Direct and Aware interfaces stay out of invitations**
+  (`discovery::link_interface`): Android numbers every group
+  192.168.49.x, so a QR code carrying it sent senders to another device.
+  A wrong device at a link-local or `192.168.49.x` address is retried,
+  not taken as final.
+- **Spent tokens.** A token is bound to the first peer that presents it,
+  which may present it again until the user answers its offer or it
+  expires (a handshake that failed no longer turns the retry into
+  "Declined"). The answer, accept or decline, spends it for good: a
+  resumed transfer carries no token. Code attempts count 5 per
+  sender and 20 in all, and senders try only devices that show a code, so
+  two pairings in one room do not use up each other's attempts.
+- **Cancel stops connecting at once**: dialing, joining and asking over
+  the radio. A pause asked for while connecting is kept: the session
+  pauses as soon as the files would start.
+- **A Bluetooth offer that does not arrive is tried again** as any failed
+  attempt (`Route::offered`), not taken for an invitation no one opened.
+  The Bluetooth server answers only a device's latest request
+  (`BleBridge.latest`), so a late answer is not read as the next one's.

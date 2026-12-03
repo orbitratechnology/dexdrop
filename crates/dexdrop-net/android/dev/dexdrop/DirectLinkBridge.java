@@ -81,6 +81,13 @@ public final class DirectLinkBridge {
     private final List<ConnectivityManager.NetworkCallback> served = new ArrayList<>();
     private final Map<String, SubscribeDiscoverySession> subscriptions = new HashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** Wi-Fi Direct: a phone is in one group at a time, which it hosts
+     *  ({@code host}) or joined ({@code client}: {@code clientSsid}, used by
+     *  {@code clientUses} transfers); null for none (ADR-020). Hosting never
+     *  removes a group joined, and leaving never removes one hosted. */
+    private String role;
+    private String clientSsid;
+    private int clientUses;
 
     /** {@code context}: the application's, which NSH gives the Rust side. */
     public DirectLinkBridge(Context context) {
@@ -114,8 +121,13 @@ public final class DirectLinkBridge {
             if (!permitted()) {
                 return "error\npermission";
             }
+            synchronized (lock) {
+                if ("client".equals(role)) {
+                    return "error\nThis phone is in another device's Wi-Fi Direct group.";
+                }
+            }
             long began = SystemClock.elapsedRealtime();
-            // A group left from before (this app's) goes first.
+            // A group left from before (this app's, hosted) goes first.
             final WifiP2pManager.Channel old = channel();
             await(l -> p2p.removeGroup(old, l), 5);
             String failure;
@@ -153,23 +165,38 @@ public final class DirectLinkBridge {
                         && info.groupOwnerAddress != null) {
                     Log.i(TAG, "hosting " + group.getNetworkName() + " on " + used + " after "
                             + (SystemClock.elapsedRealtime() - began) + " ms");
+                    synchronized (lock) {
+                        role = "host";
+                    }
                     return "ok\n" + group.getNetworkName() + "\n" + group.getPassphrase() + "\n"
                             + used + "\n" + info.groupOwnerAddress.getHostAddress();
                 }
                 Thread.sleep(250);
             }
+            synchronized (lock) {
+                role = "host";
+            }
             stop();
             return "error\nThe direct link did not come up.";
         } catch (SecurityException e) {
+            AwareBridge.yieldWifi(false);
             return "error\npermission";
         } catch (Exception e) {
             Log.w(TAG, "host", e);
+            AwareBridge.yieldWifi(false);
             return "error\n" + e;
         }
     }
 
-    /** Stops hosting; Wi-Fi Aware may have the radio again. */
+    /** Stops hosting; Wi-Fi Aware may have the radio again. A group this
+     *  phone joined is left alone ({@link #leaveGroup} leaves it). */
     public String stop() {
+        synchronized (lock) {
+            if ("client".equals(role)) {
+                return "ok";
+            }
+            role = null;
+        }
         try {
             if (p2p != null) {
                 final WifiP2pManager.Channel ch = channel();
@@ -267,6 +294,25 @@ public final class DirectLinkBridge {
             if (!permitted()) {
                 return "error\npermission";
             }
+            synchronized (lock) {
+                if ("host".equals(role)) {
+                    // Its own group stays: the caller joins as a station.
+                    return "error\nThis phone hosts its own Wi-Fi Direct group.";
+                }
+                if ("client".equals(role)) {
+                    if (!ssid.equals(clientSsid)) {
+                        return "error\nThis phone is in another Wi-Fi Direct group.";
+                    }
+                    // Already in it (a send and a take over the same group).
+                    WifiP2pInfo info = connectionInfo(channel());
+                    if (info != null && info.groupFormed && !info.isGroupOwner
+                            && info.groupOwnerAddress != null) {
+                        clientUses++;
+                        return "ok\ngroup\n" + info.groupOwnerAddress.getHostAddress();
+                    }
+                    role = null;
+                }
+            }
             long began = SystemClock.elapsedRealtime();
             WifiP2pConfig.Builder builder = new WifiP2pConfig.Builder()
                     .setNetworkName(ssid)
@@ -291,6 +337,11 @@ public final class DirectLinkBridge {
                         && info.groupOwnerAddress != null) {
                     Log.i(TAG, "joined " + ssid + " as a Wi-Fi Direct client after "
                             + (SystemClock.elapsedRealtime() - began) + " ms");
+                    synchronized (lock) {
+                        role = "client";
+                        clientSsid = ssid;
+                        clientUses = 1;
+                    }
                     return "ok\ngroup\n" + info.groupOwnerAddress.getHostAddress();
                 }
                 Thread.sleep(250);
@@ -300,15 +351,28 @@ public final class DirectLinkBridge {
             AwareBridge.yieldWifi(false);
             return "error\nThe Wi-Fi Direct group was not joined (out of range?).";
         } catch (SecurityException e) {
+            AwareBridge.yieldWifi(false);
             return "error\npermission";
         } catch (Exception e) {
             Log.w(TAG, "joinGroup", e);
+            AwareBridge.yieldWifi(false);
             return "error\n" + e;
         }
     }
 
-    /** Leaves a group {@link #joinGroup} joined. */
+    /** Leaves a group {@link #joinGroup} joined, once no transfer uses it;
+     *  never one this phone hosts. */
     public String leaveGroup() {
+        synchronized (lock) {
+            if (!"client".equals(role)) {
+                return "ok";
+            }
+            if (--clientUses > 0) {
+                return "ok";
+            }
+            role = null;
+            clientSsid = null;
+        }
         try {
             if (p2p != null) {
                 final WifiP2pManager.Channel ch = channel();
@@ -642,6 +706,11 @@ public final class DirectLinkBridge {
     private void dropAware() {
         WifiAwareSession old;
         synchronized (lock) {
+            // A data path served or joined runs on it: closing it would
+            // cut a transfer under way.
+            if (publishing != null || !served.isEmpty() || !subscriptions.isEmpty()) {
+                return;
+            }
             old = aware;
             aware = null;
         }

@@ -128,6 +128,25 @@ pub(crate) struct Route {
     /// To a browser: the token its invitation carries, and the wait for it
     /// (taken once a browser came: a browser cannot be reached again).
     browser: Option<BrowserWait>,
+    /// `known`, `pairing` and `direct` came from a hand-over (ADR-018): a
+    /// failure to reach the device that way forgets them, so the next
+    /// attempt asks again (the link it named may be gone).
+    handed_over: bool,
+    /// `browser` waits for a device this one offered to over Bluetooth
+    /// (`ConnectError::WillDial`): an offer that failed is tried again as
+    /// any failed attempt, not taken for a browser that never came.
+    offered: bool,
+}
+
+impl Route {
+    /// Forgets what a hand-over gave: its addresses, token and link (left).
+    fn forget_handover(&mut self) {
+        self.known.clear();
+        self.pairing = None;
+        self.direct = None;
+        self.joined = None;
+        self.handed_over = false;
+    }
 }
 
 type BrowserWait = ([u8; 16], Option<oneshot::Receiver<crate::browser::Arrived>>);
@@ -143,6 +162,8 @@ fn route_of(target: &Target) -> Result<Route, String> {
             direct: None,
             joined: None,
             browser: None,
+            handed_over: false,
+            offered: false,
         },
         Target::Invitation(text) => {
             let inv = Invitation::decode(text, unix_now()).map_err(|e| e.to_string())?;
@@ -164,6 +185,8 @@ fn route_of(target: &Target) -> Result<Route, String> {
             direct: None,
             joined: None,
             browser: None,
+            handed_over: false,
+            offered: false,
         },
         Target::Address { addr, peer_id } => Route {
             pinned: *peer_id,
@@ -174,6 +197,8 @@ fn route_of(target: &Target) -> Result<Route, String> {
             direct: None,
             joined: None,
             browser: None,
+            handed_over: false,
+            offered: false,
         },
         Target::Browser => Route {
             pinned: None,
@@ -184,6 +209,8 @@ fn route_of(target: &Target) -> Result<Route, String> {
             direct: None,
             joined: None,
             browser: Some((dexdrop_core::random_bytes::<16>(), None)),
+            handed_over: false,
+            offered: false,
         },
     })
 }
@@ -200,6 +227,8 @@ fn invitation_route(inv: Invitation) -> Route {
         direct: inv.direct,
         joined: None,
         browser: None,
+        handed_over: false,
+        offered: false,
     }
 }
 
@@ -248,6 +277,7 @@ async fn browser_arrives(
     route: &mut Route,
     control: &mut watch::Receiver<Control>,
 ) -> Result<Connected, ConnectError> {
+    let offered = route.offered;
     let Some((token, wait)) = route.browser.as_mut() else {
         return Err(ConnectError::Gone("no browser".into()));
     };
@@ -274,14 +304,24 @@ async fn browser_arrives(
                 internet: a.conn,
                 direct: a.direct,
             }),
+            // The offer did not reach the device (`Internal::BleOfferFailed`)
+            // or it never dialed in: asked again on the next attempt.
+            _ if offered => Err(ConnectError::Unreachable(
+                "The device did not take the offer over Bluetooth.".into(),
+            )),
             _ => Err(ConnectError::Gone(
                 "No one opened the invitation in time. Send again for a new one.".into(),
             )),
         },
         _ = cancelled => Err(ConnectError::Cancelled),
     };
-    ctx.browsers.forget(token);
+    let token = *token;
+    ctx.browsers.forget(&token);
     let _ = ctx.internal.send(Internal::Waiting { id, token: None });
+    if offered && ended.is_err() {
+        route.browser = None;
+        route.offered = false;
+    }
     ended
 }
 
@@ -298,6 +338,15 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
     let mut failures = 0u32;
     wait_to_be_dialed(ctx, job.id, &mut route);
     loop {
+        // Out of quick retries: the link joined for this is left (not held
+        // for the hour of slow retries), and what a hand-over gave is asked
+        // for again.
+        if failures > MAX_RETRIES {
+            route.joined = None;
+            if route.handed_over {
+                route.forget_handover();
+            }
+        }
         if *job.control.borrow_and_update() == Control::Pause {
             report(ctx, job.id, TransferState::Paused { by_peer: false });
             if wait_for_run(&mut job.control).await == Control::Cancel {
@@ -311,7 +360,13 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
         let connected = if route.browser.is_some() {
             browser_arrives(ctx, job.id, &mut route, &mut job.control).await
         } else {
-            connect(ctx, &mut route).await
+            // Cancel stops dialing, joining and asking over the radio at
+            // once (a join still under way is left when it ends); a pause
+            // is kept for the session (below).
+            tokio::select! {
+                connected = connect(ctx, &mut route) => connected,
+                _ = until_cancelled(&mut job.control) => Err(ConnectError::Cancelled),
+            }
         };
         let mut c = match connected {
             Ok(c) => c,
@@ -338,6 +393,7 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
                     token,
                 });
                 route.browser = Some((token, None));
+                route.offered = true;
                 wait_to_be_dialed(ctx, job.id, &mut route);
                 continue;
             }
@@ -367,6 +423,12 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
             return TransferState::Failed(
                 "The device that answered is not the one expected.".into(),
             );
+        }
+        // A device that took an offer is a device, not a browser: a later
+        // attempt reaches it as any (asking it again over the radio).
+        if route.offered {
+            route.browser = None;
+            route.offered = false;
         }
         // From now on, always talk to this exact device.
         route.pinned = Some(c.session.peer_id);
@@ -456,7 +518,11 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
         job.resume = true;
         failures = 0;
         report(ctx, job.id, TransferState::Transferring);
-        job.control.borrow_and_update();
+        // A pause asked for while connecting or waiting for the answer is
+        // kept: the session sees it at once and pauses as any pause does.
+        if *job.control.borrow_and_update() != Control::Run {
+            job.control.mark_changed();
+        }
         let internet = c.internet.clone();
         let ended = session::run_sender(
             c.stream,
@@ -582,6 +648,15 @@ async fn retry(
     }
 }
 
+/// Returns once the user cancels (or the transfer is dropped).
+async fn until_cancelled(control: &mut watch::Receiver<Control>) {
+    loop {
+        if *control.borrow() == Control::Cancel || control.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
 async fn wait_for_run(control: &mut watch::Receiver<Control>) -> Control {
     loop {
         if control.changed().await.is_err() {
@@ -595,6 +670,21 @@ async fn wait_for_run(control: &mut watch::Receiver<Control>) -> Control {
 }
 
 async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError> {
+    let result = connect_once(ctx, route).await;
+    // What a hand-over gave did not reach the device (its link stopped, its
+    // addresses changed): the next attempt asks it again.
+    if route.handed_over
+        && matches!(
+            result,
+            Err(ConnectError::Unreachable(_) | ConnectError::Gone(_))
+        )
+    {
+        route.forget_handover();
+    }
+    result
+}
+
+async fn connect_once(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError> {
     if let Some(code) = &route.code {
         // Devices that say they show a code first, then the others nearby:
         // the flag can be stale (Android reads a device's announcement once
@@ -602,9 +692,15 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
         // device that shows none refuses before any key work, so asking it
         // costs a handshake. Discovery that has found no one yet (the app
         // just opened) has a few seconds.
+        // Only those that say so while any does: each attempt counts against
+        // the code of the device asked (`MAX_CODE_FAILURES` per sender), so
+        // asking every device in a room where two people pair would use up
+        // the other's tries.
         let nearby = || {
             let mut peers: Vec<_> = lock(&ctx.peers).values().cloned().collect();
-            peers.sort_by_key(|p| !p.code_open);
+            if peers.iter().any(|p| p.code_open) {
+                peers.retain(|p| p.code_open);
+            }
             peers.truncate(CODE_CANDIDATES);
             peers
         };
@@ -645,25 +741,41 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
         });
     }
 
-    // A device in Bluetooth range and nowhere else this device knows of:
-    // it hands over an invitation (its addresses, a network it hosts for
-    // this, its internet address), which is dialed as a scanned one is.
+    // A device in Bluetooth range, reached nowhere else this device knows
+    // of: it hands over an invitation (its addresses, a network it hosts
+    // for this, its internet address), which is dialed as a scanned one is.
+    // A device listed on this network is dialed there first; one listed but
+    // not answering (gone from it, fading, or on a network that keeps
+    // devices apart) is asked over the radio before the internet.
+    let mut tried: Vec<SocketAddr> = Vec::new();
     if route.pairing.is_none() && route.direct.is_none() && route.known.is_empty() {
-        let lan = route
-            .pinned
-            .and_then(|id| lock(&ctx.peers).get(&id).map(|p| !p.addrs.is_empty()))
-            .unwrap_or(false);
         let can_aware = ctx.direct.as_ref().is_some_and(|d| d.can_aware());
         let in_range = route.pinned.and_then(|id| {
             lock(&ctx.ble_peers)
                 .get(&id)
                 .and_then(|p| p.handle(can_aware).map(str::to_owned))
         });
-        if !lan
-            && let (Some(handle), Some(radio)) = (in_range, ctx.radio.clone())
-            && let Some(key) = handover(ctx, radio, handle.clone(), route).await?
-        {
-            return Err(ConnectError::WillDial { handle, key });
+        if let (Some(handle), Some(radio)) = (in_range, ctx.radio.clone()) {
+            let lan: Vec<SocketAddr> = route
+                .pinned
+                .and_then(|id| lock(&ctx.peers).get(&id).map(|p| p.addrs.clone()))
+                .unwrap_or_default();
+            if !lan.is_empty() {
+                match connect_raced(ctx, lan.clone(), route.pinned, None).await {
+                    Ok(c) => return Ok(c),
+                    Err(err @ ConnectError::Rejected(_)) => return Err(err),
+                    Err(_) => tried = lan,
+                }
+            }
+            match handover(ctx, radio, handle.clone(), route).await {
+                Ok(Some(key)) => return Err(ConnectError::WillDial { handle, key }),
+                Ok(None) => route.handed_over = true,
+                Err(err @ (ConnectError::Rejected(_) | ConnectError::WrongPeer)) => {
+                    return Err(err);
+                }
+                // The radio did not answer: the internet is still a way.
+                Err(_) => {}
+            }
         }
     }
 
@@ -676,6 +788,8 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
             addrs.push(*addr);
         }
     }
+    // Not again what just failed.
+    addrs.retain(|a| !tried.contains(a));
     // The internet, when this device can and the other's internet address
     // is known (an invitation, or a device it exchanged files with before).
     let remote = route.remote.clone().or_else(|| {
@@ -793,6 +907,24 @@ async fn handover(
     let aware = ctx.direct.as_ref().is_some_and(|d| d.can_aware());
     let hosts = ctx.direct.as_ref().is_some_and(|d| d.can_host());
     let peer = route.pinned;
+    // Asking: a request from that device meanwhile is tie-broken. Marked
+    // before reading what this device hosts, so that a request handled in
+    // between is seen by one check or the other.
+    struct Asking<'a>(&'a Ctx, Option<PeerId>);
+    impl Drop for Asking<'_> {
+        fn drop(&mut self) {
+            if let Some(p) = self.1 {
+                lock(&self.0.asking).remove(&p);
+            }
+        }
+    }
+    if let Some(p) = peer {
+        lock(&ctx.asking).insert(p);
+    }
+    let _asking = Asking(ctx, peer);
+    // Already hosting a group for that device's own handover: it joins
+    // that one (ADR-020).
+    let hosting = hosts && peer.is_some_and(|p| lock(&ctx.hosting_for).contains(&p));
     // The fresh key's secret stays on the thread that waits for the answer
     // it opens.
     let text = tokio::task::spawn_blocking(move || {
@@ -803,6 +935,7 @@ async fn handover(
             need_direct,
             aware,
             hosts,
+            hosting,
             key,
         };
         let answer = radio.exchange(&handle, &request.encode())?;
@@ -826,6 +959,13 @@ async fn handover(
         return Err(ConnectError::WrongPeer);
     }
     let fresh = invitation_route(inv);
+    if let (Some(p), Some(hint)) = (peer, &fresh.direct)
+        && hint.band != dexdrop_core::invitation::Band::Aware
+    {
+        let mut joining = lock(&ctx.joining);
+        joining.retain(|_, at| at.elapsed() < crate::engine::JOINING_FOR);
+        joining.insert(p, std::time::Instant::now());
+    }
     if need_direct && fresh.direct.is_none() {
         ctx.direct_failed("the device answered over the radio without a network of its own");
     }
@@ -951,12 +1091,30 @@ async fn connect_raced(
                 return Ok(c);
             }
             Err(err @ ConnectError::Rejected(_)) => return Err(err),
+            // Another device at an address any phone's link may have (a
+            // Wi-Fi Direct group's 192.168.49.x, a link-local address): it
+            // says nothing of the device asked for, which may be back
+            // elsewhere, so the transfer tries again rather than failing.
+            Err(ConnectError::WrongPeer) if shared_address(addr.ip()) => {
+                last = ConnectError::Unreachable(
+                    "Another device answered at its link's address.".into(),
+                );
+            }
             // Another device answered at this address (a stale or spoofed
             // announcement): the expected one may be at the next address.
             Err(err) => last = err,
         }
     }
     Err(last)
+}
+
+/// An address many devices may have in turn: a link-local one, or one in
+/// the network Android gives every Wi-Fi Direct group (192.168.49.0/24).
+fn shared_address(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_link_local() || (v4.octets()[0..3] == [192, 168, 49]),
+        std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+    }
 }
 
 /// Puts the addresses most likely to answer first: those on one of this
@@ -1149,10 +1307,20 @@ mod racing {
         time::{Duration, Instant},
     };
 
-    use super::{order, race_tcp};
+    use super::{order, race_tcp, shared_address};
 
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn links_addresses_are_shared_by_devices_in_turn() {
+        for ip in ["192.168.49.1", "169.254.3.4", "fe80::1"] {
+            assert!(shared_address(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["192.168.1.20", "10.0.0.2", "2001:db8::1"] {
+            assert!(!shared_address(ip.parse().unwrap()), "{ip}");
+        }
     }
 
     #[test]

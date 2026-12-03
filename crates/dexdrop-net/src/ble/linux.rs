@@ -680,6 +680,7 @@ mod tests {
             need_direct: true,
             aware: false,
             hosts: false,
+            hosting: false,
             key,
         }
         .encode();

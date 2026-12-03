@@ -6,7 +6,7 @@
 //! sent, so the UI sees at most ~4 updates per second per transfer (PRD 7.4).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -81,6 +81,16 @@ pub struct EngineConfig {
     /// How long invitations and codes stay open, in seconds (tests shorten
     /// it to see Receive's renewed).
     pub invitation_ttl: u64,
+    /// How long a handover or an offer waits for the direct link to start
+    /// before it is answered without it (addresses and the internet): the
+    /// asker waits 75 s for its answer, so the default 60 s leaves the
+    /// housekeeping tick (5 s) and the radio time (ADR-020).
+    pub hosting_budget: Duration,
+    /// Devices taken as found on the network when the engine starts, as
+    /// discovery would list them (tests: a device listed and not
+    /// answering there).
+    #[doc(hidden)]
+    pub listed: Vec<crate::discovery::Discovered>,
 }
 
 impl EngineConfig {
@@ -106,6 +116,8 @@ impl EngineConfig {
             direct_link: None,
             radio: None,
             invitation_ttl: DEFAULT_TTL_SECS,
+            hosting_budget: Duration::from_secs(60),
+            listed: Vec::new(),
         }
     }
 }
@@ -272,6 +284,9 @@ pub async fn spawn(
         direct: config.direct_link.clone(),
         radio: config.radio.clone(),
         ble_peers: Mutex::new(HashMap::new()),
+        asking: Mutex::new(HashSet::new()),
+        hosting_for: Mutex::new(HashSet::new()),
+        joining: Mutex::new(HashMap::new()),
         hosted: Mutex::new(None),
         direct_failure: Mutex::new(None),
         browsers: Default::default(),
@@ -573,7 +588,23 @@ pub(crate) struct Ctx {
     /// Devices in Bluetooth range, by peer ID: their cards and how to
     /// reach them.
     pub ble_peers: Mutex<HashMap<PeerId, crate::ble::InRange>>,
+    /// Devices this one is asking over Bluetooth right now (a handover
+    /// waiting for its answer): one that asks back meanwhile is tie-broken
+    /// (ADR-020).
+    pub asking: Mutex<HashSet<PeerId>>,
+    /// Devices whose handover this one hosts a Wi-Fi Direct group for:
+    /// asking one of them, it says so, and is offered to there rather than
+    /// asked to host a second group. Cleared when the group stops.
+    pub hosting_for: Mutex<HashSet<PeerId>>,
+    /// Devices that handed this one a Wi-Fi Direct group they host, and
+    /// when: asked by one of them meanwhile, this device joins that group
+    /// rather than host a second ([`JOINING_FOR`]).
+    pub joining: Mutex<HashMap<PeerId, Instant>>,
 }
+
+/// How long a group handed over is taken to be up for its host's own
+/// requests: a stale one costs only an offer where a handover would do.
+pub(crate) const JOINING_FOR: Duration = Duration::from_secs(120);
 
 impl Ctx {
     pub fn device_name(&self) -> String {
@@ -715,6 +746,8 @@ struct PendingOffer {
     key: [u8; 32],
     token: [u8; 16],
     expires: u64,
+    /// When it came: past the hosting budget it goes without the link.
+    since: Instant,
 }
 
 /// How long a device that asked to be hosted for waits for the offer.
@@ -878,7 +911,7 @@ struct Actor {
     seeking: Arc<std::sync::atomic::AtomicBool>,
     /// Handover requests waiting for the direct link this device starts
     /// for them.
-    pending_handovers: Vec<(u64, crate::ble::Request)>,
+    pending_handovers: Vec<(u64, crate::ble::Request, Instant)>,
     /// Invitations to write over Bluetooth once hosting is up.
     ble_offers: Vec<PendingOffer>,
     /// Sends waiting for a device that asked over Bluetooth: no browser
@@ -1193,6 +1226,9 @@ impl Actor {
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut slow_tick = tokio::time::interval(Duration::from_secs(5));
+        for found in std::mem::take(&mut self.config.listed) {
+            self.discovery_event(DiscoveryEvent::Found(found));
+        }
         loop {
             tokio::select! {
                 command = commands.recv() => match command {
@@ -2003,9 +2039,11 @@ impl Actor {
                             card: card.clone(),
                         });
                     entry.card = card;
-                    if !entry.handles.contains(&handle) {
-                        entry.handles.push(handle);
-                    }
+                    // The newest last: a device seen again under a new
+                    // handle (an Aware subscription made anew) is reached
+                    // by it, not the old one (`InRange::handle`).
+                    entry.handles.retain(|h| *h != handle);
+                    entry.handles.push(handle);
                     changed = true;
                 }
                 RadioEvent::Lost { handle } => {
@@ -2096,8 +2134,22 @@ impl Actor {
         // requester can host: it is asked to, and to write its invitation
         // back sealed to a fresh key; this device then takes the files.
         let can_join = self.ctx.direct.as_ref().is_some_and(|d| d.can_join());
+        // Two phones asking each other at once would each host a Wi-Fi
+        // Direct group, and a phone has one: the one already hosting for
+        // the other (it says so, or handed it its group), else the lower
+        // peer ID, hosts; the other joins it and has its files offered
+        // there, as a device that cannot host does (ADR-020).
+        let joining = lock(&self.ctx.joining)
+            .get(&request.from)
+            .is_some_and(|at| at.elapsed() < JOINING_FOR);
+        let crossing = request.hosts
+            && !aware
+            && (request.hosting
+                || joining
+                || (lock(&self.ctx.asking).contains(&request.from)
+                    && self.ctx.identity.peer_id() > request.from));
         if request.hosts
-            && !can_host
+            && (!can_host || crossing)
             && !aware
             && can_join
             && let Some((secret, key)) = crate::ble::fresh_key()
@@ -2109,9 +2161,31 @@ impl Actor {
             self.answer_handover(id, &request, Ok(crate::ble::host_for_me(&key)));
             return;
         }
+        // A device without Wi-Fi Aware while this one hosts an Aware link
+        // (no Wi-Fi Direct group beside it): a group in its place when
+        // nothing uses the Aware link, else answered without a link.
+        let aware_up = lock(&self.ctx.hosted)
+            .as_ref()
+            .is_some_and(|h| h.band == dexdrop_core::invitation::Band::Aware);
+        if request.need_direct && !aware && can_host && aware_up {
+            if self.link_in_use() {
+                self.ctx.direct_failed(
+                    "a device without Wi-Fi Aware asked while an Aware link was in use",
+                );
+                let answer = self.handover_invitation(false);
+                self.answer_handover(id, &request, answer);
+                return;
+            }
+            lock(&self.ctx.hosted).take();
+            self.link_owner = None;
+            self.stop_link();
+        }
+        if request.need_direct && !aware && can_host {
+            lock(&self.ctx.hosting_for).insert(request.from);
+        }
         if request.need_direct && (can_host || aware) && lock(&self.ctx.hosted).is_none() {
             let starting = self.direct_state == DirectState::Starting;
-            self.pending_handovers.push((id, request));
+            self.pending_handovers.push((id, request, Instant::now()));
             self.handover_hosted = Some(Instant::now());
             if !starting {
                 self.start_hosting(aware, LinkOwner::Handover);
@@ -2194,6 +2268,10 @@ impl Actor {
     /// internet address, sealed to the device's key) over Bluetooth.
     fn send_offers(&mut self) {
         let offers = std::mem::take(&mut self.ble_offers);
+        self.send_these_offers(offers);
+    }
+
+    fn send_these_offers(&mut self, offers: Vec<PendingOffer>) {
         let Some(radio) = self.ctx.radio.clone() else {
             return;
         };
@@ -2204,6 +2282,7 @@ impl Actor {
                 need_direct: false,
                 aware: false,
                 hosts: false,
+                hosting: false,
                 key: o.key,
             };
             let sealed = crate::ble::seal_answer(&self.ctx.identity, &request, &Ok(text));
@@ -2379,7 +2458,7 @@ impl Actor {
         self.direct_hosted_inner(result);
         // Handovers that waited for the network: answered with it, or
         // without it when it could not start (the internet may still do).
-        for (id, request) in std::mem::take(&mut self.pending_handovers) {
+        for (id, request, _) in std::mem::take(&mut self.pending_handovers) {
             let answer = self.handover_invitation(request.aware);
             self.answer_handover(id, &request, answer);
         }
@@ -2428,6 +2507,7 @@ impl Actor {
                     DirectState::Off
                 };
                 self.link_owner = None;
+                lock(&self.ctx.hosting_for).clear();
             }
         }
         self.emit_status();
@@ -2490,6 +2570,7 @@ impl Actor {
 
     /// Stops the platform's network off the engine's thread, then says so.
     fn stop_link(&mut self) {
+        lock(&self.ctx.hosting_for).clear();
         let Some(link) = self.ctx.direct.clone() else {
             return;
         };
@@ -2673,6 +2754,7 @@ impl Actor {
                     key,
                     token,
                     expires: unix_now() + DEFAULT_TTL_SECS,
+                    since: Instant::now(),
                 };
                 self.ble_offer(offer, id);
             }
@@ -3114,6 +3196,28 @@ impl Actor {
     }
 
     fn housekeeping(&mut self) {
+        // A direct link still starting past the hosting budget: what waits
+        // for it is answered without it, in time for the asker (which
+        // would otherwise give up with nothing). The link may still come up
+        // and serve the asker's next try.
+        let budget = self.config.hosting_budget;
+        let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_handovers)
+            .into_iter()
+            .partition(|(_, _, at)| at.elapsed() >= budget);
+        self.pending_handovers = waiting;
+        let (late_offers, offers): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ble_offers)
+            .into_iter()
+            .partition(|o| o.since.elapsed() >= budget);
+        self.ble_offers = offers;
+        if !late.is_empty() || !late_offers.is_empty() {
+            self.ctx
+                .direct_failed("the direct link did not start in time; answered without it");
+        }
+        for (id, request, _) in late {
+            let answer = self.handover_invitation(request.aware);
+            self.answer_handover(id, &request, answer);
+        }
+        self.send_these_offers(late_offers);
         // A direct link a handover started, unused for a while: stopped
         // (a transfer over it keeps it until it ends).
         if self

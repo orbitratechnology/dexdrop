@@ -198,6 +198,8 @@ pub struct Loopback {
     /// When set, hosting over Wi-Fi Aware fails with this reason (as when
     /// a phone's Aware will not publish).
     pub refuse_aware: Mutex<Option<String>>,
+    /// Hosting takes this long (as a phone waiting on its Wi-Fi panel).
+    pub host_delay: Mutex<Option<std::time::Duration>>,
 }
 
 impl DirectLink for Loopback {
@@ -217,6 +219,10 @@ impl DirectLink for Loopback {
             .clone()
         {
             return Err(why);
+        }
+        let delay = *self.host_delay.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(delay) = delay {
+            std::thread::sleep(delay);
         }
         self.hosts.fetch_add(1, Ordering::SeqCst);
         let (ssid, passphrase) = new_credentials();

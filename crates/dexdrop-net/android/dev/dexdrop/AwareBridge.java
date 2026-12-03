@@ -92,6 +92,10 @@ public final class AwareBridge {
     // Requests received (the publishing side), by request id.
     private final Map<Long, PeerHandle> askers = new HashMap<>();
     private final Map<Long, Integer> askerExchange = new HashMap<>();
+    /** The session each request came in on: its answer goes back on it
+     *  (a handle means nothing to another session). */
+    private final Map<Long, android.net.wifi.aware.DiscoverySession> askerSession =
+            new HashMap<>();
     private long nextRequest = 1;
     // Answers awaited (the subscribing side), by exchange id.
     private final Map<Integer, BlockingQueue<byte[]>> awaiting = new HashMap<>();
@@ -121,9 +125,30 @@ public final class AwareBridge {
         }
         Log.i(TAG, yield ? "stopping for Wi-Fi Direct" : "Wi-Fi Direct is done");
         if (yield) {
+            // Requests still to be answered keep the session that answers
+            // them a moment (at most 5 s): closing it would leave those
+            // devices waiting out their whole handover.
+            bridge.awaitAnswers(5_000);
             bridge.stopSessions();
         }
         bridge.events.offer(yield ? "off" : "on");
+    }
+
+    /** Waits up to {@code ms} for the requests received to be answered. */
+    private void awaitAnswers(long ms) {
+        long until = SystemClock.elapsedRealtime() + ms;
+        while (SystemClock.elapsedRealtime() < until) {
+            synchronized (lock) {
+                if (askers.isEmpty()) {
+                    return;
+                }
+            }
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
     }
 
     /** {@code context}: the application's, which NSH gives the Rust side. */
@@ -276,7 +301,9 @@ public final class AwareBridge {
                         }
                     }
                 }
-                renew = session != null && now - renewedAt > RENEW_MS;
+                // Not while an exchange waits for its answer on the
+                // subscription: closing it would lose the answer.
+                renew = session != null && now - renewedAt > RENEW_MS && awaiting.isEmpty();
             }
         }
         if (renew) {
@@ -323,10 +350,12 @@ public final class AwareBridge {
             builder.setRangingEnabled(true);
         }
         final CountDownLatch done = new CountDownLatch(1);
+        final PublishDiscoverySession[] mine = {null};
         s.publish(builder.build(), new DiscoverySessionCallback() {
             @Override public void onPublishStarted(PublishDiscoverySession p) {
                 synchronized (lock) {
                     publishing = p;
+                    mine[0] = p;
                 }
                 done.countDown();
             }
@@ -336,7 +365,7 @@ public final class AwareBridge {
             }
 
             @Override public void onMessageReceived(PeerHandle peer, byte[] message) {
-                received(peer, message, true);
+                received(peer, message, mine[0]);
             }
 
             @Override public void onMessageSendSucceeded(int id) {
@@ -380,7 +409,7 @@ public final class AwareBridge {
             }
 
             @Override public void onMessageReceived(PeerHandle peer, byte[] message) {
-                received(peer, message, false);
+                received(peer, message, null);
             }
 
             @Override public void onMessageSendSucceeded(int id) {
@@ -498,19 +527,21 @@ public final class AwareBridge {
     public String respond(String id, String answerHex) {
         PeerHandle peer;
         Integer exchange;
-        PublishDiscoverySession pub;
+        android.net.wifi.aware.DiscoverySession on;
         synchronized (lock) {
             long key = Long.parseLong(id);
             peer = askers.remove(key);
             exchange = askerExchange.remove(key);
-            pub = publishing;
+            on = askerSession.remove(key);
         }
-        if (peer == null || exchange == null || pub == null) {
+        if (peer == null || exchange == null || on == null) {
             return "";
         }
         try {
-            send(pub, peer, (byte) 'A', exchange, unhex(answerHex));
-        } catch (InterruptedException e) {
+            send(on, peer, (byte) 'A', exchange, unhex(answerHex));
+        } catch (InterruptedException | RuntimeException e) {
+            // The session closed meanwhile (Wi-Fi off, given to Wi-Fi
+            // Direct): the device's handover goes another way.
             Log.w(TAG, "respond: " + e);
         }
         return "";
@@ -575,7 +606,9 @@ public final class AwareBridge {
     /** A frame arrived: once its message is whole, a request goes to the
      *  Rust side ({@code published}: on the publishing session, which
      *  answers it), an answer to the exchange waiting for it. */
-    private void received(PeerHandle peer, byte[] frame, boolean published) {
+    private void received(PeerHandle peer, byte[] frame,
+            android.net.wifi.aware.DiscoverySession publishedOn) {
+        boolean published = publishedOn != null;
         if (frame == null || frame.length < HEADER) {
             return;
         }
@@ -618,6 +651,7 @@ public final class AwareBridge {
                 id = nextRequest++;
                 askers.put(id, peer);
                 askerExchange.put(id, exchange);
+                askerSession.put(id, publishedOn);
             }
             events.offer("req" + SEP + id + SEP + handleOf(peer) + SEP + hex(whole));
         } else if (kind == 'A' && !published) {
