@@ -1018,17 +1018,7 @@ impl Radio for Loopback {
     }
 
     fn exchange(&self, handle: &str, request: &[u8]) -> Result<Vec<u8>, String> {
-        if request.starts_with(OFFER)
-            && self
-                .0
-                .lose_offers
-                .fetch_update(
-                    std::sync::atomic::Ordering::SeqCst,
-                    std::sync::atomic::Ordering::SeqCst,
-                    |n| n.checked_sub(1),
-                )
-                .is_ok()
-        {
+        if request.starts_with(OFFER) && take_one(&self.0.lose_offers) {
             return Err("The device went out of range.".into());
         }
         let target = self
@@ -1061,6 +1051,20 @@ impl Radio for Loopback {
             _ => Err("The device did not answer over Bluetooth.".into()),
         }
     }
+}
+
+/// Takes one from `count` if any is left (a compare-and-swap loop, which
+/// every toolchain has under the same name).
+fn take_one(count: &std::sync::atomic::AtomicUsize) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut now = count.load(SeqCst);
+    while now > 0 {
+        match count.compare_exchange(now, now - 1, SeqCst, SeqCst) {
+            Ok(_) => return true,
+            Err(seen) => now = seen,
+        }
+    }
+    false
 }
 
 #[cfg(test)]
