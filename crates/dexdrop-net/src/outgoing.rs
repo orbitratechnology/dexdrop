@@ -706,7 +706,20 @@ async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError
         let last = match connect_direct(ctx, route, &hint).await {
             Ok(c) => return Ok(c),
             Err(err @ ConnectError::Rejected(_)) => return Err(err),
-            Err(err) => err,
+            Err(err) => {
+                let band = if hint.band == dexdrop_core::invitation::Band::Aware {
+                    "Wi-Fi Aware"
+                } else {
+                    "Wi-Fi Direct"
+                };
+                let why = match &err {
+                    ConnectError::Unreachable(why) | ConnectError::Gone(why) => why.clone(),
+                    ConnectError::WrongPeer => "another device answered".into(),
+                    _ => "it stopped".into(),
+                };
+                ctx.direct_failed(format!("{band}: {why}"));
+                err
+            }
         };
         return match internet {
             Some((endpoint, key, relay)) => pick(
@@ -813,6 +826,9 @@ async fn handover(
         return Err(ConnectError::WrongPeer);
     }
     let fresh = invitation_route(inv);
+    if need_direct && fresh.direct.is_none() {
+        ctx.direct_failed("the device answered over the radio without a network of its own");
+    }
     route.known = fresh.known;
     route.pairing = fresh.pairing;
     route.direct = fresh.direct;

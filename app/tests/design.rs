@@ -240,6 +240,22 @@ fn android_tabs_are_the_systems() {
         .unwrap();
 }
 
+/// Android's bar sits in a view of its own size, the last of the phone's
+/// layout, so NSH's runtime gives it the touches on the tabs rather than to
+/// the pages under it (a tab pressed on a phone did nothing): the window's
+/// width, its bottom edge, the bar's 80 dp above the system's navigation.
+#[test]
+fn android_tab_bar_takes_its_touches() {
+    let (mut app, _dir) = start(as_android);
+    let (x, y, w, h) = frame(&mut app, "id:native-tab-bar");
+    assert_eq!((x, w), (0.0, 360.0), "not the window's width");
+    assert!(h >= 80.0, "{h} pt tall: shorter than the bar");
+    assert_eq!(y + h, 760.0, "not at the bottom edge");
+    // Pages still reach under it, their buttons clear of it.
+    let send = frame(&mut app, "id:send");
+    assert!(send.1 + send.3 <= y, "Send is under the tab bar");
+}
+
 /// Home on a phone: "Nearby" takes its row (a word measured narrower than
 /// the system font draws it showed as "Nearb"), the status is a pill as
 /// wide as its words, centered, its words ending in a thin space so a

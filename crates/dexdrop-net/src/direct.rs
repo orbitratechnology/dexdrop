@@ -189,6 +189,9 @@ pub struct Loopback {
     /// It can do Wi-Fi Aware too; `aware_hosts` counts those hosted.
     pub aware: std::sync::atomic::AtomicBool,
     pub aware_hosts: AtomicUsize,
+    /// When set, hosting over Wi-Fi Aware fails with this reason (as when
+    /// a phone's Aware will not publish).
+    pub refuse_aware: Mutex<Option<String>>,
 }
 
 impl DirectLink for Loopback {
@@ -231,6 +234,14 @@ impl DirectLink for Loopback {
     fn host_aware(&self) -> Result<Hosted, String> {
         if !self.can_aware() {
             return Err("This device has no Wi-Fi Aware.".into());
+        }
+        if let Some(why) = self
+            .refuse_aware
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Err(why);
         }
         self.aware_hosts.fetch_add(1, Ordering::SeqCst);
         let (ssid, passphrase) = new_aware_credentials();

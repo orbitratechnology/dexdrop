@@ -398,28 +398,37 @@ public final class DirectLinkBridge {
                 return "error\npermission";
             }
             stopAware();
-            WifiAwareSession session = attach();
-            if (session == null) {
-                return "error\nWi-Fi Aware is not available now.";
-            }
             final PublishDiscoverySession[] got = {null};
-            final CountDownLatch done = new CountDownLatch(1);
-            PublishConfig config = new PublishConfig.Builder().setServiceName(service).build();
-            session.publish(config, new DiscoverySessionCallback() {
-                @Override public void onPublishStarted(PublishDiscoverySession started) {
-                    got[0] = started;
-                    done.countDown();
+            // Twice: a session kept from before Wi-Fi went off and on is
+            // dead (Android before 14 does not say so) and publishes
+            // nothing; a fresh one does.
+            for (int attempt = 0; attempt < 2 && got[0] == null; attempt++) {
+                if (attempt > 0) {
+                    dropAware();
                 }
+                WifiAwareSession session = attach();
+                if (session == null) {
+                    return "error\nWi-Fi Aware is not available now.";
+                }
+                final CountDownLatch done = new CountDownLatch(1);
+                PublishConfig config = new PublishConfig.Builder().setServiceName(service).build();
+                session.publish(config, new DiscoverySessionCallback() {
+                    @Override public void onPublishStarted(PublishDiscoverySession started) {
+                        got[0] = started;
+                        done.countDown();
+                    }
 
-                @Override public void onSessionConfigFailed() {
-                    done.countDown();
-                }
+                    @Override public void onSessionConfigFailed() {
+                        done.countDown();
+                    }
 
-                @Override public void onMessageReceived(PeerHandle peer, byte[] message) {
-                    serve(got[0], peer, passphrase);
-                }
-            }, main);
-            if (!done.await(10, TimeUnit.SECONDS) || got[0] == null) {
+                    @Override public void onMessageReceived(PeerHandle peer, byte[] message) {
+                        serve(got[0], peer, passphrase);
+                    }
+                }, main);
+                done.await(10, TimeUnit.SECONDS);
+            }
+            if (got[0] == null) {
                 return "error\nWi-Fi Aware did not publish.";
             }
             synchronized (lock) {
@@ -499,30 +508,49 @@ public final class DirectLinkBridge {
             if (!permitted()) {
                 return "error\npermission";
             }
-            WifiAwareSession session = attach();
-            if (session == null) {
-                return "error\nWi-Fi Aware is not available now.";
-            }
             final SubscribeDiscoverySession[] sub = {null};
             final PeerHandle[] peer = {null};
-            final CountDownLatch found = new CountDownLatch(1);
-            SubscribeConfig config = new SubscribeConfig.Builder().setServiceName(service).build();
-            session.subscribe(config, new DiscoverySessionCallback() {
-                @Override public void onSubscribeStarted(SubscribeDiscoverySession started) {
-                    sub[0] = started;
+            // Twice, as hostAware: a dead session kept from before Wi-Fi
+            // went off and on fails at once, and a fresh one is tried.
+            for (int attempt = 0; attempt < 2 && peer[0] == null; attempt++) {
+                if (attempt > 0) {
+                    dropAware();
                 }
+                WifiAwareSession session = attach();
+                if (session == null) {
+                    return "error\nWi-Fi Aware is not available now.";
+                }
+                final boolean[] failed = {false};
+                final CountDownLatch found = new CountDownLatch(1);
+                SubscribeConfig config = new SubscribeConfig.Builder().setServiceName(service).build();
+                session.subscribe(config, new DiscoverySessionCallback() {
+                    @Override public void onSubscribeStarted(SubscribeDiscoverySession started) {
+                        sub[0] = started;
+                    }
 
-                @Override public void onServiceDiscovered(
-                        PeerHandle handle, byte[] info, List<byte[]> filter) {
-                    peer[0] = handle;
-                    found.countDown();
-                }
+                    @Override public void onServiceDiscovered(
+                            PeerHandle handle, byte[] info, List<byte[]> filter) {
+                        peer[0] = handle;
+                        found.countDown();
+                    }
 
-                @Override public void onSessionConfigFailed() {
-                    found.countDown();
+                    @Override public void onSessionConfigFailed() {
+                        failed[0] = true;
+                        found.countDown();
+                    }
+                }, main);
+                found.await(20, TimeUnit.SECONDS);
+                boolean started = sub[0] != null;
+                if (peer[0] == null && started) {
+                    sub[0].close();
+                    sub[0] = null;
                 }
-            }, main);
-            if (!found.await(20, TimeUnit.SECONDS) || peer[0] == null || sub[0] == null) {
+                // Searched for its whole time on a live session: not found.
+                if (peer[0] == null && started && !failed[0]) {
+                    break;
+                }
+            }
+            if (peer[0] == null || sub[0] == null) {
                 if (sub[0] != null) {
                     sub[0].close();
                 }
@@ -598,6 +626,22 @@ public final class DirectLinkBridge {
             }
             Log.w(TAG, "joinAware", e);
             return "error\n" + e;
+        }
+    }
+
+    /** Forgets the kept Wi-Fi Aware session (dead, or about to be). */
+    private void dropAware() {
+        WifiAwareSession old;
+        synchronized (lock) {
+            old = aware;
+            aware = null;
+        }
+        if (old != null) {
+            try {
+                old.close();
+            } catch (Exception ignored) {
+                // Already gone.
+            }
         }
     }
 

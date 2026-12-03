@@ -140,15 +140,31 @@ pub fn tab_untracked() -> Tab {
     global::<CurrentTab>().get_untracked().0
 }
 
-/// Shows `tab`. Choosing the tab already shown goes back to its root, as
-/// the platforms' tab bars do, and rebuilds nothing else.
+/// Shows `tab`. Choosing the tab already shown does what the system's tab
+/// bars do (UIKit's `UITabBarController`, Material's reselection): back to
+/// its root from a page above it, and at the root, scrolled to its top.
+/// It rebuilds nothing else.
 pub fn set_tab(tab: Tab) {
     let current = global::<CurrentTab>();
-    if current.get_untracked().0 == tab {
-        truncate(tab, 1);
-    } else {
+    if current.get_untracked().0 != tab {
         current.set(CurrentTab(tab));
+    } else if global::<Stacks>().with_untracked(|s| s.0[tab.index()].len()) > 1 {
+        truncate(tab, 1);
+    } else if let Some(scroll) = ROOT_SCROLLS.with_borrow(|r| r[tab.index()]) {
+        scroll.scroll_to(nsh_core::geometry::point(px(0.0), px(0.0)), true);
     }
+}
+
+thread_local! {
+    /// Each tab's root page's scroll view (`pages::body`), which pressing
+    /// the tab again scrolls to its top.
+    static ROOT_SCROLLS: std::cell::RefCell<[Option<ElementRef>; 3]> =
+        const { std::cell::RefCell::new([None; 3]) };
+}
+
+/// `scroll` is `tab`'s root page's scroll view.
+pub fn set_root_scroll(tab: Tab, scroll: ElementRef) {
+    ROOT_SCROLLS.with_borrow_mut(|r| r[tab.index()] = Some(scroll));
 }
 
 /// A page of a tab's navigation stack.

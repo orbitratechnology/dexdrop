@@ -269,6 +269,7 @@ pub async fn spawn(
         radio: config.radio.clone(),
         ble_peers: Mutex::new(HashMap::new()),
         hosted: Mutex::new(None),
+        direct_failure: Mutex::new(None),
         browsers: Default::default(),
     });
 
@@ -409,6 +410,7 @@ pub async fn spawn(
         bluetooth_waits: std::collections::HashSet::new(),
         awaiting_offers: HashMap::new(),
         handover_hosted: None,
+        hosting_aware: false,
     };
     if actor.ctx.direct.as_ref().is_some_and(|d| d.can_host()) {
         actor.direct_state = DirectState::Off;
@@ -551,6 +553,11 @@ pub(crate) struct Ctx {
     pub direct: Option<Arc<dyn crate::direct::DirectLink>>,
     /// The network this device hosts now, if any.
     pub hosted: Mutex<Option<crate::direct::Hosted>>,
+    /// Why the direct link was last not used (hosting, joining or reaching
+    /// it failed, or the device answered without one) and when, Unix
+    /// seconds: the diagnostics say it, as a transfer that went over the
+    /// internet instead does not.
+    pub direct_failure: Mutex<Option<(u64, String)>>,
     /// Transfers waiting for a browser to open their invitation.
     pub browsers: crate::browser::Waiting,
     /// The platform's Bluetooth, if it has one.
@@ -567,6 +574,13 @@ impl Ctx {
 
     pub(crate) fn avatar(&self) -> Option<String> {
         lock(&self.settings).avatar.clone()
+    }
+
+    /// Notes why the direct link was not used (the diagnostics say it).
+    pub(crate) fn direct_failed(&self, why: impl Into<String>) {
+        let why = why.into();
+        tracing::info!("direct link: {why}");
+        *lock(&self.direct_failure) = Some((unix_now(), why));
     }
 }
 
@@ -855,6 +869,9 @@ struct Actor {
     awaiting_offers: HashMap<PeerId, (ring::agreement::EphemeralPrivateKey, [u8; 32], Instant)>,
     /// When a handover last started the direct link: stopped once idle.
     handover_hosted: Option<Instant>,
+    /// The network starting is a Wi-Fi Aware service (not a Wi-Fi Direct
+    /// group).
+    hosting_aware: bool,
 }
 
 /// How long a device discovery lost stays listed, unless it is seen again.
@@ -2240,6 +2257,7 @@ impl Actor {
             _ => {}
         }
         self.direct_state = DirectState::Starting;
+        self.hosting_aware = aware;
         self.emit_status();
         let internal = self.ctx.internal.clone();
         tokio::task::spawn_blocking(move || {
@@ -2253,6 +2271,28 @@ impl Actor {
     }
 
     fn direct_hosted(&mut self, result: Result<crate::direct::Hosted, String>) {
+        if let Err(why) = &result {
+            let what = if self.hosting_aware {
+                "Wi-Fi Aware"
+            } else {
+                "Wi-Fi Direct"
+            };
+            self.ctx
+                .direct_failed(format!("hosting over {what} failed: {why}"));
+            // Wi-Fi Aware could not host for a handover: a Wi-Fi Direct
+            // group still keeps the files off the internet.
+            let can_host = self.ctx.direct.as_ref().is_some_and(|d| d.can_host());
+            if self.hosting_aware
+                && can_host
+                && !self.direct_stop
+                && self.direct_state == DirectState::Starting
+                && !self.pending_handovers.is_empty()
+            {
+                self.direct_state = DirectState::Failed(why.clone());
+                self.start_hosting(false);
+                return;
+            }
+        }
         self.direct_hosted_inner(result);
         // Handovers that waited for the network: answered with it, or
         // without it when it could not start (the internet may still do).
@@ -3285,9 +3325,18 @@ impl Actor {
                     Outcome::Cancelled => "cancelled",
                     Outcome::Failed(_) => "failed",
                 };
+                // How it went: a send to a device in radio range that went
+                // over the internet says so here (ADR-019).
+                let route = match e.route {
+                    None => "unknown",
+                    Some(Route::Nearby) => "network",
+                    Some(Route::PeerToPeer) => "direct_link",
+                    Some(Route::Direct) => "internet",
+                    Some(Route::Relayed) => "internet_relayed",
+                };
                 format!(
-                    "{{\"direction\":\"{:?}\",\"peer_platform\":\"{}\",\"files\":{},\"bytes\":{},\"outcome\":\"{}\"}}",
-                    e.direction, e.peer_platform, e.files, e.bytes, outcome
+                    "{{\"direction\":\"{:?}\",\"peer_platform\":\"{}\",\"files\":{},\"bytes\":{},\"outcome\":\"{}\",\"route\":\"{}\"}}",
+                    e.direction, e.peer_platform, e.files, e.bytes, outcome, route
                 )
             })
             .collect();
@@ -3297,7 +3346,7 @@ impl Actor {
             DiscoveryStatus::Unavailable(_) => "unavailable",
         };
         format!(
-            "{{\n  \"app_version\": \"{}\",\n  \"protocol\": {},\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"platform\": \"{}\",\n  \"transport\": \"tcp+tls1.3\",\n  \"identity_key\": \"{}\",\n  \"discovery\": \"{}\",\n  \"interfaces\": {},\n  \"nearby_devices\": {},\n  \"transfers_by_state\": {:?},\n  \"recent\": [{}]\n}}\n",
+            "{{\n  \"app_version\": \"{}\",\n  \"protocol\": {},\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"platform\": \"{}\",\n  \"transport\": \"tcp+tls1.3\",\n  \"identity_key\": \"{}\",\n  \"discovery\": \"{}\",\n  \"interfaces\": {},\n  \"nearby_devices\": {},\n  \"transfers_by_state\": {:?},\n  \"recent\": [{}],\n  \"direct_link\": {}\n}}\n",
             env!("CARGO_PKG_VERSION"),
             dexdrop_core::protocol::PROTOCOL_VERSION,
             std::env::consts::OS,
@@ -3309,6 +3358,27 @@ impl Actor {
             lock(&self.ctx.peers).len(),
             by_state,
             outcomes.join(","),
+            self.direct_report(),
+        )
+    }
+
+    /// The direct link's part of the diagnostics: what it does now and why
+    /// it was last not used.
+    fn direct_report(&self) -> String {
+        let state = match &self.direct_state {
+            DirectState::Unavailable => "unavailable".to_owned(),
+            DirectState::Off => "off".to_owned(),
+            DirectState::Starting => "starting".to_owned(),
+            DirectState::Hosting { band, .. } => format!("hosting ({band:?})"),
+            DirectState::Failed(why) => format!("failed: {why}"),
+        };
+        let last = lock(&self.ctx.direct_failure)
+            .as_ref()
+            .map(|(at, why)| format!("{why} ({} s ago)", unix_now().saturating_sub(*at)));
+        format!(
+            "{{\"state\": {}, \"last_failure\": {}}}",
+            serde_json::Value::String(state),
+            last.map_or(serde_json::Value::Null, serde_json::Value::String),
         )
     }
 }

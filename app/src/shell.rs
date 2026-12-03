@@ -527,9 +527,33 @@ fn phone() -> impl IntoElement {
         .child(tab_stacks())
         .child(if ui::drawn_tabs() {
             drawn_tab_bar().into_element()
+        } else if os() == nsh_core::platform::Os::Android {
+            android_tab_bar().into_element()
         } else {
             native_tab_bar().into_element()
         })
+}
+
+/// Android's tab bar, in a view of its own size that takes its touches.
+///
+/// NSH 0.8.0's Android runtime gives a touch to the topmost child with one
+/// of its own views under the finger (`Box.coverAt`), and every other child
+/// then refuses it. The bar is `pointer-events: box-none` and its views
+/// are Material's, not NSH's: it never counts, so the tab pages, which
+/// reach under it, took every press on a tab and none switched (seen on
+/// two phones and CI's emulator). This view counts, is on top, and hands
+/// the touch on to the bar inside it.
+fn android_tab_bar() -> impl IntoElement {
+    view()
+        .test_id("native-tab-bar")
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(move || -> Length {
+            px(ui::ANDROID_TAB_BAR + nsh_core::element::safe_area().bottom.0).into()
+        })
+        .child(native_tab_bar())
 }
 
 /// The tabs the app draws in its own colors, in a narrow window on a

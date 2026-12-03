@@ -1296,6 +1296,37 @@ path was silent. Changes:
   - The diagnostics report carries `"bluetooth": {"state", "radio"}`.
     A phone that finds no one now says why, and its report can be sent.
 
+**The phones' next run (2026-12-03).** Bluetooth and Wi-Fi Aware found
+each other. Three things were wrong:
+
+- *Settings said "looking" with both radios off.* `Multi` kept each
+  radio's switch to itself (it starts that radio again), so the engine
+  never heard that none ran. It now tells the engine
+  `RadioEvent::Switched { on: false }` when the last radio turns off and
+  `on: true` when one runs again (`multi_says_when_all_its_radios_are_off`).
+- *A send to a device found over Wi-Fi Aware went over the internet.*
+  The phones gave no reason, so the path now says why and does more
+  before the internet:
+  - The receiver hosts a Wi-Fi Direct group when Wi-Fi Aware will not
+    publish, so a handover still gets a network of its own.
+  - `DirectLinkBridge` tries a fresh Aware session once when publishing or
+    subscribing fails. Before Android 14, a session kept from before
+    Wi-Fi went off and on is dead and nothing says so.
+  - The diagnostics give each recent transfer's `route` (`network`,
+    `direct_link`, `internet`, `internet_relayed`) and `direct_link`:
+    `state` and `last_failure`. The latter is why the direct link was
+    last not used, on either side: hosting failed, joining or reaching it
+    failed, or the device answered without one.
+- *The tab bar took no presses on Android* (see ADR-010's shell, and
+  `shell::android_tab_bar`). NSH 0.8.0's Android runtime gives a touch to
+  the topmost child with an NSH view under it (`Box.coverAt`), and makes
+  every other child refuse it. The system's tab bar is `box-none` with
+  Material's views inside, so it never counted. The tab pages reach under
+  it and took every press. The bar now sits in a plain view of its own
+  size (80 dp above the system's navigation), which counts and passes
+  the touch on. CI's emulator check had passed anyway: it waited for the
+  tab's own label. It now waits for words on the page.
+
 ## ADR-019: Bringing devices close — Bluetooth proximity, every device still listed
 
 **Context.** Phones tap each other (ADR-015), but computers have no NFC,

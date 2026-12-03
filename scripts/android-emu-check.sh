@@ -160,16 +160,21 @@ else
 fi
 note "- Launched: home screen shown ($(($(date +%s) - t0)) s)"
 
-for tab in History Settings; do
-  if tap "$tab" && ad wait text "$tab" 10000 >/dev/null; then
-    step "02-$(echo "$tab" | tr '[:upper:]' '[:lower:]')"
-    note "- $tab tab shown"
+# Each tab by the words on its page, not its own label (the label is on the
+# bar whether the page changed or not: a bar that took no touches passed).
+# Home's pages stay mounted, invisible, which Android's accessibility leaves
+# out.
+for tab in "History:Files you send and receive show up here" "Settings:Visible to nearby devices" "Share:Visible as"; do
+  name=${tab%%:*}
+  words=${tab#*:}
+  if tap_only "$name" && ad wait text "$words" 10000 >/dev/null; then
+    step "02-$(echo "$name" | tr '[:upper:]' '[:lower:]')"
+    note "- $name tab shown (\"$words\")"
   else
-    step "02-$tab-failed"
-    fail "could not open the $tab tab"
+    step "02-$name-failed"
+    fail "pressing the $name tab did not show its page (no \"$words\")"
   fi
 done
-tap Share || fail "could not return to the Share tab"
 
 # Which discovery the app uses: the bridge logs to logcat.
 sleep 3

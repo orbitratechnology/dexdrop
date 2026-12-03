@@ -4,7 +4,10 @@
 //! is not silent about it. The radios are loopback stand-ins
 //! (`DEXDROP_BLE=loopback`, `refusing:<why>`).
 
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
 
 use nsh_core::{element::Os, geometry::size, prelude::px};
 use nsh_engine::{EngineConfig, Root};
@@ -12,13 +15,18 @@ use nsh_testing::Headless;
 
 const WAIT: Duration = Duration::from_secs(5);
 
-/// The radio is chosen from the environment when the app starts: one start
-/// at a time.
+/// The radio is chosen from the environment when the engine starts, which
+/// can be after the first frame: one test at a time, holding this for its
+/// whole run.
 static STARTING: Mutex<()> = Mutex::new(());
 
 /// The app on an Android phone, its radio `radio` (`DEXDROP_BLE`),
-/// visible to others or not, on Settings.
-fn settings_with(radio: &str, visible: bool) -> (Headless, tempfile::TempDir) {
+/// visible to others or not, on Settings. The guard keeps other tests from
+/// changing the environment while this one runs.
+fn settings_with(
+    radio: &str,
+    visible: bool,
+) -> (Headless, tempfile::TempDir, MutexGuard<'static, ()>) {
     let dir = tempfile::tempdir().unwrap();
     for state in [dir.path().to_path_buf(), dir.path().join("state")] {
         std::fs::create_dir_all(&state).unwrap();
@@ -36,31 +44,28 @@ fn settings_with(radio: &str, visible: bool) -> (Headless, tempfile::TempDir) {
     config.environment.window = config.viewport;
     config.environment.os = Os::Android;
     config.environment.platform = Some("android");
-    let mut app = {
-        let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: set under the lock, read by the app as it starts.
-        unsafe {
-            std::env::set_var("DEXDROP_NO_DISCOVERY", "1");
-            std::env::set_var("DEXDROP_KEY_STORE", "file");
-            std::env::set_var("DEXDROP_BLE", radio);
-            std::env::remove_var("DEXDROP_AWARE");
-        }
-        let mut app = Headless::start(config).unwrap();
-        app.wait_for_within("Nearby", Duration::from_secs(10))
-            .unwrap();
-        app
-    };
+    let starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: set under the lock, read by the app as it starts.
+    unsafe {
+        std::env::set_var("DEXDROP_NO_DISCOVERY", "1");
+        std::env::set_var("DEXDROP_KEY_STORE", "file");
+        std::env::set_var("DEXDROP_BLE", radio);
+        std::env::remove_var("DEXDROP_AWARE");
+    }
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for_within("Nearby", Duration::from_secs(10))
+        .unwrap();
     app.press_key("mod+3").unwrap();
     app.wait_for_within("Visible to nearby devices", WAIT)
         .unwrap();
-    (app, dir)
+    (app, dir, starting)
 }
 
 /// A radio that runs: Settings says it looks; the diagnostics carry its
 /// state and its own line.
 #[test]
 fn settings_say_bluetooth_looks() {
-    let (mut app, _dir) = settings_with("loopback", true);
+    let (mut app, _dir, _starting) = settings_with("loopback", true);
     app.wait_for_within("text:Bluetooth: looking for devices nearby", WAIT)
         .unwrap();
     assert!(app.screen().id("id:bluetooth-status").is_ok());
@@ -78,7 +83,7 @@ fn settings_say_bluetooth_looks() {
 /// A radio that cannot start: Settings says why, in its words.
 #[test]
 fn settings_say_why_bluetooth_cannot_look() {
-    let (mut app, _dir) = settings_with(
+    let (mut app, _dir, _starting) = settings_with(
         "refusing:DexDrop may not use Bluetooth: allow Nearby devices.",
         true,
     );
@@ -94,7 +99,7 @@ fn settings_say_why_bluetooth_cannot_look() {
 /// device starts hidden.)
 #[test]
 fn hidden_devices_say_bluetooth_is_off() {
-    let (mut app, _dir) = settings_with("loopback", false);
+    let (mut app, _dir, _starting) = settings_with("loopback", false);
     app.wait_for_within("text:Bluetooth: off while this device is hidden", WAIT)
         .unwrap();
 }

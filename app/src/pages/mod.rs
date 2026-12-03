@@ -60,9 +60,15 @@ pub type Title = std::rc::Rc<dyn Fn() -> SharedString>;
 pub fn page(tab: Tab, route: Route) -> (Title, AnyElement) {
     let fixed = |s: &'static str| -> Title { std::rc::Rc::new(move || s.into()) };
     match (tab, route) {
-        (Tab::Share, Route::Root) => (fixed("DexDrop"), home::page().into_element()),
-        (Tab::History, Route::Root) => (fixed("History"), history::page().into_element()),
-        (Tab::Settings, Route::Root) => (fixed("Settings"), settings::page().into_element()),
+        (Tab::Share, Route::Root) => (fixed("DexDrop"), root(tab, || home::page().into_element())),
+        (Tab::History, Route::Root) => (
+            fixed("History"),
+            root(tab, || history::page().into_element()),
+        ),
+        (Tab::Settings, Route::Root) => (
+            fixed("Settings"),
+            root(tab, || settings::page().into_element()),
+        ),
         (_, Route::Send) => (fixed("Send"), send::page().into_element()),
         (_, Route::Devices) => (fixed("Send to"), send::devices_page().into_element()),
         (_, Route::Code) => (fixed("Enter a code"), send::code_page().into_element()),
@@ -91,11 +97,36 @@ pub fn page(tab: Tab, route: Route) -> (Title, AnyElement) {
     }
 }
 
-/// A page's scrolling body: centered, padded, clear of the tab bar.
+thread_local! {
+    /// The tab whose root page is being made: its [`body`] is the scroll
+    /// view pressing the tab again scrolls to its top.
+    static ROOT: std::cell::Cell<Option<Tab>> = const { std::cell::Cell::new(None) };
+}
+
+/// Makes `tab`'s root page.
+fn root(tab: Tab, page: impl FnOnce() -> AnyElement) -> AnyElement {
+    ROOT.set(Some(tab));
+    let made = page();
+    ROOT.set(None);
+    made
+}
+
+/// A page's scrolling body: centered, padded, clear of the tab bar. A
+/// tab's root page's scrolls to its top when the tab is pressed again
+/// (`state::set_tab`).
 pub fn body(content: impl IntoElement) -> impl IntoElement {
+    let scroll = scroll();
+    let scroll = match ROOT.take() {
+        Some(tab) => {
+            let handle = element_ref();
+            crate::state::set_root_scroll(tab, handle);
+            scroll.element_ref(&handle)
+        }
+        None => scroll,
+    };
     // The page paints the theme's background itself, so light and dark are
     // the same on every platform (the system's page colour differs).
-    scroll()
+    scroll
         .flex_1()
         // A tap on a button while the keyboard is up presses it (rather
         // than only hiding the keyboard), and a drag hides the keyboard

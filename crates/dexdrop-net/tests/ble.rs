@@ -449,6 +449,62 @@ async fn devices_found_over_wifi_aware_alone_send_over_it() {
     );
 }
 
+/// Wi-Fi Aware that will not publish on the receiver: it hosts a Wi-Fi
+/// Direct group instead and the file still goes device to device, not over
+/// the internet (seen on two phones). Each side's diagnostics say how the
+/// transfer went and why Aware was not used.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wifi_aware_that_cannot_host_falls_back_to_wifi_direct() {
+    let room = "wifi_aware_that_cannot_host_falls_back";
+    let (mut alice, _) = android_node("Alice", &format!("{room}-a"), room).await;
+    let (mut bob, bob_link) = android_node("Bob", &format!("{room}-b"), room).await;
+    *bob_link.refuse_aware.lock().unwrap() = Some("Wi-Fi Aware did not publish.".into());
+    let bob_id = bob.status.peer_id;
+    sees(&mut alice, bob_id, true).await;
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("group.mov"), 256 * 1024, 7);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("group.mov")],
+    });
+    let request = bob.wait_request().await;
+    bob.send(Command::Respond {
+        id: request.id,
+        accept: true,
+        trust: false,
+        conflict: ConflictPolicy::KeepBoth,
+    });
+    let got = bob.wait_state("received", |s| s.is_finished()).await;
+    assert_eq!(got.state, TransferState::Completed, "{got:?}");
+    assert_eq!(got.route, Some(Route::PeerToPeer));
+    assert_eq!(bob_link.aware_hosts.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        bob_link.hosts.load(Ordering::SeqCst),
+        1,
+        "a Wi-Fi Direct group"
+    );
+    let sent = alice.wait_state("sent", |s| s.is_finished()).await;
+    assert_eq!(sent.route, Some(Route::PeerToPeer));
+
+    bob.send(Command::ExportDiagnostics);
+    let report = bob
+        .wait("diagnostics", |e| match e {
+            Event::Diagnostics(report) => Some(report.clone()),
+            _ => None,
+        })
+        .await;
+    let json: serde_json::Value = serde_json::from_str(&report).expect("diagnostics are JSON");
+    assert_eq!(json["recent"][0]["route"], "direct_link", "{report}");
+    let why = json["direct_link"]["last_failure"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        why.starts_with("hosting over Wi-Fi Aware failed: Wi-Fi Aware did not publish."),
+        "{report}"
+    );
+}
+
 /// A radio that cannot start (Bluetooth off, not allowed) says so: the app
 /// is told why, the diagnostics report carries it with the radio's own
 /// line, and once the radio can start, the app is told it looks.

@@ -350,6 +350,9 @@ struct MultiState {
     /// Per radio: started, or when it last failed.
     started: Vec<Option<bool>>,
     failed_at: Vec<Option<std::time::Instant>>,
+    /// Whether any radio runs, as the engine last heard (`start`'s answer,
+    /// then [`RadioEvent::Switched`]); `None` while stopped.
+    told: Option<bool>,
 }
 
 /// How long a radio of [`Multi`] that could not start waits to be tried
@@ -367,6 +370,7 @@ impl Multi {
                 card: None,
                 started: vec![None; n],
                 failed_at: vec![None; n],
+                told: None,
             }),
         }
     }
@@ -401,6 +405,7 @@ impl Radio for Multi {
                 Err(e) => why.push(e),
             }
         }
+        lock(&self.state).told = Some(any);
         if any || self.radios.is_empty() {
             Ok(())
         } else {
@@ -412,6 +417,7 @@ impl Radio for Multi {
         {
             let mut state = lock(&self.state);
             state.card = None;
+            state.told = None;
             state.started.iter_mut().for_each(|s| *s = None);
         }
         for radio in &self.radios {
@@ -455,6 +461,18 @@ impl Radio for Multi {
                     other => events.push(other),
                 }
             }
+        }
+        // Each radio's switch stays here; the engine hears when all are
+        // off (the last one turned off: nothing looks any more) and when
+        // one runs again. Without it, Settings said "looking" with both
+        // off (seen on a phone).
+        let mut state = lock(&self.state);
+        let any = state.started.contains(&Some(true));
+        if let Some(told) = state.told
+            && told != any
+        {
+            state.told = Some(any);
+            events.push(RadioEvent::Switched { on: any });
         }
         events
     }
@@ -1311,6 +1329,65 @@ mod tests {
             Some("loopback=stopped seen=0 [not started]; loopback=started seen=0 [started]".into())
         );
         assert_eq!(Multi::new(Vec::new()).status(), None);
+    }
+
+    /// A radio the test switches on and off, as the user does in the
+    /// system's settings.
+    #[derive(Debug, Default)]
+    struct Switchable {
+        off: std::sync::atomic::AtomicBool,
+        said: Mutex<Vec<RadioEvent>>,
+    }
+
+    impl Switchable {
+        fn switch(&self, on: bool) {
+            self.off.store(!on, std::sync::atomic::Ordering::SeqCst);
+            lock(&self.said).push(RadioEvent::Switched { on });
+        }
+    }
+
+    impl Radio for Switchable {
+        fn start(&self, _: &Card) -> Result<(), String> {
+            if self.off.load(std::sync::atomic::Ordering::SeqCst) {
+                Err("Off.".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn stop(&self) {}
+        fn poll(&self) -> Vec<RadioEvent> {
+            std::mem::take(&mut *lock(&self.said))
+        }
+        fn respond(&self, _: u64, _: &[u8]) {}
+        fn exchange(&self, _: &str, _: &[u8]) -> Result<Vec<u8>, String> {
+            Err("Off.".into())
+        }
+    }
+
+    /// Each radio's own switch stays inside; the engine hears when the
+    /// last one turns off and when one is on again (a phone with both
+    /// off said "looking").
+    #[test]
+    fn multi_says_when_all_its_radios_are_off() {
+        let bluetooth = Arc::new(Switchable::default());
+        let aware = Arc::new(Switchable::default());
+        let multi = Multi::new(vec![bluetooth.clone(), aware.clone()]);
+        multi.start(&card(1, "Pixel")).unwrap();
+        assert_eq!(multi.poll(), Vec::new());
+
+        bluetooth.switch(false);
+        assert_eq!(multi.poll(), Vec::new(), "Wi-Fi Aware still looks");
+        aware.switch(false);
+        assert_eq!(multi.poll(), vec![RadioEvent::Switched { on: false }]);
+        assert_eq!(multi.poll(), Vec::new(), "said once");
+
+        bluetooth.switch(true);
+        assert_eq!(multi.poll(), vec![RadioEvent::Switched { on: true }]);
+
+        // Stopped (hidden): nothing to say until started again.
+        multi.stop();
+        bluetooth.switch(false);
+        assert_eq!(multi.poll(), Vec::new());
     }
 
     /// Bluetooth and Wi-Fi Aware as one radio: each device is seen on
