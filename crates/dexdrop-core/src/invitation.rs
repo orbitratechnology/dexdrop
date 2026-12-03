@@ -312,6 +312,19 @@ struct Open {
     token: [u8; 16],
     code: Option<String>,
     expires: u64,
+    purpose: Purpose,
+}
+
+/// What an open invitation is for, so that each closes with what opened
+/// it: one shown (Receive's QR code and code, the one NFC shares) closes
+/// when Receive does; one handed over Bluetooth or written to a device
+/// that asked to be hosted for stays until used or expired, whatever page
+/// shows (ADR-020).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Shown,
+    Handover,
 }
 
 /// The receiver's open invitations and codes.
@@ -324,9 +337,22 @@ pub struct InvitationBook {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl InvitationBook {
-    /// Opens a QR/link invitation for `ttl` seconds.
+    /// Opens a QR/link invitation, one shown, for `ttl` seconds.
     pub fn create(
         &mut self,
+        peer_id: PeerId,
+        name: &str,
+        addrs: Vec<SocketAddr>,
+        remote: Option<RemoteHint>,
+        ttl: u64,
+    ) -> Invitation {
+        self.create_for(Purpose::Shown, peer_id, name, addrs, remote, ttl)
+    }
+
+    /// Opens an invitation for `purpose`, for `ttl` seconds.
+    pub fn create_for(
+        &mut self,
+        purpose: Purpose,
         peer_id: PeerId,
         name: &str,
         addrs: Vec<SocketAddr>,
@@ -348,6 +374,7 @@ impl InvitationBook {
             token: invitation.token,
             code: None,
             expires: invitation.expires,
+            purpose,
         });
         invitation
     }
@@ -365,6 +392,7 @@ impl InvitationBook {
             token: random_bytes::<16>(),
             code: Some(code.clone()),
             expires,
+            purpose: Purpose::Shown,
         });
         (code, expires)
     }
@@ -404,6 +432,12 @@ impl InvitationBook {
     /// Closes every invitation and code.
     pub fn clear(&mut self) {
         self.open.clear();
+    }
+
+    /// Closes the invitations and the code that were shown (Receive
+    /// closed); those handed over stay until used or expired.
+    pub fn close_shown(&mut self) {
+        self.open.retain(|o| o.purpose != Purpose::Shown);
     }
 
     /// Checks a presented token or code and uses it up.
@@ -588,6 +622,33 @@ mod tests {
             band: Band::Ghz5,
             host: "192.168.49.1:47820".parse().unwrap(),
         }
+    }
+
+    /// Receive closing closes what it showed (the QR code's token, the
+    /// code), not a token handed over Bluetooth, which a sender may be
+    /// presenting right then.
+    #[test]
+    fn closing_what_was_shown_keeps_what_was_handed_over() {
+        let mut book = InvitationBook::default();
+        let shown = book.create(PeerId([1; 32]), "Phone", Vec::new(), None, 600);
+        let handed = book.create_for(
+            Purpose::Handover,
+            PeerId([1; 32]),
+            "Phone",
+            Vec::new(),
+            None,
+            600,
+        );
+        book.create_code(600);
+        book.close_shown();
+        let now = unix_now();
+        assert!(!book.has_open_code(now), "the code stayed open");
+        assert_eq!(
+            book.redeem(&Pairing::Token(shown.token), now),
+            Err(InviteError::Unknown),
+            "the shown invitation stayed open"
+        );
+        assert_eq!(book.redeem(&Pairing::Token(handed.token), now), Ok(()));
     }
 
     /// A direct link's network travels in the invitation, alone if the

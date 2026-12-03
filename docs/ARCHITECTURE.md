@@ -713,8 +713,10 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
   (`direct::DirectLink`, one module per platform, owned by the engine).
 - **The receiver hosts, when asked.** The device showing the QR code is
   the one the sender must reach, so it hosts and its invitation carries
-  the network. Hosting is the user's choice on Receive, never automatic:
-  a phone that hosts may leave its own Wi-Fi.
+  the network. On Receive, hosting is the user's choice: a phone that
+  hosts may leave its own Wi-Fi. Since ADR-018 a handover over Bluetooth
+  also starts it, for that device alone. ADR-020 says who owns each link
+  and when it stops.
 - **The credentials go only in the invitation.** They are random,
   short-lived, used for one transfer, and the device that joins still
   proves itself with TLS and the invitation's token.
@@ -1472,3 +1474,48 @@ Bluetooth range and over Wi-Fi Aware stay listed as before.
 - Nothing shows while the app is hidden: a computer does not notify when
   a device comes close.
 - iPhones are not on Wi-Fi Aware (ADR-018).
+
+## ADR-020: Lifecycles — who owns a token, a code and a direct link
+
+Status: accepted (2026-12-03). Receiving needs no page: the engine listens
+and is visible all the time, trusted devices are accepted on their own, and
+requests show over any page. Receive adds the code, the QR code, the
+direct-link button and *Take from their QR*. Each thing below closes with
+whatever opened it.
+
+- **Invitation tokens have a purpose** (`invitation::Purpose`).
+  - `Shown`: Receive's QR code and code, and the invitation NFC shares
+    (the same one).
+  - `Handover`: one answered over Bluetooth or Wi-Fi Aware.
+  - Leaving Receive (`CloseInvitations`) closes the shown ones only
+    (`InvitationBook::close_shown`). Before, it cleared every token, so a
+    sender that had just been handed one over Bluetooth was refused.
+  - Waiting senders' tokens were never in the book (`ctx.browsers`).
+- **Receive's code and QR code renew themselves.**
+  - While they show, the engine makes a new code when the old one runs
+    out, and a new invitation 30 s before (`housekeeping`,
+    `EngineConfig::invitation_ttl`).
+  - A code that was used is not replaced: Receive offers *New code*.
+- **A direct link has an owner** (`LinkOwner` in the engine).
+  - `User`: Receive's *Start a direct link*, or Send's invitation. It
+    stays while that page shows, stops when the page closes or *Stop* is
+    pressed, and its failure shows there.
+  - `Handover` and `Offer`: a device asked over Bluetooth, or this device
+    hosts for a device that asked it to. These stop once idle for
+    3 minutes (`HANDOVER_HOSTING`). A failure goes to the diagnostics
+    (`direct_link.last_failure`) and to the device's answer, never to
+    Receive. That is what showed "The direct link could not start. Wi-Fi
+    Direct is busy." on Receive for a handover the user never saw.
+  - The user's start takes over a link already up.
+  - A handover's link carries no new QR code unless one shows.
+- **A link lives while something needs it** (`link_in_use`):
+  - a handover or an offer still to answer with it;
+  - a request not yet answered;
+  - a transfer running over it.
+
+  A stop asked for meanwhile waits for these (`direct_stop`). An invitation
+  on screen no longer blocks the idle stop; NFC kept one on screen all the
+  time, so a handover's link never stopped.
+- **A start right after a stop waits for the platform's stop**
+  (`link_stopping`, `start_after_stop`). Before, both ran at once, and the
+  stop could tear the new group down.

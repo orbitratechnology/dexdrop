@@ -197,7 +197,7 @@ remaining check.
 | Waiting | Radar pings around the avatar | Still circles |
 | Code refreshes | Text changes in place (a value); a keypad mark above says it is typed on the other device, and a QR mark heads *Take from their QR* | — |
 | Copy invitation: press | Scale 0.97 | — |
-| Direct link: off → starting → on (or why not) | The row's content swaps in place; a spinner while it starts | The spinner stays still |
+| Direct link: off → starting → on (or why not) | The row's content swaps in place; a spinner while it starts. Only the user's own start says why it failed; a link a handover started shows on while up, and its failure stays in the diagnostics (ADR-020) | The spinner stays still |
 | Take from their QR: Tap phones (Android) | `ui::sheet` slides up while the scrim fades; the radar pings round the NFC mark; Cancel and back slide it down. iOS shows its own sheet | Appears at once; still circles |
 | Shared by tapping (Android): on, or NFC off | The line (NFC mark and words) or *NFC settings* swaps in place when the app comes back from the system's settings | — |
 

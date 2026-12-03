@@ -49,7 +49,11 @@ every action, and the platform's own controls where NSH has them.
   system hands over picked files, a card says so ("Getting your photos…",
   "Preparing 12 files…").
 - **Receive:** this device on a radar, ready for nearby devices, with its
-  code and QR code for devices that cannot see it.
+  code and QR code for devices that cannot see it. Opening it is not needed
+  to receive (the device listens and is visible all the time). Leaving it
+  closes only what it showed: a token handed over Bluetooth and a direct
+  link a handover started stay until used or idle, and its code and QR
+  code renew themselves while it shows (ADR-020, 2026-12-03).
 - **Incoming request:** a bottom sheet with the sender, what it sends, the
   verification number to compare and *Accept* / *Decline*; trust and
   what to do with existing files are under *Options*.

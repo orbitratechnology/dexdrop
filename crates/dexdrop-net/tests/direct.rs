@@ -170,6 +170,69 @@ async fn a_network_that_cannot_start_says_why() {
     .await;
 }
 
+/// Receive's code and QR code are made anew as they run out, while the
+/// page shows (ADR-020): before, an expired code stayed on screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn receive_renews_its_code_and_invitation() {
+    let mut bob = Node::start_with("Bob", |c| c.invitation_ttl = 2).await;
+    bob.send(Command::CreateCode);
+    bob.send(Command::CreateInvitation);
+    let first = bob
+        .wait("the code", |e| match e {
+            Event::Code { code, .. } => Some(code.clone()),
+            _ => None,
+        })
+        .await;
+    let shown = bob
+        .wait("the invitation", |e| match e {
+            Event::Invitation(view) => Some(view.text.clone()),
+            _ => None,
+        })
+        .await;
+    bob.wait("a new code", |e| match e {
+        Event::Code { code, .. } if *code != first => Some(()),
+        _ => None,
+    })
+    .await;
+    bob.wait("a new invitation", |e| match e {
+        Event::Invitation(view) if view.text != shown => Some(()),
+        _ => None,
+    })
+    .await;
+}
+
+/// Stopped and at once started again (Receive left and opened, Stop then
+/// Start): the start waits for the platform to finish stopping, so the
+/// new network is not torn down by the old one's stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_right_after_a_stop_keeps_the_new_link() {
+    let link = Arc::new(Loopback::default());
+    let mut bob = node("Bob", &link, |_| {}).await;
+    host(&mut bob).await;
+    bob.send(Command::StopDirectLink);
+    bob.send(Command::HostDirectLink);
+    bob.wait("hosting again", |e| match e {
+        Event::Status(s)
+            if matches!(s.direct, DirectState::Hosting { .. })
+                && link.hosts.load(Ordering::SeqCst) == 2 =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    assert_eq!(link.stops.load(Ordering::SeqCst), 1);
+    // Its invitation carries the network.
+    bob.send(Command::CreateInvitation);
+    let text = bob
+        .wait("the invitation", |e| match e {
+            Event::Invitation(view) => Some(view.text.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(Invitation::decode(&text, 0).unwrap().direct.is_some());
+}
+
 /// Without a direct link, nothing changes: the state says it is not
 /// available, and an invitation carries no network.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

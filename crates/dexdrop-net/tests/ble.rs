@@ -547,3 +547,86 @@ async fn a_radio_that_cannot_start_says_why() {
     })
     .await;
 }
+
+/// A link a handover started belongs to that handover, not to Receive
+/// (ADR-020): the receiver opening and leaving Receive while the request
+/// waits closes Receive's own invitation, but neither the handed-over token
+/// nor the network, and the file still goes over it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn leaving_receive_keeps_the_link_a_handover_started() {
+    let room = "leaving_receive_keeps_the_link";
+    let mut alice = node("Alice", room).await;
+    let bob_link = Arc::new(direct::Loopback::default());
+    let mut bob = node_with("Bob", room, bob_link.clone()).await;
+    let bob_id = bob.status.peer_id;
+    sees(&mut alice, bob_id, true).await;
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("notes.pdf"), 512 * 1024, 9);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("notes.pdf")],
+    });
+    let request = bob.wait_request().await;
+    // Receive opened and left while the request waits for an answer.
+    bob.send(Command::CreateCode);
+    bob.send(Command::CreateInvitation);
+    bob.send(Command::CloseInvitations);
+    bob.wait("Receive closed", |e| {
+        matches!(e, Event::InvitationsClosed).then_some(())
+    })
+    .await;
+    assert_eq!(
+        bob_link.stops.load(Ordering::SeqCst),
+        0,
+        "leaving Receive stopped the handover's network under its request"
+    );
+    bob.send(Command::Respond {
+        id: request.id,
+        accept: true,
+        trust: false,
+        conflict: ConflictPolicy::KeepBoth,
+    });
+    let got = bob.wait_state("received", |s| s.is_finished()).await;
+    assert_eq!(got.state, TransferState::Completed, "{got:?}");
+    assert_eq!(got.route, Some(Route::PeerToPeer));
+}
+
+/// A network a handover asked for that cannot start is that handover's
+/// failure: the sender is answered without it, the diagnostics say why,
+/// and Receive does not show it ("The direct link could not start": the
+/// user never asked for one there).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handover_that_cannot_host_shows_no_failure_on_receive() {
+    let room = "a_handover_that_cannot_host";
+    let mut alice = node("Alice", room).await;
+    let bob_link = Arc::new(direct::Loopback::default());
+    *bob_link.refuse_host.lock().unwrap() = Some("Wi-Fi Direct is busy.".into());
+    let mut bob = node_with("Bob", room, bob_link.clone()).await;
+    let bob_id = bob.status.peer_id;
+    sees(&mut alice, bob_id, true).await;
+
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("a.bin"), 16 * 1024, 2);
+    alice.send(Command::SendFiles {
+        target: Target::Peer(bob_id),
+        paths: vec![src.path().join("a.bin")],
+    });
+    bob.wait("starting for the handover", |e| match e {
+        Event::Status(s) if s.direct == DirectState::Starting => Some(()),
+        _ => None,
+    })
+    .await;
+    let after = bob
+        .wait("the start's end", |e| match e {
+            Event::Status(s) if s.direct != DirectState::Starting => Some(s.direct.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(
+        after,
+        DirectState::Off,
+        "Receive would show the handover's failure"
+    );
+    assert_eq!(bob_link.hosts.load(Ordering::SeqCst), 0);
+}

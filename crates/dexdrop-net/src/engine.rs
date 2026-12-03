@@ -78,6 +78,9 @@ pub struct EngineConfig {
     /// handing over what connects them (ADR-018); `None` where the
     /// platform has none yet.
     pub radio: Option<Arc<dyn crate::ble::Radio>>,
+    /// How long invitations and codes stay open, in seconds (tests shorten
+    /// it to see Receive's renewed).
+    pub invitation_ttl: u64,
 }
 
 impl EngineConfig {
@@ -102,6 +105,7 @@ impl EngineConfig {
             key_storage: dexdrop_core::keystore::KeyStorage::platform_default(),
             direct_link: None,
             radio: None,
+            invitation_ttl: DEFAULT_TTL_SECS,
         }
     }
 }
@@ -396,7 +400,11 @@ pub async fn spawn(
         direct_stop: false,
         invitation_lacks_relay: false,
         waiting_for_relay: false,
-        showing_invitation: false,
+        shown_invitation: None,
+        shown_code: None,
+        link_owner: None,
+        link_stopping: false,
+        start_after_stop: None,
         discovery_retry: None,
         fading: HashMap::new(),
         radio_card: None,
@@ -831,9 +839,21 @@ struct Actor {
     invitation_lacks_relay: bool,
     /// Waiting for the home relay (one wait at a time).
     waiting_for_relay: bool,
-    /// An invitation is on screen (made, not closed): a network change
-    /// makes it anew, with the addresses this device has now.
-    showing_invitation: bool,
+    /// An invitation is shown (Receive's QR code, the one NFC shares; made,
+    /// not closed), and when it expires: a network change makes it anew
+    /// with the addresses this device has now, and it is made anew before
+    /// it expires.
+    shown_invitation: Option<u64>,
+    /// Receive's code shows, and when it expires: a new one follows it.
+    shown_code: Option<u64>,
+    /// What started the direct link up or starting (ADR-020): only the
+    /// user's own stops when Receive closes, the others when idle.
+    link_owner: Option<LinkOwner>,
+    /// The platform is stopping the link (`Internal::DirectStopped`
+    /// follows): a start waits for it.
+    link_stopping: bool,
+    /// A start asked for while the link stopped (whether Wi-Fi Aware).
+    start_after_stop: Option<bool>,
     /// Discovery stopped with an error (an iPhone back from the
     /// background, mDNSResponder restarting): when to start it again, and
     /// how many times it failed in a row (the wait doubles, to a minute).
@@ -873,6 +893,23 @@ struct Actor {
     /// group).
     hosting_aware: bool,
 }
+
+/// What started the direct link (ADR-020).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkOwner {
+    /// The user, on Receive (or Send's invitation): it stays up while that
+    /// page shows, and its failure shows there.
+    User,
+    /// A device asked over Bluetooth or Wi-Fi Aware: it stops once idle,
+    /// and a failure goes to the diagnostics and the device's answer.
+    Handover,
+    /// A send to a device that asked this one to host for it.
+    Offer,
+}
+
+/// How long before it expires a shown invitation is made anew (the old one
+/// stays good until then).
+const RENEW_BEFORE_SECS: u64 = 30;
 
 /// How long a device discovery lost stays listed, unless it is seen again.
 const FADE: Duration = Duration::from_secs(8);
@@ -1247,19 +1284,25 @@ impl Actor {
                 }
             }
             Command::CreateInvitation => self.create_invitation(),
-            Command::CreateCode => {
-                let (code, expires) = lock(&self.ctx.invitations).create_code(DEFAULT_TTL_SECS);
-                self.readvertise();
-                self.emit(Event::Code { code, expires });
-            }
+            Command::CreateCode => self.new_code(),
             Command::CloseInvitations => {
-                lock(&self.ctx.invitations).clear();
+                // What was shown closes; a token handed over Bluetooth
+                // stays until used or expired (ADR-020).
+                lock(&self.ctx.invitations).close_shown();
                 self.invitation_lacks_relay = false;
-                self.showing_invitation = false;
+                self.shown_invitation = None;
+                self.shown_code = None;
                 self.readvertise();
                 self.emit(Event::InvitationsClosed);
-                // No one else can join without an invitation.
-                self.stop_hosting_when_idle();
+                // The user's own link: no one else can join without an
+                // invitation (once nothing waits on it). A link a handover
+                // or an offer started stops when idle.
+                if self.link_owner == Some(LinkOwner::User) {
+                    self.stop_hosting_when_idle();
+                } else if matches!(self.direct_state, DirectState::Failed(_)) {
+                    self.direct_state = DirectState::Off;
+                    self.emit_status();
+                }
             }
             Command::HostDirectLink => self.host_direct_link(),
             Command::Take(text) => {
@@ -1271,7 +1314,16 @@ impl Actor {
                     }
                 });
             }
-            Command::StopDirectLink => self.stop_hosting_when_idle(),
+            // Receive's Stop, or the page that showed Send's invitation
+            // closing: the user's own link only.
+            Command::StopDirectLink => match self.link_owner {
+                Some(LinkOwner::User) => self.stop_hosting_when_idle(),
+                _ if matches!(self.direct_state, DirectState::Failed(_)) => {
+                    self.direct_state = DirectState::Off;
+                    self.emit_status();
+                }
+                _ => {}
+            },
             Command::SetDeviceName(name) => {
                 let name: String = name.trim().chars().take(48).collect();
                 if name.is_empty() {
@@ -1699,6 +1751,14 @@ impl Actor {
         let _ = self.events.send(Event::Transfer(t.snap.clone()));
     }
 
+    /// A new code for Receive, in place of the one before.
+    fn new_code(&mut self) {
+        let (code, expires) = lock(&self.ctx.invitations).create_code(self.config.invitation_ttl);
+        self.shown_code = Some(expires);
+        self.readvertise();
+        self.emit(Event::Code { code, expires });
+    }
+
     fn create_invitation(&mut self) {
         let addrs: Vec<SocketAddr> = self
             .addrs
@@ -1726,10 +1786,10 @@ impl Actor {
             &name,
             addrs,
             remote,
-            DEFAULT_TTL_SECS,
+            self.config.invitation_ttl,
         );
         inv.direct = direct;
-        self.showing_invitation = true;
+        self.shown_invitation = Some(inv.expires);
         self.invitation_lacks_relay = inv.remote.as_ref().is_some_and(|r| r.relay.is_none());
         if self.invitation_lacks_relay {
             self.wait_for_relay();
@@ -2054,7 +2114,7 @@ impl Actor {
             self.pending_handovers.push((id, request));
             self.handover_hosted = Some(Instant::now());
             if !starting {
-                self.start_hosting(aware);
+                self.start_hosting(aware, LinkOwner::Handover);
             }
             return;
         }
@@ -2120,7 +2180,7 @@ impl Actor {
         if can_host && lock(&self.ctx.hosted).is_none() {
             self.handover_hosted = Some(Instant::now());
             if self.direct_state != DirectState::Starting {
-                self.start_hosting(false);
+                self.start_hosting(false, LinkOwner::Offer);
             }
             return;
         }
@@ -2215,12 +2275,13 @@ impl Actor {
         if addrs.is_empty() && remote.is_none() && direct.is_none() {
             return Err("The device is on no network and cannot host one.".into());
         }
-        let mut inv = lock(&self.ctx.invitations).create(
+        let mut inv = lock(&self.ctx.invitations).create_for(
+            invitation::Purpose::Handover,
             self.ctx.identity.peer_id(),
             &self.ctx.device_name(),
             addrs,
             remote,
-            DEFAULT_TTL_SECS,
+            self.config.invitation_ttl,
         );
         inv.direct = direct;
         Ok(crate::ble::fit(inv))
@@ -2231,26 +2292,33 @@ impl Actor {
     /// Starts hosting a network for one transfer (off the engine's thread:
     /// the platform's call blocks); a new invitation carries it once up.
     fn host_direct_link(&mut self) {
-        self.start_hosting(false);
+        self.start_hosting(false, LinkOwner::User);
     }
 
-    /// Hosts a network (`aware`: a Wi-Fi Aware service) for one transfer.
-    fn start_hosting(&mut self, aware: bool) {
-        let Some(link) = self
+    /// Hosts a network (`aware`: a Wi-Fi Aware service) for one transfer,
+    /// started by `owner`. The user's start takes over a link already up
+    /// (it then stays while Receive shows).
+    fn start_hosting(&mut self, aware: bool, owner: LinkOwner) {
+        if !self
             .ctx
             .direct
-            .clone()
-            .filter(|d| if aware { d.can_aware() } else { d.can_host() })
-        else {
+            .as_ref()
+            .is_some_and(|d| if aware { d.can_aware() } else { d.can_host() })
+        {
             self.notice(NoticeKind::Error, "This device cannot host a direct link.");
             return;
-        };
+        }
+        if owner == LinkOwner::User || self.link_owner.is_none() {
+            self.link_owner = Some(owner);
+        }
         self.direct_stop = false;
         match self.direct_state {
             DirectState::Starting => return,
             // Up (not on its way down): new invitations are all it takes.
             DirectState::Hosting { .. } if lock(&self.ctx.hosted).is_some() => {
-                self.create_invitation();
+                if self.carries_link() {
+                    self.create_invitation();
+                }
                 self.refresh_waiting();
                 return;
             }
@@ -2259,6 +2327,21 @@ impl Actor {
         self.direct_state = DirectState::Starting;
         self.hosting_aware = aware;
         self.emit_status();
+        // Never at the same time as the platform stops the last one: it
+        // would tear the new network down (`Internal::DirectStopped`
+        // starts it).
+        if self.link_stopping {
+            self.start_after_stop = Some(aware);
+            return;
+        }
+        self.spawn_host(aware);
+    }
+
+    /// Asks the platform for the network, off the engine's thread.
+    fn spawn_host(&mut self, aware: bool) {
+        let Some(link) = self.ctx.direct.clone() else {
+            return;
+        };
         let internal = self.ctx.internal.clone();
         tokio::task::spawn_blocking(move || {
             let hosted = if aware {
@@ -2289,7 +2372,7 @@ impl Actor {
                 && !self.pending_handovers.is_empty()
             {
                 self.direct_state = DirectState::Failed(why.clone());
-                self.start_hosting(false);
+                self.start_hosting(false, LinkOwner::Handover);
                 return;
             }
         }
@@ -2306,11 +2389,19 @@ impl Actor {
     }
 
     fn direct_hosted_inner(&mut self, result: Result<crate::direct::Hosted, String>) {
+        // Stopped while it started, unless something waits on it now (a
+        // handover that came meanwhile): that then keeps it, until idle.
+        if result.is_ok() && self.direct_stop && self.link_in_use() {
+            self.direct_stop = false;
+            self.link_owner = Some(LinkOwner::Handover);
+            self.handover_hosted = Some(Instant::now());
+        }
         match result {
             // Stopped while it started: it ends at once.
             Ok(_) if self.direct_stop || self.direct_state != DirectState::Starting => {
                 self.stop_link();
                 self.direct_stop = false;
+                self.link_owner = None;
                 self.direct_state = DirectState::Off;
             }
             Ok(hosted) => {
@@ -2321,13 +2412,44 @@ impl Actor {
                 *lock(&self.ctx.hosted) = Some(hosted);
                 // Said before the new invitations that carry it.
                 self.emit_status();
-                self.create_invitation();
+                if self.carries_link() {
+                    self.create_invitation();
+                }
                 self.refresh_waiting();
                 return;
             }
-            Err(why) => self.direct_state = DirectState::Failed(why),
+            // The user's own start says why on Receive; one a handover or
+            // an offer started says it in the diagnostics and to the
+            // device that asked (ADR-020), and Receive shows the link off.
+            Err(why) => {
+                self.direct_state = if self.link_owner == Some(LinkOwner::User) {
+                    DirectState::Failed(why)
+                } else {
+                    DirectState::Off
+                };
+                self.link_owner = None;
+            }
         }
         self.emit_status();
+    }
+
+    /// Whether a new invitation shows the link once up: the user started
+    /// it (Receive's button, Send's invitation), or an invitation shows.
+    /// A link a handover started answers that device alone.
+    fn carries_link(&self) -> bool {
+        self.link_owner == Some(LinkOwner::User) || self.shown_invitation.is_some()
+    }
+
+    /// Whether something waits on the hosted network: a handover or an
+    /// offer to answer with it, a request not yet answered (its sender may
+    /// have come over it), or a transfer running over it.
+    fn link_in_use(&self) -> bool {
+        !self.pending_handovers.is_empty()
+            || !self.ble_offers.is_empty()
+            || self.transfers.values().any(|t| {
+                t.snap.state == TransferState::Requested
+                    || (t.running && t.snap.route == Some(Route::PeerToPeer))
+            })
     }
 
     /// Stops hosting once no incoming transfer runs over the network (a
@@ -2341,34 +2463,37 @@ impl Actor {
             DirectState::Hosting { .. } => {}
             DirectState::Failed(_) => {
                 self.direct_state = DirectState::Off;
+                self.link_owner = None;
                 self.emit_status();
                 return;
             }
             DirectState::Off | DirectState::Unavailable => return,
         }
         // Received, or sent to a device that joined it to take a waiting
-        // transfer (phase 5).
-        let in_use = self
-            .transfers
-            .values()
-            .any(|t| t.running && t.snap.route == Some(Route::PeerToPeer));
-        if in_use {
+        // transfer (phase 5), or a device still to come over it.
+        if self.link_in_use() {
             self.direct_stop = true;
             return;
         }
         self.direct_stop = false;
+        self.link_owner = None;
+        self.handover_hosted = None;
         // No new invitation carries it from now on; the state says Off once
         // the platform has stopped it (`Internal::DirectStopped`).
         lock(&self.ctx.hosted).take();
+        if self.shown_invitation.is_some() {
+            self.create_invitation();
+        }
         self.refresh_waiting();
         self.stop_link();
     }
 
     /// Stops the platform's network off the engine's thread, then says so.
-    fn stop_link(&self) {
+    fn stop_link(&mut self) {
         let Some(link) = self.ctx.direct.clone() else {
             return;
         };
+        self.link_stopping = true;
         let internal = self.ctx.internal.clone();
         tokio::task::spawn_blocking(move || {
             link.stop();
@@ -2383,6 +2508,9 @@ impl Actor {
             Internal::Discovery(event) => self.discovery_event(event),
             Internal::Offer(arrived) => self.offer_arrived(*arrived),
             Internal::PairingUsed { code, by } => {
+                // Used up: Receive offers a new one (no new one follows
+                // it on its own).
+                self.shown_code = None;
                 // The code's flag leaves the advertisement at once.
                 self.readvertise();
                 self.emit(Event::PairingUsed { code, by });
@@ -2398,6 +2526,9 @@ impl Actor {
                     self.order.retain(|x| x != &id);
                     self.emit(Event::RequestClosed(id));
                     self.emit(Event::TransferRemoved(id));
+                }
+                if self.direct_stop {
+                    self.stop_hosting_when_idle();
                 }
             }
             Internal::IncomingEnded {
@@ -2441,11 +2572,18 @@ impl Actor {
                 self.refresh_waiting();
             }
             Internal::DirectStopped => {
+                self.link_stopping = false;
                 if lock(&self.ctx.hosted).is_none()
                     && matches!(self.direct_state, DirectState::Hosting { .. })
                 {
                     self.direct_state = DirectState::Off;
                     self.emit_status();
+                }
+                // Asked for while it stopped: started now.
+                if let Some(aware) = self.start_after_stop.take()
+                    && self.direct_state == DirectState::Starting
+                {
+                    self.spawn_host(aware);
                 }
             }
             Internal::ManifestReady {
@@ -2983,9 +3121,23 @@ impl Actor {
             .is_some_and(|at| at.elapsed() > HANDOVER_HOSTING)
         {
             self.handover_hosted = None;
-            if !self.showing_invitation {
+            // The user's own link stays while Receive shows.
+            if self.link_owner != Some(LinkOwner::User) {
                 self.stop_hosting_when_idle();
             }
+        }
+        // Receive's code and QR code are made anew as they run out, while
+        // the page shows (ADR-020).
+        let now = unix_now();
+        if self.shown_code.is_some_and(|expires| now >= expires) {
+            self.new_code();
+        }
+        let before = RENEW_BEFORE_SECS.min(self.config.invitation_ttl / 4);
+        if self
+            .shown_invitation
+            .is_some_and(|expires| now + before >= expires)
+        {
+            self.create_invitation();
         }
         // Devices lost a while ago and not seen since go from the list.
         let now = Instant::now();
@@ -3038,7 +3190,7 @@ impl Actor {
             tokio::spawn(async move { endpoint.network_change().await });
         }
         if changed {
-            if self.showing_invitation {
+            if self.shown_invitation.is_some() {
                 self.create_invitation();
             }
             self.refresh_waiting();
