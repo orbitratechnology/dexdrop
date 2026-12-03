@@ -12,7 +12,9 @@
 //! - it is the **closest** when it is close and at least [`MARGIN_DB`]
 //!   stronger than every other device heard: the one to send to;
 //! - a measured distance (Wi-Fi Aware ranging) of [`ENTER_MM`] or less is
-//!   close too, and counts as a strong signal.
+//!   close too, and counts as a strong signal. It holds for
+//!   [`DISTANCE_MS`] (Android says a device came within range once, not
+//!   again while it stays), unless the signal says the device moved away.
 //!
 //! Readings are smoothed by their median over [`WINDOW_MS`] (at most
 //! [`SAMPLES`] of them), after a per-platform offset ([`offset`]): antennas
@@ -43,6 +45,9 @@ pub const SAMPLES: usize = 5;
 pub const ENTER_MM: u32 = 300;
 /// ...and no longer beyond this one.
 pub const EXIT_MM: u32 = 500;
+/// How long a measured distance holds: Wi-Fi Aware reports a device within
+/// range as it comes in, not again while it stays there.
+pub const DISTANCE_MS: u64 = 5_000;
 
 /// What to add to a reading of a device of platform `theirs`, heard on a
 /// device of platform `ours`, so one threshold serves every pair. All zero
@@ -88,10 +93,10 @@ impl Track {
         Some(recent[recent.len() / 2])
     }
 
-    /// A recent distance, if measured within [`STALE_MS`].
+    /// A recent distance, if measured within [`DISTANCE_MS`].
     fn distance(&self, now: u64) -> Option<u32> {
         self.distance
-            .filter(|(at, _)| now.saturating_sub(*at) <= STALE_MS)
+            .filter(|(at, _)| now.saturating_sub(*at) <= DISTANCE_MS)
             .map(|(_, mm)| mm)
     }
 
@@ -157,17 +162,20 @@ impl Estimator {
             track
                 .rssi
                 .retain(|(at, _)| now.saturating_sub(*at) <= WINDOW_MS);
-            if now.saturating_sub(track.last_heard) > STALE_MS {
+            if now.saturating_sub(track.last_heard) > STALE_MS && track.distance(now).is_none() {
                 track.close = false;
                 track.strong_since = None;
                 continue;
             }
+            // A signal clearly too weak says it moved away since.
+            let moved_away = track.smoothed(now).is_some_and(|dbm| dbm < EXIT_DBM);
             let by_distance = track.distance(now).map(|mm| {
-                if track.close {
-                    mm <= EXIT_MM
-                } else {
-                    mm <= ENTER_MM
-                }
+                !moved_away
+                    && if track.close {
+                        mm <= EXIT_MM
+                    } else {
+                        mm <= ENTER_MM
+                    }
             });
             let by_signal = track.smoothed(now).map(|dbm| {
                 if dbm >= ENTER_DBM {
@@ -320,6 +328,25 @@ mod tests {
         e.hear(peer(1), "android", 1_000, Reading::DistanceMm(900));
         e.tick(1_000);
         assert_eq!(e.proximity(&peer(1)), Proximity::Far);
+    }
+
+    /// Wi-Fi Aware says a device came within range once: it stays close
+    /// while it stays, unless its signal says it moved away.
+    #[test]
+    fn a_measured_distance_holds_until_it_lapses_or_the_signal_fades() {
+        let mut e = Estimator::new("android");
+        e.hear(peer(1), "android", 0, Reading::DistanceMm(200));
+        e.tick(0);
+        e.tick(DISTANCE_MS - 100);
+        assert_eq!(e.proximity(&peer(1)), Proximity::Closest);
+        e.tick(DISTANCE_MS + 100);
+        assert_eq!(e.proximity(&peer(1)), Proximity::Far);
+
+        e.hear(peer(2), "android", 10_000, Reading::DistanceMm(200));
+        e.tick(10_000);
+        assert_eq!(e.proximity(&peer(2)), Proximity::Closest);
+        hear_for(&mut e, &[(2, -75)], 10_500, 11_500);
+        assert_eq!(e.proximity(&peer(2)), Proximity::Far);
     }
 
     #[test]

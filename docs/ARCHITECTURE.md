@@ -1132,8 +1132,10 @@ notification, because DexDrop never asked to show notifications.
   that only in front) and stays. Its type is `connectedDevice`, which has
   no daily cap: nearby devices reach DexDrop over the network, and the
   declared `CHANGE_NETWORK_STATE` and `CHANGE_WIFI_STATE` meet its
-  prerequisites. `dataSync` is added while files move. Off, the service
-  runs only while files move, as before.
+  prerequisites. `dataSync` and the Wi-Fi locks are added while a
+  transfer connects or moves files, not while one waits for a device or
+  a retry. Off, the service runs only while transfers are on their way,
+  as before.
 - **`POST_NOTIFICATIONS` is asked for when it first matters**, as a
   transfer or request appears.
 - **Not sticky.** A service the system restarts in a new process would
@@ -1298,8 +1300,8 @@ path was silent. Changes:
   - A scan that heard nothing for 2 minutes is started again.
   - Scan starts keep to 4 in any 30 s (`BleBridge.ScanStarts`): beyond
     5, Android stops delivering results without saying so. A start over
-    the limit, as when seeking (ADR-019) changes the scan mode, waits for
-    the next allowed moment.
+    the limit waits for the next allowed moment. Seeking (ADR-019) never
+    spends one a failure might need.
 - *Saying what happens.*
   - `Radio::status` gives one line from the platform. On Android it
     says:
@@ -1416,15 +1418,21 @@ Bluetooth range and over Wi-Fi Aware stay listed as before.
   readings within 1 s. A device becomes close at −50 dBm or stronger held
   for 400 ms, and stops being close below −60 dBm or after 1.5 s without
   a reading. A Wi-Fi Aware ranged distance of 300 mm or less is close;
-  more than 500 mm is not. **Closest** means close and at least 10 dB
+  more than 500 mm is not. Aware says a device came within range once,
+  not again while it stays, so a distance holds for 5 s
+  (`DISTANCE_MS`), unless the signal drops below −60 dBm. **Closest** means close and at least 10 dB
   stronger than every other device heard. Two devices held about equally
   close are both marked, and neither is guessed. A per-platform-pair
   offset table is in place, at 0 for every pair until tuned on devices.
 - *Looking harder only when it helps* (`Command::Seeking`). While files
   are chosen, the setting is on and the app is in front, the engine polls
-  its radios every 150 ms instead of every 500 ms. Android then scans
-  with `SCAN_MODE_LOW_LATENCY` and advertises at low latency; otherwise
-  it uses the balanced modes.
+  its radios every 150 ms instead of every 500 ms. Android then
+  advertises at low latency (advertising has no start limit) and speeds
+  its scan up to `SCAN_MODE_LOW_LATENCY`, but only with a scan start to
+  spare: Android allows 4 in 30 s, and going to Send and back must not
+  use up the ones a failed scan needs. Seeking off never restarts the
+  scan; a fast scan slows down at its next start (a failure, or the
+  quiet restart).
 - *Wi-Fi Aware is a way to find devices* (Android ⇄ Android,
   `ble/aware.rs`, `AwareBridge.java`). It is a second `ble::Radio`. It
   publishes and subscribes to one fixed service, `dexdrop`, whose
@@ -1452,9 +1460,12 @@ Bluetooth range and over Wi-Fi Aware stay listed as before.
     (`send::send_to`).
   - Cancel (or Escape) keeps the files chosen. The device is not offered
     again until it has moved away and come back.
-  - The offer is withdrawn if another device comes as close, the device
-    moves away, the files are sent another way, or the setting is turned
-    off.
+  - The offer is withdrawn if the files are sent another way or the
+    setting is turned off. If the device stops being the closest
+    (another comes as close, it moves away), the countdown holds for
+    400 ms (`close::GRACE`): back within it, the countdown goes on; still
+    away, the offer is withdrawn, not declined, and the device that is
+    the closest now, if any, is offered instead.
   - Settings › "Send to a device held close" is on by default
     (`Settings::close_send`, `Command::SetCloseSend`).
   - The receiver's consent is unchanged: it is asked as for any send,
@@ -1576,3 +1587,23 @@ Connecting (added the same day):
   attempt (`Route::offered`), not taken for an invitation no one opened.
   The Bluetooth server answers only a device's latest request
   (`BleBridge.latest`), so a late answer is not read as the next one's.
+- **A device's addresses come from its newest resolution.** Of the
+  addresses known before, only those of a family the newest did not
+  bring stay (Android resolves one at a time): a device that moved to
+  another network is not dialed at its old address. Android's NSD
+  follows each service's updates (Android 14's
+  `registerServiceInfoCallback`), or resolves every service again every
+  30 s before it, so a changed TXT record (a code shown, a new name) is
+  seen.
+- **Nothing stays listed for ever.** When discovery stops (`Unavailable`),
+  what it found fades as if lost (8 s, `FADE`) unless found again. A
+  device out of radio range fades the same way after its last handle is
+  lost, so one missed scan does not make it blink out of Nearby.
+- **Accepted transfers reserve their space.** Free space is measured when
+  the user answers, less what the accepted incoming transfers still have
+  to write (an interrupted one resumes into it).
+- **One Wi-Fi network at a time** (`direct::Turns`). A phone or a
+  computer is on one network, so a send that joins another device's
+  network waits for the transfers on the one joined (a minute at most,
+  then its other routes). Transfers to the same network share it, and
+  Wi-Fi Aware data paths need no turn.

@@ -461,7 +461,9 @@ over the radio before the internet. What a handover gave is forgotten
 when it fails, so a retry asks again. Two phones sending to each other
 share one Wi-Fi Direct group (one hosts, the other joins and is offered
 to there), and a link slow to start is answered without after 60 s, in
-time for the asker. ADR-020 lists each rule.
+time for the asker. Sending to several devices that each host a link,
+this device joins one network at a time: the others wait their turn (a
+minute at most) or use their other routes. ADR-020 lists each rule.
 
 ### 4.5 An adaptive link manager, and upgrades in the middle of a transfer
 

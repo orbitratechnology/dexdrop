@@ -978,6 +978,9 @@ async fn handover(
     Ok(None)
 }
 
+/// How long a send waits for the Wi-Fi network another transfer joined.
+const NETWORK_TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Joins the network the device hosts (once for the transfer: later
 /// connections reuse it) and connects to the device there.
 async fn connect_direct(
@@ -991,6 +994,24 @@ async fn connect_direct(
             let link = ctx.direct.clone().ok_or_else(|| {
                 ConnectError::Unreachable("This device cannot join a direct link.".into())
             })?;
+            // One Wi-Fi network at a time: a send to another device's
+            // network waits for the transfers on this one (a minute at
+            // most, then its other routes), rather than take it from them.
+            let turn = if hint.band == dexdrop_core::invitation::Band::Aware {
+                None
+            } else {
+                Some(
+                    ctx.network_turns
+                        .take(&hint.ssid, NETWORK_TURN_WAIT)
+                        .await
+                        .ok_or_else(|| {
+                            ConnectError::Unreachable(
+                                "Another transfer is using this device's Wi-Fi for its direct link."
+                                    .into(),
+                            )
+                        })?,
+                )
+            };
             let wanted = hint.clone();
             let joined = tokio::task::spawn_blocking(move || link.join(&wanted))
                 .await
@@ -1008,7 +1029,8 @@ async fn connect_direct(
                     )));
                 }
             };
-            let joined: Arc<dyn crate::direct::Joined> = Arc::from(joined);
+            let joined: Arc<dyn crate::direct::Joined> =
+                Arc::new(crate::direct::TurnJoined { joined, turn });
             route.joined = Some(joined.clone());
             joined
         }

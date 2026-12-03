@@ -142,6 +142,125 @@ pub trait Joined: Send + Sync {
     }
 }
 
+/// Which Wi-Fi network this device has joined for transfers: one at a
+/// time, since a phone or a computer is on one network (a second join
+/// would take the first transfer's away). Transfers to devices on the same
+/// network share it; one to another network waits its turn. Wi-Fi Aware
+/// data paths need none: several can be up at once.
+#[derive(Default)]
+pub(crate) struct Turns {
+    /// The network's name and how many transfers hold it.
+    held: Mutex<Option<(String, usize)>>,
+    free: tokio::sync::Notify,
+}
+
+/// A turn on a network, given back when dropped.
+pub(crate) struct Turn {
+    turns: std::sync::Arc<Turns>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut held = self.turns.held.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, n)) = held.as_mut() {
+            *n -= 1;
+            if *n == 0 {
+                *held = None;
+                self.turns.free.notify_waiters();
+            }
+        }
+    }
+}
+
+impl Turns {
+    /// A turn on network `ssid`, waiting up to `wait` for another network's
+    /// transfers to finish; `None` if they did not.
+    pub(crate) async fn take(
+        self: &std::sync::Arc<Self>,
+        ssid: &str,
+        wait: std::time::Duration,
+    ) -> Option<Turn> {
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            let freed = self.free.notified();
+            tokio::pin!(freed);
+            freed.as_mut().enable();
+            let taken = {
+                let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+                match held.as_mut() {
+                    None => {
+                        *held = Some((ssid.to_owned(), 1));
+                        true
+                    }
+                    Some((name, n)) if name == ssid => {
+                        *n += 1;
+                        true
+                    }
+                    Some(_) => false,
+                }
+            };
+            if taken {
+                return Some(Turn {
+                    turns: self.clone(),
+                });
+            }
+            tokio::time::timeout_at(until, freed).await.ok()?;
+        }
+    }
+}
+
+/// A joined network and the turn it holds (given back with it).
+pub(crate) struct TurnJoined {
+    pub joined: Box<dyn Joined>,
+    /// Held, not read: dropped with the network.
+    #[allow(dead_code)]
+    pub turn: Option<Turn>,
+}
+
+impl Joined for TurnJoined {
+    fn prepare(&self, socket: &socket2::Socket) -> io::Result<()> {
+        self.joined.prepare(socket)
+    }
+
+    fn host(&self, port: u16) -> Option<std::net::SocketAddr> {
+        self.joined.host(port)
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::Turns;
+    use std::{sync::Arc, time::Duration};
+
+    /// Transfers to one network share it; another network waits until
+    /// the last of them gives it back, or gives up.
+    #[tokio::test]
+    async fn one_network_at_a_time() {
+        let turns = Arc::new(Turns::default());
+        let a = turns.take("DIRECT-a", Duration::ZERO).await.unwrap();
+        let a2 = turns.take("DIRECT-a", Duration::ZERO).await.unwrap();
+        assert!(
+            turns
+                .take("DIRECT-b", Duration::from_millis(50))
+                .await
+                .is_none()
+        );
+        drop(a);
+        let waiting = tokio::spawn({
+            let turns = turns.clone();
+            async move {
+                turns
+                    .take("DIRECT-b", Duration::from_secs(10))
+                    .await
+                    .is_some()
+            }
+        });
+        tokio::task::yield_now().await;
+        drop(a2);
+        assert!(waiting.await.unwrap());
+    }
+}
+
 /// Whether `ip` is on the same /24 as `host`: this device has an address
 /// on the network it joined (the host's DHCP answered).
 #[cfg_attr(

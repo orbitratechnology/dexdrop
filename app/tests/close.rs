@@ -12,7 +12,7 @@ use dexdrop_core::identity::PeerId;
 use dexdrop_net::ble::{self, Radio};
 use nsh_core::{element::Os, geometry::size, prelude::px, time::Clock};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_testing::{Headless, Screen};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -165,6 +165,70 @@ fn cancel_keeps_the_files_and_waits_for_the_device_to_come_back() {
     nearby[0].set_rssi(-80);
     app.wait_for_gone(CLOSE_ROW, WAIT).unwrap();
     nearby[0].set_rssi(-40);
+    app.wait_for_within("id:close-cancel", WAIT).unwrap();
+}
+
+/// Waits for `done` while the app's clock stands still: the radios' news
+/// comes in real time, and a wait on the manual clock would run the
+/// countdown on meanwhile.
+fn wait_still(app: &mut Headless, what: &str, done: impl Fn(&Screen) -> bool) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while let Err(e) = app.wait_until(what, Duration::ZERO, &done) {
+        assert!(std::time::Instant::now() < deadline, "{e}");
+    }
+}
+
+/// The device stops being the closest for a moment (another phone passes
+/// as close): the countdown waits for it and goes on. Away for longer than
+/// the grace, the send is called off, and offered again once it is the
+/// closest (not declined).
+#[test]
+fn a_moment_away_does_not_call_the_send_off() {
+    let _room = room();
+    let Started {
+        mut app,
+        dir,
+        nearby,
+        ..
+    } = start(SETTINGS);
+    choose_a_file(&mut app, &dir);
+    nearby[0].set_rssi(-40);
+    app.wait_for_within("id:close-cancel", WAIT).unwrap();
+
+    // Tab passes as close: Pixel is no longer clearly the one.
+    nearby[1].set_rssi(-42);
+    wait_still(&mut app, "both close", |s| {
+        s.count(CLOSE_ROW).unwrap_or(0) == 2
+    });
+    app.fast_forward(Duration::from_millis(300)).unwrap();
+    assert!(
+        app.screen().id("id:close-cancel").is_ok(),
+        "called off at once"
+    );
+    // Tab moves on within the grace: Pixel's send goes after all.
+    nearby[1].set_rssi(-90);
+    wait_still(&mut app, "only Pixel close", |s| {
+        s.count(CLOSE_ROW).unwrap_or(0) == 1
+    });
+    app.fast_forward(Duration::from_millis(500)).unwrap();
+    assert!(
+        app.screen().id("id:close-cancel").is_ok(),
+        "called off late"
+    );
+
+    // Away for longer than the grace: called off, nothing sent.
+    nearby[1].set_rssi(-42);
+    wait_still(&mut app, "both close", |s| {
+        s.count(CLOSE_ROW).unwrap_or(0) == 2
+    });
+    app.fast_forward(Duration::from_millis(500)).unwrap();
+    app.wait_for_gone("id:close-send-banner", WAIT).unwrap();
+    assert!(
+        app.screen().id("id:stop").is_err(),
+        "sent while not the one"
+    );
+    // The closest again: offered again.
+    nearby[1].set_rssi(-90);
     app.wait_for_within("id:close-cancel", WAIT).unwrap();
 }
 

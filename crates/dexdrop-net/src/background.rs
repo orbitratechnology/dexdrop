@@ -70,8 +70,11 @@ pub struct ServiceView {
     pub percent: Option<u8>,
     /// Something is being sent (the status bar's arrow points up).
     pub upload: bool,
-    /// Files are moving: the service is a data transfer too (Android's
-    /// `dataSync`, with Wi-Fi locks), not only reachable.
+    /// Files are moving, or about to (connecting): the service is a data
+    /// transfer too (Android's `dataSync`, with Wi-Fi locks), not only
+    /// reachable. Not while transfers wait for a device or a retry: the
+    /// locks would keep the Wi-Fi awake for nothing, and Android caps a
+    /// data transfer's day.
     pub moving: bool,
     pub actions: Vec<Action>,
 }
@@ -247,7 +250,12 @@ impl Model {
             },
             percent,
             upload,
-            moving: !all_paused,
+            moving: active.iter().any(|t| {
+                matches!(
+                    t.state,
+                    TransferState::Connecting | TransferState::Transferring
+                )
+            }),
             actions: if all_paused {
                 vec![Action::Resume, Action::Stop]
             } else {
@@ -497,6 +505,24 @@ mod tests {
         assert_eq!(view.actions, vec![Action::Resume, Action::Stop]);
         assert!(!view.moving);
         same(model.commands("resume", ""), vec![Command::Resume([1; 16])]);
+
+        // Waiting to retry: still shown, its Wi-Fi let go.
+        let retrying = TransferState::Interrupted {
+            reason: "The other device left.".into(),
+            retrying: true,
+        };
+        let view =
+            services(&model.apply(&Event::Transfer(transfer(1, Direction::Outgoing, retrying))))[0]
+                .clone()
+                .unwrap();
+        assert!(!view.moving);
+        assert!(view.transfers());
+        model.apply(&Event::Transfer(transfer(
+            1,
+            Direction::Outgoing,
+            TransferState::Waiting,
+        )));
+        assert!(!model.service().unwrap().moving);
 
         // Over: said once, and no service left (not staying reachable).
         let posts = model.apply(&Event::Transfer(transfer(

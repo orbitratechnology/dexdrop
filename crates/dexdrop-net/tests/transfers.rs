@@ -1396,6 +1396,48 @@ async fn a_receive_rate_cap_slows_the_transfer() {
     );
 }
 
+/// Free space that accepted transfers still have to fill is spoken for: a
+/// second transfer that would fit only were the first not under way is
+/// refused, saying why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn accepted_transfers_reserve_their_space() {
+    let a = Node::start("Alice").await;
+    let mut b = Node::start_with("Bob", |c| {
+        c.max_receive_rate = Some(300_000);
+        c.free_space = Some(5_000_000);
+    })
+    .await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("first.bin"), 4_000_000, 1);
+    write_file(&src.path().join("second.bin"), 4_000_000, 2);
+    a.send(Command::SendFiles {
+        target: b.target(),
+        paths: vec![src.path().join("first.bin")],
+    });
+    let first = b.wait_request().await;
+    b.send(accept(first.id));
+    b.wait_state("first under way", |s| *s == TransferState::Transferring)
+        .await;
+    a.send(Command::SendFiles {
+        target: b.target(),
+        paths: vec![src.path().join("second.bin")],
+    });
+    let second = b.wait_request().await;
+    b.send(accept(second.id));
+    let why = b
+        .wait("the second refused", |e| match e {
+            Event::Transfer(t) if t.id == second.id => match &t.state {
+                TransferState::Failed(why) => Some(why.clone()),
+                TransferState::Transferring => panic!("accepted without the space"),
+                _ => None,
+            },
+            _ => None,
+        })
+        .await;
+    assert!(why.contains("space"), "{why}");
+    b.send(Command::Cancel(first.id));
+}
+
 /// By default the engine listens on IPv4 and IPv6 alike: discovery
 /// advertises IPv6 addresses too, and a peer may resolve only those
 /// (Android's NsdManager often does). Sends to 127.0.0.1 and to ::1 both

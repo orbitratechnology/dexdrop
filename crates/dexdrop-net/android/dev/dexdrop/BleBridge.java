@@ -114,6 +114,8 @@ public final class BleBridge {
     /** The app looks for a device brought close (ADR-019): scanning and
      *  advertising as often as Android allows, rather than balanced. */
     private boolean seeking;
+    /** The scan running now is at low latency. */
+    private boolean scanFast;
     /** Bluetooth turning on or off, followed once the radio was started. */
     private BroadcastReceiver adapterWatch;
     /** Started (and not stopped since): what is scheduled later runs only then. */
@@ -451,6 +453,11 @@ public final class BleBridge {
             return times.size() < MAX ? 0 : times.peekFirst() + WINDOW_MS - now;
         }
 
+        /** Whether a start can go now and still leave one for a failure. */
+        synchronized boolean spare(long now) {
+            return waitFor(now) == 0 && times.size() < MAX - 1;
+        }
+
         synchronized void started(long now) {
             times.addLast(now);
         }
@@ -458,7 +465,11 @@ public final class BleBridge {
 
     /** {@code "1"}: scan and advertise at low latency (a device brought
      *  close is heard within a fraction of a second); {@code "0"}: balanced.
-     *  Both are started again in the new mode when running. */
+     *  Advertising starts again in the new mode at once. The scan only
+     *  speeds up, and only with a start to spare: Android allows few starts
+     *  (ScanStarts), which a failed scan needs more; going back to the
+     *  Send page and away must never use them up. A fast scan slows down at
+     *  its next start (a failure or the quiet restart). */
     public synchronized String seeking(String on) {
         boolean wanted = "1".equals(on);
         if (wanted == seeking) {
@@ -466,10 +477,10 @@ public final class BleBridge {
         }
         seeking = wanted;
         try {
-            if (scanner != null && scanning != null) {
+            if (wanted && !scanFast && scanner != null && scanning != null
+                    && starts.spare(SystemClock.elapsedRealtime())) {
                 scanner.stopScan(scanning);
                 scanning = null;
-                // In the new mode now, or once Android allows another start.
                 scan();
             }
             if (advertiser != null && advertising != null) {
@@ -583,6 +594,7 @@ public final class BleBridge {
             }
         };
         starts.started(now);
+        scanFast = seeking;
         scanStartCount++;
         scanStartedAt = now;
         scanningState = "started";

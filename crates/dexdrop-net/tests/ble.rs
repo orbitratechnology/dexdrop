@@ -16,7 +16,10 @@ use dexdrop_core::{
     naming::ConflictPolicy,
     store::Direction,
 };
-use dexdrop_net::{Command, Event, Target, TransferState, ble, direct};
+use dexdrop_net::{
+    Command, Event, Target, TransferState, ble, direct,
+    discovery::{Discovered, DiscoveryEvent},
+};
 
 async fn node(name: &str, room: &str) -> Node {
     node_with(name, room, Arc::new(direct::Loopback::default())).await
@@ -101,7 +104,8 @@ async fn devices_found_over_bluetooth_send_over_the_network_it_hands_over() {
     );
 }
 
-/// A hidden device stops advertising: it leaves the others' Nearby, and
+/// A hidden device stops advertising: it leaves the others' Nearby once
+/// it has faded (8 s: one missed scan does not make it blink out), and
 /// comes back when visible again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hidden_device_leaves_bluetooth_range() {
@@ -110,10 +114,61 @@ async fn a_hidden_device_leaves_bluetooth_range() {
     let bob = node("Bob", room).await;
     let bob_id = bob.status.peer_id;
     sees(&mut alice, bob_id, true).await;
+    let hidden = std::time::Instant::now();
     bob.send(Command::SetVisible(false));
     sees(&mut alice, bob_id, false).await;
+    assert!(
+        hidden.elapsed() >= std::time::Duration::from_secs(8),
+        "gone after {:?}, without fading",
+        hidden.elapsed()
+    );
     bob.send(Command::SetVisible(true));
     sees(&mut alice, bob_id, true).await;
+}
+
+/// Discovery stopping (the network went, the system's service failed)
+/// does not keep what it found listed for ever: those devices fade, as if
+/// lost, unless found again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_found_before_discovery_stopped_fade() {
+    let (gone, back) = (PeerId([7; 32]), PeerId([8; 32]));
+    let found = |peer_id, name: &str| {
+        DiscoveryEvent::Found(Discovered {
+            peer_id,
+            name: name.into(),
+            platform: "linux".into(),
+            addrs: vec!["127.0.0.1:9".parse().unwrap()],
+            code_open: false,
+            avatar: None,
+        })
+    };
+    // Discovery stops once the engine runs: no sooner than this.
+    let stopped = std::time::Instant::now();
+    let mut alice = common::Node::start_with("Alice", move |c| {
+        c.discovered = vec![
+            found(gone, "Gone"),
+            found(back, "Back"),
+            DiscoveryEvent::Unavailable("the network went".into()),
+            found(back, "Back"),
+        ];
+    })
+    .await;
+    alice
+        .wait("the device not found again gone", |e| match e {
+            Event::Peers(peers)
+                if !peers.iter().any(|p| p.peer_id == gone)
+                    && peers.iter().any(|p| p.peer_id == back) =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+    assert!(
+        stopped.elapsed() >= std::time::Duration::from_secs(8),
+        "gone after {:?}, without fading",
+        stopped.elapsed()
+    );
 }
 
 /// Two devices that can both do Wi-Fi Aware hand over to it rather than to
@@ -648,14 +703,14 @@ async fn a_device_listed_but_not_answering_is_asked_over_bluetooth() {
         c.radio = Some(radio);
         c.direct_link = Some(link);
         // Listed at an address where nothing answers.
-        c.listed = vec![dexdrop_net::discovery::Discovered {
+        c.discovered = vec![DiscoveryEvent::Found(Discovered {
             peer_id: bob_id,
             name: "Bob".into(),
             platform: "android".into(),
             addrs: vec!["127.0.0.1:9".parse().unwrap()],
             code_open: false,
             avatar: None,
-        }];
+        })];
     })
     .await;
     sees(&mut alice, bob_id, true).await;

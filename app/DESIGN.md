@@ -116,7 +116,7 @@ remaining check.
 | Diagnostics dialog | `ui::dialog`: the modal fades, the card rises (FadeInUp) | Appears at once |
 | Local-network cover | `ui::cover`: it fades, the content rises | Appears at once |
 | History badge count changes | No motion (a count) | — |
-| A device held close, files chosen (ADR-019) | A medium haptic; the banner rises in (FadeInUp) where toasts show (across the width above the tab bar on phones, the bottom corner on desktops): "Sending to … Held close", Cancel, and a progress bar emptying over 3 s on the app's clock (it runs only while the banner shows); it leaves when sent, cancelled (Cancel, Escape) or withdrawn | Appears at once; the bar still counts down |
+| A device held close, files chosen (ADR-019) | A medium haptic; the banner rises in (FadeInUp) where toasts show (across the width above the tab bar on phones, the bottom corner on desktops): "Sending to … Held close", Cancel, and a progress bar emptying over 3 s on the app's clock (it runs only while the banner shows); the device not the closest for a moment, the bar holds where it is for up to 400 ms rather than leave; it leaves when sent, cancelled (Cancel, Escape) or withdrawn | Appears at once; the bar still counts down |
 
 ### Home
 

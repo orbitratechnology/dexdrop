@@ -3,10 +3,13 @@ package dev.dexdrop;
 import android.content.Context;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
+import android.os.Build;
+import android.os.SystemClock;
 import android.util.Log;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +45,14 @@ public final class NsdBridge {
     private boolean resolving;
     private NsdManager.DiscoveryListener browser;
     private NsdManager.RegistrationListener registration;
+    /** Services found, by name: their TXT records change (a code shown,
+     *  a new name), which Android's browsing does not report again. */
+    private final Map<String, NsdServiceInfo> known = new HashMap<>();
+    /** Android 14+: each service's updates, followed once resolved. */
+    private final Map<String, Object> following = new HashMap<>();
+    /** Before Android 14: when the services were last resolved again. */
+    private long refreshedAt = SystemClock.elapsedRealtime();
+    private static final long REFRESH_MS = 30_000;
 
     /** {@code context}: the application's, which NSH gives the Rust side. */
     public NsdBridge(Context context) {
@@ -70,10 +81,14 @@ public final class NsdBridge {
             @Override public void onStopDiscoveryFailed(String serviceType, int errorCode) {}
 
             @Override public void onServiceFound(NsdServiceInfo info) {
+                synchronized (NsdBridge.this) {
+                    known.put(info.getServiceName(), info);
+                }
                 resolve(info);
             }
 
             @Override public void onServiceLost(NsdServiceInfo info) {
+                unfollow(info.getServiceName());
                 events.add("L" + SEP + info.getServiceName());
             }
         };
@@ -126,6 +141,9 @@ public final class NsdBridge {
     /** Stops browsing and advertising. */
     public synchronized void stop() {
         withdraw();
+        for (String name : new java.util.ArrayList<>(known.keySet())) {
+            unfollow(name);
+        }
         if (browser != null) {
             try {
                 nsd.stopServiceDiscovery(browser);
@@ -138,7 +156,69 @@ public final class NsdBridge {
 
     /** The next event, or null after {@code timeoutMs} without one. */
     public String poll(int timeoutMs) throws InterruptedException {
+        refresh();
         return events.poll(timeoutMs, TimeUnit.MILLISECONDS);
+    }
+
+    /** Before Android 14: every service found is resolved again every
+     *  30 s, so a changed TXT record (a code shown or closed, a new name)
+     *  is seen; Android 14 says so itself ({@link #follow}). */
+    private synchronized void refresh() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now - refreshedAt < REFRESH_MS) {
+            return;
+        }
+        refreshedAt = now;
+        for (NsdServiceInfo info : known.values()) {
+            if (!toResolve.contains(info)) {
+                toResolve.add(info);
+            }
+        }
+        resolveNext();
+    }
+
+    /** Android 14+: follows a resolved service's updates (its TXT record
+     *  and addresses), each said as a new resolution. */
+    private synchronized void follow(NsdServiceInfo info) {
+        if (Build.VERSION.SDK_INT < 34 || following.containsKey(info.getServiceName())) {
+            return;
+        }
+        try {
+            NsdManager.ServiceInfoCallback callback = new NsdManager.ServiceInfoCallback() {
+                @Override public void onServiceInfoCallbackRegistrationFailed(int errorCode) {
+                    synchronized (NsdBridge.this) {
+                        following.remove(info.getServiceName());
+                    }
+                }
+
+                @Override public void onServiceUpdated(NsdServiceInfo updated) {
+                    found(updated);
+                }
+
+                @Override public void onServiceLost() {}
+
+                @Override public void onServiceInfoCallbackUnregistered() {}
+            };
+            nsd.registerServiceInfoCallback(info, Runnable::run, callback);
+            following.put(info.getServiceName(), callback);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot follow " + info.getServiceName() + ": " + e);
+        }
+    }
+
+    private synchronized void unfollow(String name) {
+        known.remove(name);
+        Object callback = following.remove(name);
+        if (callback != null && Build.VERSION.SDK_INT >= 34) {
+            try {
+                nsd.unregisterServiceInfoCallback((NsdManager.ServiceInfoCallback) callback);
+            } catch (RuntimeException ignored) {
+                // Already gone.
+            }
+        }
     }
 
     // Before Android 14 the system resolves one service at a time: queue.
@@ -168,26 +248,34 @@ public final class NsdBridge {
             }
 
             @Override public void onServiceResolved(NsdServiceInfo resolved) {
-                InetAddress host = resolved.getHost();
-                if (host != null) {
-                    StringBuilder txt = new StringBuilder();
-                    for (Map.Entry<String, byte[]> e : resolved.getAttributes().entrySet()) {
-                        if (txt.length() > 0) {
-                            txt.append(TXT_SEP);
-                        }
-                        txt.append(e.getKey()).append('=');
-                        if (e.getValue() != null) {
-                            txt.append(new String(e.getValue(), StandardCharsets.UTF_8));
-                        }
-                    }
-                    String addresses = addresses(resolved, host);
-                    Log.i(TAG, "resolved " + resolved.getServiceName() + " at " + addresses);
-                    events.add("F" + SEP + resolved.getServiceName() + SEP + addresses + SEP
-                            + resolved.getPort() + SEP + txt);
-                }
+                found(resolved);
+                follow(info);
                 done();
             }
         });
+    }
+
+    /** Says a resolved service: its name, addresses, port and TXT record. */
+    @SuppressWarnings("deprecation")
+    private void found(NsdServiceInfo resolved) {
+        InetAddress host = resolved.getHost();
+        if (host == null) {
+            return;
+        }
+        StringBuilder txt = new StringBuilder();
+        for (Map.Entry<String, byte[]> e : resolved.getAttributes().entrySet()) {
+            if (txt.length() > 0) {
+                txt.append(TXT_SEP);
+            }
+            txt.append(e.getKey()).append('=');
+            if (e.getValue() != null) {
+                txt.append(new String(e.getValue(), StandardCharsets.UTF_8));
+            }
+        }
+        String addresses = addresses(resolved, host);
+        Log.i(TAG, "resolved " + resolved.getServiceName() + " at " + addresses);
+        events.add("F" + SEP + resolved.getServiceName() + SEP + addresses + SEP
+                + resolved.getPort() + SEP + txt);
     }
 
     /**

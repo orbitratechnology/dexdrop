@@ -86,11 +86,13 @@ pub struct EngineConfig {
     /// asker waits 75 s for its answer, so the default 60 s leaves the
     /// housekeeping tick (5 s) and the radio time (ADR-020).
     pub hosting_budget: Duration,
-    /// Devices taken as found on the network when the engine starts, as
-    /// discovery would list them (tests: a device listed and not
-    /// answering there).
+    /// The free space the download folder is taken to have (tests).
     #[doc(hidden)]
-    pub listed: Vec<crate::discovery::Discovered>,
+    pub free_space: Option<u64>,
+    /// What discovery is taken to have said when the engine starts (tests:
+    /// a device listed and not answering there, discovery stopping).
+    #[doc(hidden)]
+    pub discovered: Vec<DiscoveryEvent>,
 }
 
 impl EngineConfig {
@@ -117,7 +119,8 @@ impl EngineConfig {
             radio: None,
             invitation_ttl: DEFAULT_TTL_SECS,
             hosting_budget: Duration::from_secs(60),
-            listed: Vec::new(),
+            free_space: None,
+            discovered: Vec::new(),
         }
     }
 }
@@ -287,6 +290,7 @@ pub async fn spawn(
         asking: Mutex::new(HashSet::new()),
         hosting_for: Mutex::new(HashSet::new()),
         joining: Mutex::new(HashMap::new()),
+        network_turns: Default::default(),
         hosted: Mutex::new(None),
         direct_failure: Mutex::new(None),
         browsers: Default::default(),
@@ -422,6 +426,7 @@ pub async fn spawn(
         start_after_stop: None,
         discovery_retry: None,
         fading: HashMap::new(),
+        radio_fading: HashMap::new(),
         radio_card: None,
         radio_failed: None,
         radio_polling: false,
@@ -600,6 +605,8 @@ pub(crate) struct Ctx {
     /// when: asked by one of them meanwhile, this device joins that group
     /// rather than host a second ([`JOINING_FOR`]).
     pub joining: Mutex<HashMap<PeerId, Instant>>,
+    /// The Wi-Fi network joined for transfers: one at a time.
+    pub network_turns: Arc<crate::direct::Turns>,
 }
 
 /// How long a group handed over is taken to be up for its host's own
@@ -895,6 +902,10 @@ struct Actor {
     /// seconds, so one lost announcement (a phone's Wi-Fi napping, a busy
     /// network dropping multicast) does not make them blink out and back.
     fading: HashMap<PeerId, Instant>,
+    /// Devices whose last radio handle was lost, and when they go from the
+    /// list: the same fade as the network's, so one that drops out of a
+    /// scan for a moment does not blink out of Nearby.
+    radio_fading: HashMap<PeerId, Instant>,
     /// The card the radio serves now (`None`: off).
     radio_card: Option<crate::ble::Card>,
     /// When the radio last could not start (Bluetooth off, not allowed):
@@ -1226,8 +1237,8 @@ impl Actor {
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut slow_tick = tokio::time::interval(Duration::from_secs(5));
-        for found in std::mem::take(&mut self.config.listed) {
-            self.discovery_event(DiscoveryEvent::Found(found));
+        for event in std::mem::take(&mut self.config.discovered) {
+            self.discovery_event(event);
         }
         loop {
             tokio::select! {
@@ -1723,10 +1734,14 @@ impl Actor {
             self.record_history(&snap);
             return;
         }
-        if request
-            .free_space
-            .is_some_and(|free| free < request.total_bytes)
-        {
+        // Measured again now (the request may have waited), less what the
+        // transfers accepted before still have to write: two accepted at
+        // once must not both count on the same free space.
+        let free = self
+            .free_space(&request.destination)
+            .or(request.free_space)
+            .map(|free| free.saturating_sub(self.reserved_bytes(id)));
+        if free.is_some_and(|free| free < request.total_bytes) {
             let _ = decide.send(Decision::Reject(RejectReason::NotEnoughSpace));
             let t = self.transfers.get_mut(&id).expect("present");
             t.snap.state = TransferState::Failed("Not enough free space.".into());
@@ -1754,6 +1769,29 @@ impl Actor {
         }
         let journal = new_journal(&request, &offer, conflict);
         self.start_incoming(id, journal, decide);
+    }
+
+    /// Free space where `dir` is.
+    fn free_space(&self, dir: &std::path::Path) -> Option<u64> {
+        self.config
+            .free_space
+            .or_else(|| dexdrop_core::fsutil::available_space(dir))
+    }
+
+    /// What the accepted incoming transfers other than `except` still have
+    /// to write: free space already spoken for (an interrupted one resumes
+    /// into it).
+    fn reserved_bytes(&self, except: TransferId) -> u64 {
+        self.transfers
+            .iter()
+            .filter(|(id, t)| {
+                **id != except
+                    && t.snap.direction == Direction::Incoming
+                    && t.snap.state != TransferState::Requested
+                    && !t.snap.state.is_finished()
+            })
+            .map(|(_, t)| t.snap.total_bytes.saturating_sub(t.snap.bytes_done))
+            .sum()
     }
 
     fn start_incoming(
@@ -2023,6 +2061,7 @@ impl Actor {
                         continue;
                     }
                     found.push(card.peer_id);
+                    self.radio_fading.remove(&card.peer_id);
                     let mut peers = lock(&self.ctx.ble_peers);
                     // A handle is one device's: one that now says it is
                     // another (a new identity) leaves the old entry.
@@ -2048,18 +2087,19 @@ impl Actor {
                 }
                 RadioEvent::Lost { handle } => {
                     let mut peers = lock(&self.ctx.ble_peers);
-                    let mut gone = Vec::new();
                     for (id, p) in peers.iter_mut() {
-                        let before = p.handles.len();
-                        p.handles.retain(|h| *h != handle);
-                        changed |= p.handles.len() != before;
-                        if p.handles.is_empty() {
-                            gone.push(*id);
+                        if !p.handles.contains(&handle) {
+                            continue;
                         }
-                    }
-                    for id in gone {
-                        peers.remove(&id);
-                        self.proximity.forget(&id);
+                        // Its last way: kept (as it was) while it fades.
+                        if p.handles.len() == 1 {
+                            self.radio_fading
+                                .entry(*id)
+                                .or_insert_with(|| Instant::now() + FADE);
+                        } else {
+                            p.handles.retain(|h| *h != handle);
+                            changed = true;
+                        }
                     }
                 }
                 RadioEvent::Heard {
@@ -2856,17 +2896,9 @@ impl Actor {
     fn discovery_event(&mut self, event: DiscoveryEvent) {
         match event {
             DiscoveryEvent::Found(mut found) => {
-                // Addresses are added to, not replaced: an announcement
-                // claiming a device's ID with another address cannot make
-                // the real one unreachable (the TLS identity is checked at
-                // each address anyway).
                 let mut peers = lock(&self.ctx.peers);
                 if let Some(known) = peers.get(&found.peer_id) {
-                    for addr in &known.addrs {
-                        if !found.addrs.contains(addr) && found.addrs.len() < 8 {
-                            found.addrs.push(*addr);
-                        }
-                    }
+                    merge_addrs(&mut found.addrs, &known.addrs);
                 }
                 let peer = found.peer_id;
                 peers.insert(peer, found);
@@ -2884,6 +2916,12 @@ impl Actor {
                 }
             }
             DiscoveryEvent::Unavailable(reason) => {
+                // What it found fades as if lost: kept for ever, a device
+                // gone meanwhile stayed listed until discovery came back.
+                let fade_at = Instant::now() + FADE;
+                for id in lock(&self.ctx.peers).keys() {
+                    self.fading.entry(*id).or_insert(fade_at);
+                }
                 self.discovery_status = DiscoveryStatus::Unavailable(reason);
                 self.emit_status();
                 // Not for good: it starts again after a while (doubling, to
@@ -3031,7 +3069,7 @@ impl Actor {
             trusted: trusted.is_some(),
             via_invitation,
             destination,
-            free_space: dexdrop_core::fsutil::available_space(
+            free_space: self.free_space(
                 settings
                     .download_dir
                     .as_deref()
@@ -3256,6 +3294,22 @@ impl Actor {
             for id in &gone {
                 self.fading.remove(id);
                 peers.remove(id);
+            }
+            drop(peers);
+            self.emit_peers();
+        }
+        let gone: Vec<PeerId> = self
+            .radio_fading
+            .iter()
+            .filter(|(_, at)| now >= **at)
+            .map(|(id, _)| *id)
+            .collect();
+        if !gone.is_empty() {
+            let mut peers = lock(&self.ctx.ble_peers);
+            for id in &gone {
+                self.radio_fading.remove(id);
+                peers.remove(id);
+                self.proximity.forget(id);
             }
             drop(peers);
             self.emit_peers();
@@ -3905,6 +3959,52 @@ mod listener_tests {
     async fn the_listener_binds() {
         let listener = bind_listener(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0).unwrap();
         assert_ne!(listener.local_addr().unwrap().port(), 0);
+    }
+}
+
+/// A device's addresses from its newest resolution (`found`), first. Of
+/// the earlier ones (`known`), only those of a family it did not bring stay
+/// (Android resolves one address at a time): a device that moved to another
+/// network leaves no stale IPv4 behind to dial, and an announcement claiming
+/// its ID cannot take the place of both its families (the TLS identity is
+/// checked at each address anyway). Eight at most.
+fn merge_addrs(found: &mut Vec<SocketAddr>, known: &[SocketAddr]) {
+    let has_v4 = found.iter().any(SocketAddr::is_ipv4);
+    let has_v6 = found.iter().any(SocketAddr::is_ipv6);
+    for addr in known {
+        let covered = if addr.is_ipv4() { has_v4 } else { has_v6 };
+        if !covered && !found.contains(addr) && found.len() < 8 {
+            found.push(*addr);
+        }
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::merge_addrs;
+    use std::net::SocketAddr;
+
+    fn a(s: &str) -> SocketAddr {
+        s.parse().unwrap()
+    }
+
+    /// A device that moved to another network is dialed at its new
+    /// address only; one resolved a family at a time keeps the other.
+    #[test]
+    fn the_newest_resolution_replaces_its_family() {
+        let mut found = vec![a("192.168.2.7:4000")];
+        merge_addrs(
+            &mut found,
+            &[a("192.168.1.7:4000"), a("[2001:db8::7]:4000")],
+        );
+        assert_eq!(found, vec![a("192.168.2.7:4000"), a("[2001:db8::7]:4000")]);
+
+        let mut found = vec![a("[2001:db8::8]:4000")];
+        merge_addrs(
+            &mut found,
+            &[a("192.168.1.7:4000"), a("[2001:db8::7]:4000")],
+        );
+        assert_eq!(found, vec![a("[2001:db8::8]:4000"), a("192.168.1.7:4000")]);
     }
 }
 
