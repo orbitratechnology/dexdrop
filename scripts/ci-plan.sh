@@ -57,6 +57,16 @@ map_files() {
         out+=(android apple app) ;;
       crates/dexdrop-net/src/discovery/bonjour.rs)
         out+=(apple engine) ;;
+      # A platform's own modules (Bluetooth, the direct link): their `cfg`
+      # is where they are declared, not in their own lines.
+      crates/dexdrop-net/src/*/win.rs)
+        out+=(windows engine) ;;
+      crates/dexdrop-net/src/*/linux.rs)
+        out+=(linux engine) ;;
+      crates/dexdrop-net/src/*/apple.rs)
+        out+=(apple engine) ;;
+      crates/dexdrop-net/src/*/android.rs | crates/dexdrop-net/src/ble/aware.rs)
+        out+=(android engine app) ;;
       scripts/ios-sim-check.sh | scripts/macos-ui-check.sh)
         out+=(apple) ;;
       # The browser's DexDrop (ADR-012): its client, the devices' side of
@@ -210,6 +220,10 @@ self_test() {
   expect "app/src/web.rs" "" "app web"
   expect "deploy/vercel/vercel.json" "" "web"
   expect "crates/dexdrop-web/src/lib.rs" "" "app engine web"
+  expect "crates/dexdrop-net/src/ble/win.rs" "" "engine windows"
+  expect "crates/dexdrop-net/src/direct/linux.rs" "" "engine linux"
+  expect "crates/dexdrop-net/src/ble/apple.rs" "" "apple engine"
+  expect "crates/dexdrop-net/src/ble/aware.rs" "" "android app engine"
   expect "scripts/ios-sim-check.sh" "" "apple"
   expect "scripts/desktop-check.py" "" "linux windows apple"
   expect "scripts/fixtures/dexdrop-check.jpg" "" "android apple"

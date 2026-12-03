@@ -279,8 +279,14 @@ A run does only what it needs. Its first job, **Plan**
   Java bridges, `jvm.rs`, `apps.rs`, `assets.rs`, `nsd.rs`,
   `app/src/android.rs`, `scripts/android-*`; Apple: `dexdrop-photos`; both phones: `dexdrop-nfc`, `dexdrop-scan`, `scripts/build-aar.sh`; Apple also
   `bonjour.rs`, the iOS and macOS check scripts; `desktop-check.py`: the
-  three desktops), and so does any changed Rust line under
-  `cfg(target_os = …)` / `target_arch = "wasm32"`.
+  three desktops; each platform's own Bluetooth and direct-link modules,
+  `src/ble/*` and `src/direct/*` named `win.rs`, `linux.rs`, `apple.rs`,
+  `android.rs`, and `ble/aware.rs`), and so does any changed Rust line
+  under `cfg(target_os = …)` / `target_arch = "wasm32"`.
+
+A newer push to a branch cancels its push run still going. Manual runs
+(Run workflow) are a group of their own, so asking for one package does
+not cancel the push's run.
 
 Artifacts are per platform (`dexdrop-android`, `dexdrop-windows-x86_64`,
 `dexdrop-linux-x86_64`, `dexdrop-macos-arm64-unsigned`,
