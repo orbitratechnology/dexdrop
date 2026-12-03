@@ -18,6 +18,12 @@ Colors come only from `theme.json` tokens (`ui::tokens`); radius, type and
 motion come from its scales. Overlays use `ui::sheet`, `ui::dialog`,
 `ui::confirm`.
 
+Before an NSH API decision, ask NSH's MCP server (`nsh-preview` in
+`.mcp.json`, https://mcp.nsh.dev, tool `docs`, e.g. topics
+`elements/nav-stack`, `modules/nsh-mobile`) and https://nsh.dev/docs: the
+local skills can be older than the NSH in use. Prefer what NSH documents
+natively over a workaround.
+
 ## Testing: NSH's recommendations are the primary way, on every platform
 
 Follow `docs/TESTING.md` (from https://nsh.dev/docs/testing-and-trace.md):
