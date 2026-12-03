@@ -205,6 +205,9 @@ pub struct PeerInfo {
     pub via: Via,
     /// How close it is (ADR-019): held against this device or not.
     pub proximity: Proximity,
+    /// How well its radio is heard (Bluetooth, Wi-Fi Aware): where Home's
+    /// radar places it.
+    pub reach: Reach,
 }
 
 /// The ways a nearby device was found. A device found several ways is
@@ -230,6 +233,19 @@ pub enum Proximity {
     /// Held close, and clearly closer than any other device: the one to
     /// send to.
     Closest,
+}
+
+/// How well a nearby device's radio is heard, coarsely and steadily (it
+/// changes only past a margin): the rings of Home's radar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Reach {
+    /// Not heard by radio: found on the network, or over the internet.
+    #[default]
+    Unknown,
+    /// Heard faintly: across the room, or further.
+    Faint,
+    /// Heard well: in the same room, a few steps away.
+    Strong,
 }
 
 /// Where a transfer stands.

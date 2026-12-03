@@ -3504,6 +3504,7 @@ impl Actor {
                         aware,
                     },
                     proximity: self.proximity.proximity(&d.peer_id),
+                    reach: self.proximity.reach(&d.peer_id),
                 }
             })
             .collect();
@@ -3531,6 +3532,7 @@ impl Actor {
                     aware: in_range.aware(),
                 },
                 proximity: self.proximity.proximity(id),
+                reach: self.proximity.reach(id),
             });
         }
         drop(radio);
@@ -3552,6 +3554,7 @@ impl Actor {
                     avatar: k.avatar.clone(),
                     via: Via::default(),
                     proximity: Proximity::Far,
+                    reach: dexdrop_core::api::Reach::Unknown,
                 });
             }
         }

@@ -1474,6 +1474,15 @@ Bluetooth range and over Wi-Fi Aware stay listed as before.
   guessing when one device is nearby. Here nothing is guessed: the user
   brings the device close, it has to be clearly the closest, and there is
   time to cancel.
+- *Reach, for the radar.* Besides held close or not, the estimator keeps
+  a coarse `Reach` for each device (`PeerInfo::reach`): `Strong` (the
+  signal at −70 dBm or more, or a measured distance read as one), `Faint`
+  (heard, weaker), `Unknown` (no reading for 5 s, or never heard by
+  radio). Falling back from `Strong` takes a signal under −78 dBm, so a
+  device does not hop between rings. Home's radar places a device by it:
+  held close on the inner ring, `Strong` on the middle one, the rest on
+  the outer one (`app/DESIGN.md`, Home). It only places; nothing is sent
+  on it.
 
 **Not done yet.**
 

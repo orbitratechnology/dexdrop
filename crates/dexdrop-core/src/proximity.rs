@@ -24,7 +24,10 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::{api::Proximity, identity::PeerId};
+use crate::{
+    api::{Proximity, Reach},
+    identity::PeerId,
+};
 
 /// Close from this signal, held for [`HOLD_MS`].
 pub const ENTER_DBM: i16 = -50;
@@ -48,6 +51,14 @@ pub const EXIT_MM: u32 = 500;
 /// How long a measured distance holds: Wi-Fi Aware reports a device within
 /// range as it comes in, not again while it stays there.
 pub const DISTANCE_MS: u64 = 5_000;
+/// The signal at or above which a device counts as heard well (in the room).
+pub const STRONG_DBM: i16 = -70;
+/// The signal under which a device heard well counts as faint again: the
+/// gap keeps a device from hopping between the radar's rings.
+pub const FAINT_DBM: i16 = -78;
+/// How long a device stays at its reach with no reading (radios report
+/// every second or so).
+pub const REACH_MS: u64 = 5_000;
 
 /// What to add to a reading of a device of platform `theirs`, heard on a
 /// device of platform `ours`, so one threshold serves every pair. All zero
@@ -75,6 +86,7 @@ struct Track {
     close: bool,
     last_heard: u64,
     proximity: Proximity,
+    reach: Reach,
 }
 
 impl Track {
@@ -215,8 +227,29 @@ impl Estimator {
             };
             changed |= proximity != track.proximity;
             track.proximity = proximity;
+            let reach = if proximity != Proximity::Far {
+                Reach::Strong
+            } else if now.saturating_sub(track.last_heard) > REACH_MS {
+                Reach::Unknown
+            } else {
+                match track.strength(now) {
+                    Some(dbm) if dbm >= STRONG_DBM => Reach::Strong,
+                    Some(dbm) if track.reach == Reach::Strong && dbm >= FAINT_DBM => Reach::Strong,
+                    Some(_) => Reach::Faint,
+                    // Heard lately, no fresh reading: as it was.
+                    None if track.reach != Reach::Unknown => track.reach,
+                    None => Reach::Faint,
+                }
+            };
+            changed |= reach != track.reach;
+            track.reach = reach;
         }
         changed
+    }
+
+    /// How well `peer` is heard as of the last [`Estimator::tick`].
+    pub fn reach(&self, peer: &PeerId) -> Reach {
+        self.tracks.get(peer).map(|t| t.reach).unwrap_or_default()
     }
 
     /// `peer`'s proximity as of the last [`Estimator::tick`].
@@ -255,6 +288,25 @@ mod tests {
         assert_eq!(e.proximity(&peer(1)), Proximity::Far, "not yet held");
         hear_for(&mut e, &[(1, -40)], 400, 500);
         assert_eq!(e.proximity(&peer(1)), Proximity::Closest);
+    }
+
+    /// The radar's rings: heard well, faint, then not at all; a signal
+    /// wavering in the gap keeps its ring.
+    #[test]
+    fn reach_follows_the_signal_with_a_margin() {
+        let mut e = Estimator::new("android");
+        assert_eq!(e.reach(&peer(1)), Reach::Unknown);
+        hear_for(&mut e, &[(1, -85)], 0, 1_000);
+        assert_eq!(e.reach(&peer(1)), Reach::Faint);
+        hear_for(&mut e, &[(1, -65)], 1_100, 2_500);
+        assert_eq!(e.reach(&peer(1)), Reach::Strong);
+        hear_for(&mut e, &[(1, -74)], 2_600, 4_000);
+        assert_eq!(e.reach(&peer(1)), Reach::Strong, "within the margin");
+        hear_for(&mut e, &[(1, -82)], 4_100, 5_500);
+        assert_eq!(e.reach(&peer(1)), Reach::Faint);
+        // Silent past REACH_MS: not heard any more.
+        assert!(e.tick(5_500 + REACH_MS + 1));
+        assert_eq!(e.reach(&peer(1)), Reach::Unknown);
     }
 
     #[test]
