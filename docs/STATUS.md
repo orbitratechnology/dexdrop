@@ -25,9 +25,10 @@ every action, and the platform's own controls where NSH has them.
   native navigation stack (`nav_stack`, back by swipe or the system's back
   button). The tab bar is the system's (`UITabBar`, Liquid Glass on iOS 26;
   Material 3 on Android); desktops and the web get a sidebar with the same
-  tabs. On Android the bar sits in a view of its own size: under NSH 0.8.0
-  the pages beneath it took every press on a tab, and no tab switched on
-  phones (fixed 2026-12-03; ADR-018's phone runs). Pressing the tab already
+  tabs. Under NSH 0.8.0 the pages beneath Android's bar took every press
+  on a tab, and no tab switched on phones (worked around 2026-12-03 with a
+  view of the bar's size; NSH 0.8.1 fixed it, #4056, and the bar sits on
+  the pages again; ADR-006). Pressing the tab already
   shown goes back to its root, and at the root scrolls it to the top. The
   bar shows on the tab roots only: on phones every page pushed above them
   (Send, Receive, a transfer, a History entry, the media browser, …) has
@@ -177,7 +178,7 @@ names the test or check; "Gap" is what is still missing.
 | FR-021 Join by invitation/code | P0 | Done | Code entry (sends on its eighth character), paste, QR from a camera or a picture (sends at once); a code entered before choosing files is kept for Send's button; SPAKE2 for codes, tried against up to 8 nearby devices (engine tests, `app/tests/camera.rs`, CI on iOS, Android, macOS) | |
 | FR-022 Expiry | P0 | Done | 10 min, 5 attempts, replay rejected (engine tests `invitations_are_single_use`, `code_guesses_are_limited…`) | |
 | FR-023 Confirm peer | P0 | Done | Name, platform and the 6-digit verification number on both screens | |
-| FR-024 Camera QR | P1 | Done | Phones scan live (ADR-016, docs/SCANNING.md): "Scan QR" (the *Enter a code* sheet, Receive's *Their QR* sheet) opens the camera full screen until it sees an invitation or its web link, passing other codes over, and the invitation goes at once with nothing to press: Android's own scanner activity (Camera2, frames read by DexDrop's `rqrr` decoder in Rust), iOS's AVFoundation (`AVCaptureMetadataOutput`), in `crates/dexdrop-scan`; where nothing scans live, the system camera's photo is read (`nsh-extra`'s `camera`). Tested headless with a fake scanner (`app/tests/scan.rs`) and the photo's fake (`tests/camera.rs`); frames decoded in `dexdrop_core` and `dexdrop-scan` tests; both phones' code type-checked and linted | Not yet tried on a phone (the simulator and emulator have no real camera); NSH (0.7.2 and 0.8.0) has no camera preview of its own, hence DexDrop's |
+| FR-024 Camera QR | P1 | Done | Phones scan live (ADR-016, docs/SCANNING.md): "Scan QR" (the *Enter a code* sheet, Receive's *Their QR* sheet) opens the camera full screen until it sees an invitation or its web link, passing other codes over, and the invitation goes at once with nothing to press: Android's own scanner activity (Camera2, frames read by DexDrop's `rqrr` decoder in Rust), iOS's AVFoundation (`AVCaptureMetadataOutput`), in `crates/dexdrop-scan`; where nothing scans live, the system camera's photo is read (`nsh-extra`'s `camera`). Tested headless with a fake scanner (`app/tests/scan.rs`) and the photo's fake (`tests/camera.rs`); frames decoded in `dexdrop_core` and `dexdrop-scan` tests; both phones' code type-checked and linted | Not yet tried on a phone (the simulator and emulator have no real camera); NSH (0.7.2 to 0.8.1) has no camera preview of its own, hence DexDrop's |
 | FR-025 QR from image | P1 | Done | App and CLI (tests) | |
 | NFC tap (beyond the PRD) | — | Partial | Send › choose files › touch phones, with no device to choose: the invitation read names the device (ADR-015, docs/NFC.md). Android is readable on any page while DexDrop is in front (host card emulation, `crates/dexdrop-nfc`) and reads by itself on Send; an iPhone sends with one button (Core NFC) and takes an Android phone's files on Receive (*Sending to an iPhone?* on the Android phone). The APDU exchange tested in `dexdrop_core::nfc`; the flows headless with a fake backend speaking it, a tap delivering a file byte-identical to an engine in the test (`app/tests/nfc.rs`); the Android and iOS code type-checked and linted for both targets; `nfc.aar`'s manifest and resources linked by aapt2 | Not yet run on phones (emulators and simulators have no NFC); the Core NFC entitlement waits for the device signing (docs/PACKAGING.md); iPhone ⇄ iPhone cannot tap (iOS reads only) |
 | FR-030 Select files | P0 | Done | Desktop dialogs (CI macOS Open panel); iOS Photos/Files pickers (iOS Simulator); Android picker (CI) | |
@@ -245,7 +246,7 @@ Audited 2026-11-23 against the PRD's technology stack.
 
 | Layer | Recommended | DexDrop | Status |
 |---|---|---|---|
-| UI | NSH.dev | NSH 0.8.0, Rust-only (the system's switch and segmented control from `nsh-system-controls`, the share sheet from `nsh-extra`); native tab bar, headers, pickers, video | Done |
+| UI | NSH.dev | NSH 0.8.1, Rust-only (the system's switch and segmented control from `nsh-system-controls`, the share sheet from `nsh-extra`); native tab bar, headers, pickers, video | Done |
 | Core | Rust + Tokio, UI-independent | `dexdrop-core` (protocol, identity, manifest, journal; no I/O) and `dexdrop-net` (engine on Tokio); the app only sends commands and renders events | Done |
 | Separate modules | discovery / connection / orchestration / streaming | `discovery/`, `tls.rs` + `remote.rs` (connection), `engine.rs` (orchestration), `session.rs` (streaming); sessions run over any `AsyncRead + AsyncWrite` (`BoxLink`), so a transport is swappable | Done |
 | Discovery | mDNS + DNS-SD, Bonjour, Android NSD | Bonjour on Apple, NSD on Android, mdns-sd on Windows and Linux (not Avahi's API; it shares the port) | Done |

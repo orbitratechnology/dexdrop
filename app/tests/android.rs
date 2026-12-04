@@ -128,7 +128,7 @@ fn send_offers_its_choices_in_thumb_reach() {
     );
     assert!(next.1 > 640.0 * 0.6, "Choose device is at {} pt", next.1);
     // It sits where the tab bar is on a root, and a press there is the
-    // page's: the bar's wrapper (`shell::android_tab_bar`) lets the strip go.
+    // page's: a bar a pushed page hid takes no touches (NSH's `TabBar`).
     assert!(
         next.1 + next.3 > bar_top,
         "Choose device ends at {} pt, still above the tab bar's {bar_top}",

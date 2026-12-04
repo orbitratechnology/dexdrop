@@ -435,6 +435,42 @@ Rust. Tests:
 the packaged APK's manifest back (permissions, queries, the share-sheet
 filters, the icon, the bridges' classes).
 
+### 0.8.1 (patch release)
+
+NSH 0.8.1 (https://github.com/longbridge/nsh/releases/tag/v0.8.1): 108
+performance and bug fixes, no new public API, nothing breaking. Its
+upgrade steps are the CLI (`nsh update`, or the install script with
+`NSH_VERSION=v0.8.1`) and the pins. What it changed for DexDrop:
+
+- **A workaround goes.** Android's runtime now counts a native
+  component's own views when it picks the child a touch lands on, also
+  under `box-none` (#4056, `TouchTracker`), so a press on the system's
+  tab bar is the bar's, not the page's under it. The bar sits on the
+  pages as NSH's guide shows; the view DexDrop wrapped it in
+  (`shell::android_tab_bar`, 0.8.0) is gone. Its test id
+  `native-tab-bar` is the bar's own. CI's emulator check, which presses
+  each tab and waits for words on its page, is what proves it.
+- **Unchanged, so these stay.** The release lists no fix for the web
+  test runner's empty screen (its runner's changes are import paths), so
+  the browser check stays in Playwright; `nsh test --target web` has not
+  been tried again on 0.8.1. Android's tab bar still takes only a
+  tint (no new API), so `dexdrop_net::system_bars` paints it.
+- **Taken as is.** Lists, layout and idle collections faster; memory on
+  Windows, Linux and Android; the keyboard inset of a scroll view only as
+  tall as the part the keyboard covers (none for a page already lifted
+  above it); `whitespace_nowrap` with `overflow_hidden` and
+  `text_ellipsis` ending in an ellipsis; local videos on iOS and Android
+  under declared capabilities (DexDrop declares none); select, menu and
+  tree typeahead taking Space between letters; and the platforms' fixes.
+- **The agent skills stay.** `skills-lock.json` pins a later `main`
+  than v0.8.1's skills (which still show the deprecated `Screen`).
+
+Pins (`=0.8.1`), `nsh.json`'s range (`>=0.8.1, <0.9`: 0.8.0's tab bar
+needs the wrapper) and CI's `NSH_VERSION` moved together; the camera
+preview DexDrop draws itself (ADR-016) and NFC's reach into
+`Permissions.front()` stay, both unchanged in 0.8.1. Rust stays at
+1.97+.
+
 ### 0.8.0
 
 NSH 0.8.0 (https://github.com/longbridge/nsh/releases/tag/v0.8.0, the last
@@ -1340,15 +1376,17 @@ each other. Three things were wrong:
     `state` and `last_failure`. The latter is why the direct link was
     last not used, on either side: hosting failed, joining or reaching it
     failed, or the device answered without one.
-- *The tab bar took no presses on Android* (see ADR-010's shell, and
-  `shell::android_tab_bar`). NSH 0.8.0's Android runtime gives a touch to
+- *The tab bar took no presses on Android* (see ADR-010's shell). NSH
+  0.8.0's Android runtime gives a touch to
   the topmost child with an NSH view under it (`Box.coverAt`), and makes
   every other child refuse it. The system's tab bar is `box-none` with
   Material's views inside, so it never counted. The tab pages reach under
   it and took every press. The bar now sits in a plain view of its own
   size (80 dp above the system's navigation), which counts and passes
   the touch on. CI's emulator check had passed anyway: it waited for the
-  tab's own label. It now waits for words on the page.
+  tab's own label. It now waits for words on the page. NSH 0.8.1 fixed
+  the routing (#4056: a native component's own views count, also under
+  `box-none`), and the wrapper went (ADR-006's 0.8.1).
 
 **The third run (2026-12-03): Wi-Fi Direct "busy", a PC's scan going
 stale.**

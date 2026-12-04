@@ -236,20 +236,29 @@ fn android_tabs_are_the_systems() {
         .unwrap();
 }
 
-/// Android's bar sits in a view of its own size, the last of the phone's
-/// layout, so NSH's runtime gives it the touches on the tabs rather than to
-/// the pages under it (a tab pressed on a phone did nothing): the window's
-/// width, its bottom edge, the bar's 80 dp above the system's navigation.
+/// Android's tabs are the system's bar itself, on the pages along the
+/// bottom edge as NSH's guide shows, the window's width (no wrapper: since
+/// NSH 0.8.1 a touch on its items is the bar's, #4056). Headless lays it
+/// out without height: the system sizes it on the device.
 #[test]
-fn android_tab_bar_takes_its_touches() {
-    let (mut app, _dir) = start(as_android);
-    let (x, y, w, h) = frame(&mut app, "id:native-tab-bar");
-    assert_eq!((x, w), (0.0, 360.0), "not the window's width");
-    assert!(h >= 80.0, "{h} pt tall: shorter than the bar");
-    assert_eq!(y + h, 760.0, "not at the bottom edge");
-    // Pages still reach under it, their buttons clear of it.
-    let send = frame(&mut app, "id:send");
-    assert!(send.1 + send.3 <= y, "Send is under the tab bar");
+fn android_tab_bar_is_the_systems_at_the_bottom() {
+    let (app, _dir) = start(as_android);
+    let bar = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.test_id.as_deref() == Some("native-tab-bar"))
+        .expect("the system's tab bar")
+        .bounds;
+    assert_eq!(
+        (bar.origin.x.0, bar.size.width.0),
+        (0.0, 360.0),
+        "not the window's width"
+    );
+    assert!(
+        (bar.origin.y.0 + bar.size.height.0 - 760.0).abs() < 1.0,
+        "not along the bottom edge: {bar:?}"
+    );
 }
 
 /// Home on a phone: "Nearby" takes its row (a word measured narrower than

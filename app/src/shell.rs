@@ -539,41 +539,9 @@ fn phone() -> impl IntoElement {
         .child(tab_stacks())
         .child(if ui::drawn_tabs() {
             drawn_tab_bar().into_element()
-        } else if os() == nsh_core::platform::Os::Android {
-            android_tab_bar().into_element()
         } else {
             native_tab_bar().into_element()
         })
-}
-
-/// Android's tab bar, in a view of its own size that takes its touches.
-///
-/// NSH 0.8.0's Android runtime gives a touch to the topmost child with one
-/// of its own views under the finger (`Box.coverAt`), and every other child
-/// then refuses it. The bar is `pointer-events: box-none` and its views
-/// are Material's, not NSH's: it never counts, so the tab pages, which
-/// reach under it, took every press on a tab and none switched (seen on
-/// two phones and CI's emulator). This view counts, is on top, and hands
-/// the touch on to the bar inside it. While a page pushed in the shown tab
-/// has hidden the bar, it takes nothing, so the strip is that page's.
-fn android_tab_bar() -> impl IntoElement {
-    view()
-        .test_id("native-tab-bar")
-        .pointer_events(move || {
-            if ui::tab_bar_shown() {
-                PointerEvents::Auto
-            } else {
-                PointerEvents::None
-            }
-        })
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .h(move || -> Length {
-            px(ui::ANDROID_TAB_BAR + nsh_core::element::safe_area().bottom.0).into()
-        })
-        .child(native_tab_bar())
 }
 
 /// The tabs the app draws in its own colors, in a narrow window on a
@@ -659,7 +627,9 @@ fn drawn_tab_bar() -> impl IntoElement {
 /// 26), Material 3's navigation bar on Android, painted there in the app's
 /// background (NSH sets only its tint, and Material's surface color took the
 /// wallpaper's; `dexdrop_net::system_bars`), again when light and dark
-/// change.
+/// change. It sits on the pages as NSH's guide shows: since NSH 0.8.1 a
+/// touch on its items is the bar's on Android too (#4056; 0.8.0 gave it to
+/// the page under it, and DexDrop wrapped the bar in a view of its own).
 fn native_tab_bar() -> impl IntoElement {
     #[cfg(not(target_arch = "wasm32"))]
     if os() == nsh_core::platform::Os::Android {
@@ -688,6 +658,7 @@ fn native_tab_bar() -> impl IntoElement {
                 set_tab(*t);
             }
         })
+        .test_id("native-tab-bar")
         .absolute()
         .left_0()
         .right_0()

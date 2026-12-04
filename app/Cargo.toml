@@ -17,17 +17,17 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
-nsh-core = { version = "=0.8.0", features = ["svg"] }
+nsh-core = { version = "=0.8.1", features = ["svg"] }
 # Without its default features (docs/project-structure: "set
 # `default-features = false` … on `nsh-base`"): the editor, rich editor,
 # plot, terminal and syntax highlighting are not used, and their crates
 # (syntect, two-face, ropey, imara-diff, vte) left every build and package.
-nsh-base = { version = "=0.8.0", default-features = false }
+nsh-base = { version = "=0.8.1", default-features = false }
 # NSH's official modules (an nshm): `camera` scans another device's QR code
 # (FR-024); `share` is the system's share sheet (Share or save), which NSH
 # 0.8.0 moved here from nsh-core. Its feature's [package.metadata.nsh] adds the camera's usage text
 # (iOS) and the camera apps' <queries> (Android) to the packages.
-nsh-extra = { version = "=0.8.0", features = ["camera", "share"] }
+nsh-extra = { version = "=0.8.1", features = ["camera", "share"] }
 # The system's switch and segmented control (iOS's UISwitch and
 # UISegmentedControl, Android's switch), which NSH 0.8.0 moved out of
 # `nsh_core::mobile` into this module.
@@ -73,22 +73,22 @@ web-sys = { version = "0.3", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.8.0", default-features = false, features = ["svg"] }
+nsh-platform-linux = { version = "=0.8.1", default-features = false, features = ["svg"] }
 
 # Android's runtime permissions (`nsh::permissions`): the media browser's
 # READ_MEDIA_* (src/android.rs).
 [target.'cfg(target_os = "android")'.dependencies]
-nsh-platform-android = { version = "=0.8.0", default-features = false }
+nsh-platform-android = { version = "=0.8.1", default-features = false }
 
 # The photo library as Send's media browser's provider (PhotoKit).
 [target.'cfg(target_os = "ios")'.dependencies]
 dexdrop-photos = { path = "../crates/dexdrop-photos" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.8.0", default-features = false, features = ["svg"] }
+nsh-platform-macos = { version = "=0.8.1", default-features = false, features = ["svg"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.8.0", default-features = false, features = ["svg", "media"] }
+nsh-platform-windows = { version = "=0.8.1", default-features = false, features = ["svg", "media"] }
 
 [dev-dependencies]
 # A device sending to a browser, end to end (tests/browser.rs): a local
@@ -97,8 +97,8 @@ dexdrop-net = { path = "../crates/dexdrop-net", features = ["test-relay"] }
 dexdrop-web = { path = "../crates/dexdrop-web", features = ["test-relay"] }
 iroh = { version = "1.5.0", features = ["test-utils"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
-nsh-engine = "=0.8.0"
-nsh-testing = "=0.8.0"
+nsh-engine = "=0.8.1"
+nsh-testing = "=0.8.1"
 tempfile = "3"
 # Pictures of QR codes for the camera's fake (tests/camera.rs).
 image = { version = "0.25", default-features = false, features = ["png"] }
