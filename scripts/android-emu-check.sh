@@ -324,6 +324,11 @@ name=$(grep -oE '"This device: Visible as [^"]+"' "$out/01-nearby.txt" | head -1
 dexdrop --state "$dev/s" peers --wait 6 >"$out/cli-peers.log" 2>&1 || true
 if [ -n "$name" ] && grep -q "$name" "$out/cli-peers.log"; then
   note "- Discovery: the CLI sees $name (advertised by NsdManager)"
+  # Android can accept a replaced advertisement (the code opened) and never
+  # publish it; the bridge registers it again (NsdBridge.reassert).
+  if adb -s "$serial" logcat -d -s DexDropNsd:W | grep -q 'registering again'; then
+    note "- Android did not publish an advertisement in time; the app registered it again"
+  fi
   send_with "$code" code "$dev/payload.bin" ||
     fail "sending with the pairing code did not reach the app (cli-send-code.log)"
   note "- 3 MB sent with the pairing code, accepted, $(received_intact "$dev/payload.bin")"

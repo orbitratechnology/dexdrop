@@ -54,6 +54,24 @@ public final class NsdBridge {
     private long refreshedAt = SystemClock.elapsedRealtime();
     private static final long REFRESH_MS = 30_000;
 
+    /** What this device advertises, kept to register it again. */
+    private NsdServiceInfo advertised;
+    /** Whether the system said the current registration is published. */
+    private boolean confirmed;
+    private long registeredAt;
+    /** When a withdrawn, unconfirmed advertisement is registered again. */
+    private long retryAt;
+    /** How long a registration may stay unconfirmed: doubles per retry. */
+    private long confirmWithin;
+    /** Android's mDNS answers in about a second (probing); after its
+     *  sockets restart (every client gone and back, as when the app is
+     *  relaunched), a replacement can be accepted and never published,
+     *  leaving this device on no network. */
+    private static final long CONFIRM_MS = 4_000;
+    private static final long CONFIRM_MAX_MS = 60_000;
+    /** The pause between withdrawing a stuck registration and the next. */
+    private static final long RETRY_GAP_MS = 1_500;
+
     /** {@code context}: the application's, which NSH gives the Rust side. */
     public NsdBridge(Context context) {
         nsd = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
@@ -98,6 +116,12 @@ public final class NsdBridge {
     /** Advertises this device, replacing an earlier advertisement. */
     public synchronized void advertise(String name, String type, int port, String txt) {
         withdraw();
+        advertised = describe(name, type, port, txt);
+        confirmWithin = CONFIRM_MS;
+        register(advertised);
+    }
+
+    private static NsdServiceInfo describe(String name, String type, int port, String txt) {
         NsdServiceInfo info = new NsdServiceInfo();
         info.setServiceName(name);
         info.setServiceType(type);
@@ -110,9 +134,20 @@ public final class NsdBridge {
                 }
             }
         }
+        return info;
+    }
+
+    private void register(NsdServiceInfo info) {
+        registeredAt = SystemClock.elapsedRealtime();
+        confirmed = false;
         registration = new NsdManager.RegistrationListener() {
             @Override public void onServiceRegistered(NsdServiceInfo registered) {
                 Log.i(TAG, "advertised as " + registered.getServiceName());
+                synchronized (NsdBridge.this) {
+                    if (registration == this) {
+                        confirmed = true;
+                    }
+                }
             }
             @Override public void onServiceUnregistered(NsdServiceInfo unregistered) {}
 
@@ -128,6 +163,12 @@ public final class NsdBridge {
 
     /** Stops advertising; browsing continues. */
     public synchronized void withdraw() {
+        advertised = null;
+        retryAt = 0;
+        unregister();
+    }
+
+    private void unregister() {
         if (registration != null) {
             try {
                 nsd.unregisterService(registration);
@@ -157,7 +198,32 @@ public final class NsdBridge {
     /** The next event, or null after {@code timeoutMs} without one. */
     public String poll(int timeoutMs) throws InterruptedException {
         refresh();
+        reassert();
         return events.poll(timeoutMs, TimeUnit.MILLISECONDS);
+    }
+
+    /** Registers the advertisement again when the system has not
+     *  published it in time: withdrawn first, then registered after a
+     *  pause, with a longer wait each time. */
+    private synchronized void reassert() {
+        if (advertised == null) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (retryAt != 0) {
+            if (now >= retryAt) {
+                retryAt = 0;
+                register(advertised);
+            }
+            return;
+        }
+        if (registration == null || confirmed || now - registeredAt < confirmWithin) {
+            return;
+        }
+        Log.w(TAG, "not advertised after " + confirmWithin + " ms; registering again");
+        unregister();
+        confirmWithin = Math.min(confirmWithin * 2, CONFIRM_MAX_MS);
+        retryAt = now + RETRY_GAP_MS;
     }
 
     /** Before Android 14: every service found is resolved again every

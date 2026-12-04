@@ -281,7 +281,14 @@ uses its own service behind one `DiscoveryEvent` contract
 - **Android:** the system's `NsdManager` through a Java bridge (`nsd.rs`),
   packaged as an Android library from dexdrop-net's `Cargo.toml` and
   reached with the Java VM NSH puts in `ndk-context` (ADR-006). A process
-  without it (the CLI from a shell) uses mdns-sd.
+  without it (the CLI from a shell) uses mdns-sd. A changed advertisement
+  (a code opened, a new name) replaces the registration. Android can
+  accept the replacement and never publish it: seen on Android 14 after
+  its mDNS sockets restarted while the app relaunched, which leaves the
+  device on no network. So the bridge registers it again when the system
+  has not confirmed it within 4 s (`NsdBridge.reassert`): it withdraws the
+  registration, pauses 1.5 s, and registers again, the wait doubling up
+  to a minute.
 - **Windows, Linux:** mdns-sd, a Rust responder that shares port 5353
   with Avahi or Windows' own (`mdns.rs`).
 
