@@ -20,12 +20,10 @@ import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
-import android.bluetooth.BluetoothAdapter;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.ParcelUuid;
@@ -204,10 +202,9 @@ public final class BleBridge {
         watchAdapter();
         String why = unusable();
         if (why != null) {
+            // Turning Bluetooth on is the app's to ask (RadiosBridge):
+            // once, when it is needed, with Android's own dialog.
             stop();
-            if (manager != null && manager.getAdapter() != null && !manager.getAdapter().isEnabled()) {
-                askToEnable();
-            }
             return why;
         }
         service = UUID.fromString(serviceUuid);
@@ -218,7 +215,12 @@ public final class BleBridge {
             if (server == null) {
                 serve();
             }
-            if (advertising == null && !advertisePending) {
+            // A chip that cannot advertise (some older phones) still finds
+            // the others and hands over to them: only being found waits
+            // for the network or a code.
+            if (!canAdvertise()) {
+                advertisingState = "unsupported by this phone";
+            } else if (advertising == null && !advertisePending) {
                 advertise();
             }
             if (scanning == null && !scanPending) {
@@ -261,34 +263,6 @@ public final class BleBridge {
             failedAt.clear();
         }
         return "";
-    }
-
-    /** How long after asking to turn Bluetooth on DexDrop does not ask again. */
-    private static final long ASK_AGAIN_MS = 20L * 60 * 60 * 1000;
-
-    /**
-     * Asks Android to turn Bluetooth on: its own dialog, one tap ("Allow").
-     * Apps cannot turn it on themselves since Android 13. Asked when the
-     * radio starts with Bluetooth off, at most once in {@link #ASK_AGAIN_MS},
-     * so someone who keeps it off is not asked at every launch.
-     */
-    private void askToEnable() {
-        if (Build.VERSION.SDK_INT >= 31 && !allowed(Manifest.permission.BLUETOOTH_CONNECT)) {
-            return;
-        }
-        SharedPreferences prefs = context.getSharedPreferences("dexdrop.ble", Context.MODE_PRIVATE);
-        long now = System.currentTimeMillis();
-        if (now - prefs.getLong("askedToEnable", 0) < ASK_AGAIN_MS) {
-            return;
-        }
-        prefs.edit().putLong("askedToEnable", now).apply();
-        try {
-            context.startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            Log.i(TAG, "asked to turn Bluetooth on");
-        } catch (RuntimeException e) {
-            Log.w(TAG, "could not ask to turn Bluetooth on: " + e);
-        }
     }
 
     /**
@@ -412,7 +386,7 @@ public final class BleBridge {
 
     private synchronized void advertiseLater() {
         advertisePending = false;
-        if (running && advertising == null && unusable() == null) {
+        if (running && advertising == null && unusable() == null && canAdvertise()) {
             try {
                 advertise();
             } catch (SecurityException | IllegalStateException e) {
@@ -495,6 +469,14 @@ public final class BleBridge {
     }
 
     // ------------------------------------------------------------ advertising and scanning
+
+    /** Whether this phone's Bluetooth can advertise (checked before trying). */
+    private boolean canAdvertise() {
+        BluetoothAdapter adapter = manager.getAdapter();
+        return adapter != null
+                && adapter.isMultipleAdvertisementSupported()
+                && adapter.getBluetoothLeAdvertiser() != null;
+    }
 
     private void advertise() {
         advertiser = manager.getAdapter().getBluetoothLeAdvertiser();

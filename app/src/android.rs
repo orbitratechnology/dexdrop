@@ -70,15 +70,20 @@ fn bluetooth_permissions() -> &'static [&'static str] {
     }
 }
 
+/// Whether what Bluetooth needs ("Nearby devices") is allowed.
+pub fn bluetooth_allowed() -> bool {
+    permissions::states(bluetooth_permissions())
+        .is_ok_and(|s| s.iter().all(|s| *s == Permission::Granted))
+}
+
 /// Asks once for what Bluetooth needs (one system prompt, "Nearby
 /// devices"), unless allowed already; whether it is allowed now. The
 /// engine starts the radio when told to look again.
 pub async fn ask_bluetooth() -> bool {
-    let names = bluetooth_permissions();
-    if permissions::states(names).is_ok_and(|s| s.iter().all(|s| *s == Permission::Granted)) {
+    if bluetooth_allowed() {
         return true;
     }
-    match permissions::request(names).await {
+    match permissions::request(bluetooth_permissions()).await {
         Ok(states) => states.contains(&Permission::Granted),
         Err(err) => {
             log::warn!("bluetooth: {err}");

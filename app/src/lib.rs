@@ -15,6 +15,7 @@ mod device;
 mod entropy;
 mod files;
 mod pages;
+mod radios;
 mod shell;
 mod state;
 mod tray;

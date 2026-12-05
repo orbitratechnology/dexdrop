@@ -475,6 +475,11 @@ time for the asker. Sending to several devices that each host a link,
 this device joins one network at a time: the others wait their turn (a
 minute at most) or use their other routes. ADR-020 lists each rule.
 
+Before any of these, the radios are checked: one the device lacks is
+never asked for, one that is off is asked for the system's way when the
+app comes to the front, when Receive opens, or from Home's *Turn on …*
+(ADR-021).
+
 ### 4.5 An adaptive link manager, and upgrades in the middle of a transfer
 
 The engine already picks among links (LAN, then Iroh). Grow that into a

@@ -711,11 +711,25 @@ fn looking() -> impl IntoElement {
             "Looking for devices…"
         }
     };
+    let off = move || crate::radios::off().with(|crate::radios::Off(off)| off.clone());
     view()
         .test_id("looking")
         .items_center()
         .gap(px(space::M))
         .px(px(space::L))
+        // Bluetooth or Wi-Fi off (and not turned on when asked): one press
+        // asks again, the system's own way (ADR-021).
+        .child(dynamic(move || {
+            let words = crate::radios::turn_on_words(&off());
+            when(
+                move || !offline() && !words.is_empty() && !crate::radios::asking(),
+                move || {
+                    ui::small_btn(words, Variant::Primary)
+                        .test_id("turn-on")
+                        .on_press(|| crate::radios::need(true))
+                },
+            )
+        }))
         .child(
             text(line)
                 .text_center()

@@ -29,19 +29,6 @@ pub fn watch() {
     keep_picked();
     #[cfg(not(target_arch = "wasm32"))]
     take_shared_files();
-    allow_bluetooth();
-}
-
-/// Android: Bluetooth finds devices with no network in common (ADR-018);
-/// it needs the "Nearby devices" permission, asked once the app shows, and
-/// the engine looks again when it is given.
-fn allow_bluetooth() {
-    #[cfg(target_os = "android")]
-    spawn(async {
-        if crate::android::ask_bluetooth().await {
-            bridge::send(Command::RefreshDiscovery);
-        }
-    });
 }
 
 /// Android: files shared to DexDrop from another app (its own share-sheet

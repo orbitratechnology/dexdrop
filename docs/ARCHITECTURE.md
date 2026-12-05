@@ -1691,3 +1691,66 @@ Connecting (added the same day):
   network waits for the transfers on the one joined (a minute at most,
   then its other routes). Transfers to the same network share it, and
   Wi-Fi Aware data paths need no turn.
+
+## ADR-021: Radios are checked, then turned on the system's way
+
+Status: accepted (2026-12-05). DexDrop finds devices over Bluetooth and
+sends over Wi-Fi; with either off it finds fewer devices, or none, and
+users who do not know why see an empty radar. The app now checks what the
+device has and what is on, and asks to turn on what is off, natively and
+as rarely as it can.
+
+- **Checked first** (`dexdrop_net::radios`). `Power` is `Missing` (no
+  such hardware, or not needed: never asked for), `Off`, `On`, or
+  `Unknown` (the system answers for itself, or no app can turn it on).
+  - Android: `RadiosBridge.java`. Bluetooth is missing without an adapter
+    or Bluetooth LE (`FEATURE_BLUETOOTH_LE`); Wi-Fi without `FEATURE_WIFI`;
+    location services matter only on Android 11 and earlier, where a
+    Bluetooth scan and Wi-Fi Direct find nothing without them.
+  - Windows: `Windows.Devices.Radios` (a Bluetooth radio without
+    Bluetooth LE counts as missing; one switched off in hardware or by an
+    administrator is `Unknown`).
+  - Linux: BlueZ's adapter (`Powered`) and NetworkManager
+    (`WirelessEnabled`; a Wi-Fi device must exist; off in hardware is
+    `Unknown`).
+  - macOS: Wi-Fi through `networksetup -getairportpower`. Bluetooth is
+    CoreBluetooth's own alert: the central manager is made with
+    `CBCentralManagerOptionShowPowerAlertKey`, on the Mac and the iPhone.
+  - iPhone: Wi-Fi has no API (`Unknown`).
+- **Asked the system's way.**
+  - Android: its own prompts, one at a time and each waited for until the
+    app is back in front: "Nearby devices" (which Bluetooth's dialog
+    needs), Bluetooth's *Allow* dialog (`ACTION_REQUEST_ENABLE`), the
+    location settings (Android 11 and earlier), the Wi-Fi panel
+    (Android 10 and later; earlier, Wi-Fi is turned on directly).
+  - Computers: one system alert for all that is off (*Turn On Bluetooth
+    and Wi-Fi?*, *Turn On* / *Not Now*), then turned on directly as the
+    system's own switches do. Where that is refused, a toast says where
+    to turn it on.
+  - The engine no longer asks by itself (Android's once-in-20-hours
+    Bluetooth dialog is gone): the app is the one place that asks.
+- **When.** When the app comes to the front (launch, or back from the
+  background), when Receive opens, and when Home's *Turn on …* is pressed.
+  A radio the user said no to is not asked for again while the app stays
+  in front (Receive does not ask again either); after the background, or
+  on *Turn on …*, it is. Home shows *Turn on Bluetooth* (or *Wi-Fi*, or
+  both) under the radar while something is off, and hides it while a
+  round of asking is on. Whatever turns on, discovery looks again
+  (`RefreshDiscovery`).
+- **The window's.** The watch runs in the window's content
+  (`shell::shell`), so a computer's alert shows in the window; the asking
+  runs under the window's scope, not the page's or the effect's that
+  asked, as the lifecycle changes while the system's prompt shows.
+- **What the radios check before they start** (unchanged, listed here):
+  Wi-Fi Aware needs `FEATURE_WIFI_AWARE` and `isAvailable()`; Wi-Fi
+  Direct `FEATURE_WIFI_DIRECT`; Bluetooth `FEATURE_BLUETOOTH_LE`, the
+  permissions, and the adapter on. A phone whose Bluetooth cannot
+  advertise (`isMultipleAdvertisementSupported`) now still scans and
+  hands over to the others rather than giving up Bluetooth, as Windows
+  already did.
+- **Tested** headless with a fake (`radios::set_backend`,
+  `app/tests/radios.rs`): a phone's prompts in order; a computer's one
+  alert; a radio said no to asked again only after the background or on
+  *Turn on …*; a missing one never. The prompts themselves, and the
+  Windows, Linux and Mac switches, are checked on the devices.
+

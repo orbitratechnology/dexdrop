@@ -117,6 +117,10 @@ pub fn page() -> impl IntoElement {
         bridge::send(Command::CreateCode);
         bridge::send(Command::CreateInvitation);
     });
+    // Others find this device over Bluetooth and Wi-Fi: what is off is
+    // asked for (not what the user said no to since the app came to the
+    // front; ADR-021).
+    crate::radios::need(false);
     cleanup(|| {
         bridge::send(Command::CloseInvitations);
         take_sheet().set(TakeSheet(false));

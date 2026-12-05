@@ -23,10 +23,11 @@ use objc2::{
 };
 use objc2_core_bluetooth::{
     CBATTError, CBATTRequest, CBAdvertisementDataServiceUUIDsKey, CBAttributePermissions,
-    CBCentralManager, CBCentralManagerDelegate, CBCentralManagerScanOptionAllowDuplicatesKey,
-    CBCharacteristic, CBCharacteristicProperties, CBCharacteristicWriteType, CBManagerState,
-    CBMutableCharacteristic, CBMutableService, CBPeripheral, CBPeripheralDelegate,
-    CBPeripheralManager, CBPeripheralManagerDelegate, CBService, CBUUID,
+    CBCentralManager, CBCentralManagerDelegate, CBCentralManagerOptionShowPowerAlertKey,
+    CBCentralManagerScanOptionAllowDuplicatesKey, CBCharacteristic, CBCharacteristicProperties,
+    CBCharacteristicWriteType, CBManagerState, CBMutableCharacteristic, CBMutableService,
+    CBPeripheral, CBPeripheralDelegate, CBPeripheralManager, CBPeripheralManagerDelegate,
+    CBService, CBUUID,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSNumber, NSString};
 
@@ -654,10 +655,18 @@ impl Radio for AppleRadio {
                         Some(&queue),
                     );
                     let object = ProtocolObject::from_ref(&*delegate);
-                    let central = CBCentralManager::initWithDelegate_queue(
+                    // With Bluetooth off, the system's own alert offers to
+                    // turn it on (Settings or Control Center): DexDrop
+                    // shows none of its own (ADR-021).
+                    let options = NSDictionary::from_retained_objects(
+                        &[CBCentralManagerOptionShowPowerAlertKey],
+                        &[any(NSNumber::new_bool(true))],
+                    );
+                    let central = CBCentralManager::initWithDelegate_queue_options(
                         CBCentralManager::alloc(),
                         Some(object),
                         Some(&queue),
+                        Some(&options),
                     );
                     OnQueue((peripheral, central, delegate))
                 }

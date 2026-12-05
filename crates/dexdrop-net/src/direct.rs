@@ -38,6 +38,8 @@ mod apple;
 pub use apple::IosLink;
 #[cfg(target_os = "macos")]
 pub use apple::MacLink;
+#[cfg(target_os = "macos")]
+pub(crate) use apple::wifi_device;
 
 /// This platform's direct link, if it has one yet (docs/CONNECTIVITY.md
 /// 4.3, phases): Android's from the app's Java VM on; NetworkManager's on

@@ -204,6 +204,9 @@ pub fn shell() -> impl IntoElement {
     pages::tap::keep_sharing();
     // A device held close is sent to (ADR-019).
     pages::close::watch();
+    // Bluetooth and Wi-Fi asked for when off (ADR-021): the window's, as
+    // its alert is the window's (shown again when it opens again).
+    crate::radios::watch();
     let dragging = crate::state::dragging;
     // Files dropped anywhere in the window go to Send: one target around
     // everything, so whatever is under the pointer leads to it (Windows
