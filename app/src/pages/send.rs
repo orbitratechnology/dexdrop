@@ -1334,8 +1334,12 @@ fn pick_row(pick: Pick) -> View {
         } else if let Some(icon) = app {
             crate::files::app_icon(icon.as_deref(), 44.0)
         } else {
-            let label = untracked(|| label.get());
-            crate::files::thumb(&label, None, 44.0, ui::radius::md())
+            let (at, label) = untracked(|| (at.get(), label.get()));
+            if crate::files::is_audio(&label) {
+                play_thumb(at, label)
+            } else {
+                crate::files::thumb(&label, None, 44.0, ui::radius::md())
+            }
         }
     });
     ui::row(
@@ -1351,6 +1355,26 @@ fn pick_row(pick: Pick) -> View {
         },
         ui::round_btn(Icon::X, format!("Remove {name}"), Variant::Secondary, 28.0)
             .on_press(move || remove(path.clone())),
+    )
+}
+
+/// A picked song: its kind with the play mark, which plays it in the app.
+fn play_thumb(path: PathBuf, name: String) -> View {
+    view().child(
+        ui::pressable()
+            .accessibility_label(format!("Play {name}"))
+            .on_press(move || crate::files::open(path.clone()))
+            .hover(|s| s.opacity(0.92))
+            .active(|s| s.scale(ui::pressed(ui::motion::PRESS)))
+            .child(crate::files::thumb(&name, None, 44.0, ui::radius::md()))
+            .child(
+                view()
+                    .absolute()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .child(ui::play_mark(22.0)),
+            ),
     )
 }
 

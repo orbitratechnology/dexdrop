@@ -364,15 +364,23 @@ fn find(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// A Mac window too narrow for History's split view (`tests/split.rs`).
+fn as_mac_900(config: &mut EngineConfig) {
+    as_mac(config);
+    config.viewport = size(px(900.0), px(800.0));
+    config.environment.window = config.viewport;
+}
+
 /// History's and Settings' titles are centered in their headers, bold
-/// (as Home's), on an iPhone, an Android phone and a Mac.
+/// (as Home's), on an iPhone, an Android phone and a Mac (its window
+/// narrower than the width History shows side by side at).
 #[test]
 fn history_and_settings_titles_are_centered() {
     type Setup = (&'static str, fn(&mut EngineConfig), f32);
     let setups: [Setup; 3] = [
         ("iPhone", |_| {}, 390.0),
         ("Android", as_android, 360.0),
-        ("Mac", as_mac, 1100.0),
+        ("Mac", as_mac_900, 900.0),
     ];
     for (name, env, width) in setups {
         let (mut app, _dir) = start(env);

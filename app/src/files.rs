@@ -34,6 +34,15 @@ pub fn is_image(name: &str) -> bool {
 
 /// Whether the app plays this file itself (the platform decides in the
 /// end: a format it cannot decode says so in the player).
+/// Whether `name` is a song or a recording the app plays itself.
+pub fn is_audio(name: &str) -> bool {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "mp3" | "m4a" | "aac" | "wav" | "flac" | "ogg" | "opus" | "aiff" | "aif"
+    )
+}
+
 pub fn is_video(name: &str) -> bool {
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     matches!(
@@ -99,12 +108,12 @@ pub fn open(path: PathBuf) {
     if dexdrop_core::asset::is_reference(&path) {
         return;
     }
-    // Videos play, and photos show, in the app.
+    // Videos and songs play, and photos show, in the app.
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if is_video(&name) || is_image(&name) {
+    if is_video(&name) || is_image(&name) || is_audio(&name) {
         crate::state::push(crate::state::Route::Viewer(path));
         return;
     }

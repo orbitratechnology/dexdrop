@@ -142,7 +142,21 @@ every action, and the platform's own controls where NSH has them.
   and Share or save (phones) / Show in folder and Open in another app
   (computers). On Linux GTK ends the app when GStreamer's `playbin` is
   missing, so the player checks for the plugin first and says what to
-  install. Windows builds enable NSH's `media` feature.
+  install. Windows builds enable NSH's `media` feature. Songs and
+  recordings (mp3, m4a, aac, wav, flac, ogg, opus, aiff) play too, with
+  NSH's audio player: Play and Pause, the position to drag, its length
+  (ADR-023, `tests/viewer.rs`); a song chosen to send plays from its row.
+- **Sounds:** a short chime when a request comes in and another when a
+  transfer finishes, while DexDrop is in front; in the background the
+  notification plays the same sound (Settings › Receiving › Sounds, on by
+  default; ADR-023, `tests/sounds.rs`). Android's background
+  notifications keep the system's sound.
+- **History side by side:** on a wide window (iPad landscape, a computer
+  960 pt and wider) History is NSH's split view, its list beside the
+  details of the transfer chosen (ADR-023, `tests/split.rs`).
+- **iOS bar buttons:** Transfer has Pause/Resume and More (Stop) as
+  UIKit's own navigation-bar buttons, History More (Clear History), a
+  past transfer More (Remove from History) (ADR-023, `tests/header.rs`).
 - **App icon:** the project's artwork (a blue rounded square, two white
   arrows) per platform as NSH's packaging guide asks: transparent on
   Windows, Linux, Android and the web, on Apple's 824 px grid on macOS,

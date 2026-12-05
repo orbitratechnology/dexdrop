@@ -94,6 +94,8 @@ pub enum Command {
     /// Computers: the global shortcut that opens DexDrop at Send (`None`:
     /// none).
     SetShortcut(Option<String>),
+    /// Sounds for requests and finished transfers.
+    SetSounds(bool),
     /// Phones: stay reachable while the app is closed ([`Settings::background`]).
     SetBackground(bool),
     SetAllowMetered(bool),

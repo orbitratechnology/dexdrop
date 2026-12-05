@@ -230,6 +230,7 @@ remaining check.
 | Finished or failed | Result pops in (ZoomIn) | Appears |
 | Pause / Resume / Stop: hover and press | Wash, scale 0.95 | No scale |
 | Pause ↔ Resume | The new control grows in (ZoomIn): a glyph swap | Instant |
+| iOS bar buttons | Pause or Resume and More (Stop Transfer) as UIKit's own buttons beside the title (Liquid Glass on iOS 26); the page's controls stay in thumb reach | Platform's |
 | Several devices: layout | Home's radar: the files (a paperplane on the gradient) in the middle, each device on the middle ring with its own progress round its avatar (`ui::orbiter_progress`; a check when its files arrived, an X when they did not), how far all of them have gone along the edge (`ui::edge_progress`, "All devices"). Under it *Sent to N of M*, the figures (`ui::stats`: Devices, Size, Speed), each device's row (avatar, name, state, a thin bar) and Pause all or Resume all | — |
 | Several devices: progress | The arcs redraw per tick; the sweep turns while any device is connecting or receiving | Still rings |
 
@@ -240,6 +241,8 @@ remaining check.
 | Row: hover and press | Wash | Same |
 | Running row's ring | Redraws with progress | — |
 | Entry removed | Leaves with its list | Instant |
+| Wide window (960 pt and wider) | NSH's split view: the list as the first column (resizable, 320 pt to start), the details of the transfer chosen beside it (*Choose a transfer to see its details.* until one is); the chosen row in the primary wash, selected to screen readers; its lines end in "…" in the narrow column | Instant |
+| iOS | More (`ellipsis.circle`) in the navigation bar, UIKit's own, with Clear History; a past transfer's More with Remove from History | Platform's |
 
 ### Settings and profile
 
@@ -250,7 +253,16 @@ remaining check.
 | Name field focus | Border becomes `ring` in `instant` | Instant |
 | Avatar color or emoji chosen | Choice shadow and check appear; press 0.95 | No scale |
 | Confirmations (reset identity, forget) | The system's alert | Platform's |
+| Sounds (Receiving) | A switch: a chime for a request and for a finished transfer, played in front; the notification's in the background | — |
 | This computer (desktops) | Keep in the menu bar, Open at login (switches; the login item's state read from the system), Shortcut to send (Off and two keys as a segmented control under its title; "In use by another app: choose another" in the destructive color when refused) | — |
+
+### Viewer: a song
+
+| Change | Motion | Reduced |
+|---|---|---|
+| Layout | On the media backdrop: the music mark in a 132 pt chip, the seek bar (a thin rail, the played part in the primary color, a 16 pt round thumb) with the time played and the length under it, a 64 pt round Play/Pause; the file's row under the stage as for videos | — |
+| Play ↔ Pause | The button's glyph changes | Same |
+| Playing | The thumb and the time move with the player's progress (NSH reports it about four times a second); dragging holds them until let go | Same |
 
 ### Menu-bar panel (desktops)
 

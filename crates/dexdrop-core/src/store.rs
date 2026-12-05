@@ -104,6 +104,9 @@ pub struct Settings {
     /// NSH's words (`mod` is Cmd on a Mac, Ctrl elsewhere); `None`: none.
     /// ⌥⇧⌘D / Ctrl+Alt+Shift+D unless changed (ADR-022).
     pub shortcut: Option<String>,
+    /// A sound when a request comes in and when a transfer finishes (and
+    /// the system's notifications with DexDrop's sounds); off: silent.
+    pub sounds: bool,
     /// Phones (Android): DexDrop stays reachable while it is closed: a
     /// foreground service, with its notification, keeps the engine running
     /// and receiving (docs/BACKGROUND.md). Transfers keep going after the
@@ -127,6 +130,7 @@ impl Default for Settings {
             avatar: None,
             menu_bar: false,
             shortcut: Some(DEFAULT_SHORTCUT.to_owned()),
+            sounds: true,
             background: true,
         }
     }

@@ -456,18 +456,20 @@ fn apply(event: Event) {
                 all.push(request);
             });
             crate::device::buzz(crate::device::Buzz::Request);
+            crate::sounds::play(crate::sounds::Cue::Request);
             // A system notification, for when the window is in the background.
             // The notification is posted now; the answer (whether the system
             // showed it) is not needed. Android's comes from the background
             // driver instead, with Accept and Decline (docs/BACKGROUND.md).
             if os() != nsh_core::platform::Os::Android {
-                drop(show_notification(
+                drop(show_notification(crate::sounds::notify(
+                    crate::sounds::Cue::Request,
                     nsh_core::notifications::Notification::new(
                         "dexdrop-request",
                         "Incoming transfer",
                         text,
                     ),
-                ));
+                )));
             }
         }
         Event::RequestClosed(id) => {
@@ -518,6 +520,13 @@ fn notify_finished(t: &dexdrop_core::api::TransferSnapshot) {
         TransferState::Cancelled { .. } => return,
         _ => Buzz::Failed,
     });
+    let done = matches!(
+        t.state,
+        TransferState::Completed | TransferState::CompletedWithIssues
+    );
+    if done {
+        crate::sounds::play(crate::sounds::Cue::Done);
+    }
     let (title, body) = match &t.state {
         TransferState::Completed => (
             format!("{verb} {}", t.label),
@@ -536,11 +545,16 @@ fn notify_finished(t: &dexdrop_core::api::TransferSnapshot) {
     if os() == nsh_core::platform::Os::Android {
         return;
     }
-    drop(show_notification(
-        nsh_core::notifications::Notification::new(
-            format!("dexdrop-{}", dexdrop_core::hex(&t.id)),
-            title,
-            body,
-        ),
-    ));
+    let notification = nsh_core::notifications::Notification::new(
+        format!("dexdrop-{}", dexdrop_core::hex(&t.id)),
+        title,
+        body,
+    );
+    // DexDrop's sound for a finished transfer; the system's for one that
+    // stopped.
+    drop(show_notification(if done {
+        crate::sounds::notify(crate::sounds::Cue::Done, notification)
+    } else {
+        notification
+    }));
 }

@@ -425,16 +425,67 @@ fn tab_stacks() -> impl IntoElement {
     }))
 }
 
+/// One tab's pages. History on a wide window: its list and a transfer's
+/// details side by side, NSH's split view (a `UISplitViewController` on
+/// iPadOS, resizable columns elsewhere; ADR-023).
+fn tab_stack(t: Tab) -> AnyElement {
+    if t == Tab::History {
+        return when(crate::state::history_split, history_split)
+            .otherwise(move || tab_pages(t))
+            .into_element();
+    }
+    tab_pages(t).into_element()
+}
+
+/// History's list beside the details of the transfer chosen in it (or a
+/// line saying to choose one).
+fn history_split() -> impl IntoElement {
+    let shown = move || crate::state::past_shown().with(|s| s.0.clone());
+    nsh_base::split_view()
+        .flex_1()
+        .test_id("history-split")
+        .sidebar(tab_pages(Tab::History))
+        .detail(nav_stack().flex_1().child(each(
+            move || vec![shown()],
+            |id: &Option<String>| format!("{id:?}"),
+            move |id, _| {
+                let fixed: pages::Title = std::rc::Rc::new(|| "Details".into());
+                let content = match id.get_untracked() {
+                    Some(id) => pages::history::past_page(id).into_element(),
+                    None => view()
+                        .test_id("history-choose")
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .p(px(space::XL))
+                        .child(ui::empty(
+                            ui::Art::History,
+                            "Choose a transfer to see its details.",
+                        ))
+                        .into_element(),
+                };
+                page(fixed, true, false, content)
+            },
+        )))
+}
+
 /// One tab's native navigation stack.
-fn tab_stack(t: Tab) -> impl IntoElement {
+fn tab_pages(t: Tab) -> impl IntoElement {
     nav_stack().flex_1().child(each(
         move || stack(t),
         |route: &Route| format!("{route:?}"),
         move |route, index| {
             let route = route.get_untracked();
             let root = route == Route::Root;
-            let (title, content) = pages::page(t, route);
-            let screen = page(title, root, t == Tab::Share && root, content)
+            let (title, content) = pages::page(t, route.clone());
+            let screen = page(title, root, t == Tab::Share && root, content);
+            // iOS: the page's actions as UIKit's own bar buttons (ADR-023).
+            let screen = if nsh_core::element::os() == nsh_core::platform::Os::Ios {
+                screen.header_right_items(move || pages::header_items(t, &route))
+            } else {
+                screen
+            };
+            let screen = screen
                 // The user went back natively (swipe, back button).
                 .on_dismiss(move || truncate(t, index.get_untracked()));
             // A page pushed on a phone has the whole height: the system's

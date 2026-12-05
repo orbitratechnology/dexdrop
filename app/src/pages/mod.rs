@@ -96,6 +96,17 @@ pub fn page(tab: Tab, route: Route) -> (Title, AnyElement) {
     }
 }
 
+/// iOS: the actions a page shows as UIKit's own navigation-bar buttons
+/// (ADR-023), as they are now; none for the others.
+pub fn header_items(tab: Tab, route: &Route) -> Vec<nsh_core::element::header::HeaderItem> {
+    match (tab, route) {
+        (Tab::History, Route::Root) => history::header_items(),
+        (_, Route::Past(id)) => history::past_header_items(id.clone()),
+        (_, Route::Transfer(id)) => transfer::header_items(*id),
+        _ => Vec::new(),
+    }
+}
+
 thread_local! {
     /// The tab whose root page is being made: its [`body`] is the scroll
     /// view pressing the tab again scrolls to its top.

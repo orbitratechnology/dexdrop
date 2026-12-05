@@ -269,6 +269,18 @@ fn receiving() -> impl IntoElement {
                     },
                 ))
                 .child(ui::separator(58.0))
+                // A chime for a request and for a finished transfer
+                // (ADR-023).
+                .child(
+                    ui::switch_row(
+                        g(Icon::Music),
+                        "Sounds",
+                        move || settings().sounds,
+                        |on| set(|s| s.sounds = on, Command::SetSounds(on)),
+                    )
+                    .test_id("sounds"),
+                )
+                .child(ui::separator(58.0))
                 // Where received files go: shown everywhere; chosen with
                 // the system's folder dialog on computers (phones' pickers
                 // choose files, not folders).

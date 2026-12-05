@@ -20,6 +20,7 @@ mod panel;
 mod paste;
 mod radios;
 mod shell;
+mod sounds;
 mod state;
 mod tray;
 mod ui;

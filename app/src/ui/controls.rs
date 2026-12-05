@@ -942,3 +942,46 @@ fn segments<T: Copy + PartialEq + 'static>(
         .self_stretch()
         .into_element()
 }
+
+// ---------------------------------------------------------------- seek bar
+
+/// A position along a length (a song playing): NSH's slider in the app's
+/// colors, a thin rail with the played part in the primary color and a
+/// round thumb, a finger's height to press and drag. `value` and `max` in
+/// seconds; `on_change` as it is dragged, `on_end` once it is let go.
+pub fn seek_bar(
+    label: &'static str,
+    value: impl Fn() -> f64 + 'static,
+    max: impl Fn() -> f64 + 'static,
+    on_change: impl Fn(f64) + 'static,
+    on_end: impl Fn(f64) + 'static,
+) -> impl IntoElement {
+    let value = std::rc::Rc::new(value);
+    let max = std::rc::Rc::new(max);
+    let shown = {
+        let max = max.clone();
+        move || Some(nsh_base::SliderValue::Single(value().min(max().max(0.0))))
+    };
+    nsh_base::slider()
+        .accessibility_label(label)
+        .min(0.0)
+        .max(move || max().max(0.01))
+        .step(0.0)
+        .value(shown)
+        .track_style(|s| s.w_full().h(px(hit())).justify_center())
+        .indicator_style(|s| {
+            s.h(px(4.0))
+                .rounded(px(radius::FULL))
+                .bg(move || theme().muted)
+        })
+        .range_style(|s| s.rounded(px(radius::FULL)).bg(move || theme().primary))
+        .thumb_style(|s| {
+            s.size(px(16.0))
+                .rounded(px(radius::FULL))
+                .bg(move || theme().background)
+                .border_2()
+                .border_color(move || theme().primary)
+        })
+        .on_change(move |v: &nsh_base::SliderValue| on_change(v.start()))
+        .on_change_end(move |v: &nsh_base::SliderValue| on_end(v.start()))
+}

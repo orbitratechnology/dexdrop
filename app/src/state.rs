@@ -89,6 +89,15 @@ pub fn history() -> Signal<HistoryList> {
     global::<HistoryList>()
 }
 
+/// The past transfer shown beside History's list on a wide window (its
+/// split view, ADR-023), by its hex id.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PastShown(pub Option<String>);
+
+pub fn past_shown() -> Signal<PastShown> {
+    global::<PastShown>()
+}
+
 /// A section of the app (PRD 7.1): the system's tab bar on phones, the
 /// sidebar on desktops.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -453,6 +462,13 @@ pub fn picked_code() -> Signal<PickedCode> {
 /// Whether the window is wide enough for the desktop layout (PRD 7.3).
 pub fn wide() -> bool {
     window().width >= if is_desktop() { px(720.0) } else { px(900.0) }
+}
+
+/// Whether History shows its list and a transfer's details side by side
+/// (a split view, ADR-023): the desktop layout with room for both, as an
+/// iPad's landscape window and a wide computer window have.
+pub fn history_split() -> bool {
+    wide() && window().width >= px(960.0)
 }
 
 /// Whether this platform uses pointer-and-keyboard conventions.

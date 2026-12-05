@@ -212,6 +212,55 @@ pub fn page(id: Option<TransferId>) -> impl IntoElement {
     }))
 }
 
+/// iOS: the transfer's actions in the navigation bar, UIKit's own buttons
+/// (ADR-023): Pause or Resume (Retry), and More with Stop. The page keeps
+/// its own controls too, in thumb reach.
+pub fn header_items(id: Option<TransferId>) -> Vec<nsh_core::element::header::HeaderItem> {
+    use nsh_core::element::{desktop::MenuItem, header::HeaderItem};
+    let Some(t) = find(id) else {
+        return Vec::new();
+    };
+    let tid = t.id;
+    let mut items = Vec::new();
+    if t.can_cancel() {
+        items.push(
+            HeaderItem::symbol("ellipsis.circle")
+                .label("More")
+                .key("transfer-more")
+                .menu([MenuItem::new("Stop Transfer")
+                    .destructive(true)
+                    .on_select(move || {
+                        ui::confirm(
+                            "Stop this transfer?",
+                            "What has arrived so far stays; the rest is not sent.",
+                            "Stop",
+                            move || bridge::send(Command::Cancel(tid)),
+                        )
+                    })]),
+        );
+    }
+    if t.can_pause() {
+        items.push(
+            HeaderItem::symbol("pause.fill")
+                .label("Pause")
+                .key("transfer-pause")
+                .on_press(move || bridge::send(Command::Pause(tid))),
+        );
+    } else if t.can_resume() {
+        let label = match t.state {
+            TransferState::Failed(_) | TransferState::Interrupted { .. } => "Retry",
+            _ => "Resume",
+        };
+        items.push(
+            HeaderItem::symbol("play.fill")
+                .label(label)
+                .key("transfer-resume")
+                .on_press(move || bridge::send(Command::Resume(tid))),
+        );
+    }
+    items
+}
+
 /// One transfer: one that waits to be dialed and was not opened yet, its
 /// invitation; else its progress.
 fn one(id: TransferId) -> impl IntoElement {

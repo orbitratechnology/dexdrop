@@ -1816,3 +1816,53 @@ background (the menu-bar extra, ADR-006); this finishes it with what NSH
   the login item after a restart, logging out with a transfer running and
   the key from another app are checked on the computers.
 
+## ADR-023: Sounds, songs, History side by side, iOS bar buttons
+
+Status: accepted (2026-12-05). Roadmap items 2.1 to 2.4, with what NSH
+0.8.1 offers natively.
+
+- **Sounds** (`sounds.rs`). Two short chimes, synthesized for DexDrop
+  (`assets/sounds/request.wav`, `done.wav`, about 50 KB each): a request
+  coming in, a transfer finished (sent or received, completed or with
+  issues). In front, NSH's audio engine plays them (`load_sound`, loaded
+  once from the bytes built into the app, so no asset file needs reading;
+  `Sound::play` at 0.8); the system's notification is then silent. In the
+  background the notification plays the bundled file (`Notification::sound`,
+  which `nsh package` copies where each system reads sounds), so one
+  plays, never both. Settings › Receiving › Sounds (`Settings::sounds`,
+  `Command::SetSounds`, on by default) turns both off. Android's
+  background notifications come from its service and keep the system's
+  sound.
+- **Songs in the viewer** (`viewer.rs`). Files named as audio
+  (`files::is_audio`) open in the viewer, as videos and photos do: their
+  kind large on the media backdrop, a seek bar (`ui::seek_bar`, NSH's
+  `Slider` in the app's tokens) with the position and length, and a round
+  Play/Pause. NSH's `audio_player` streams the file; its events (load,
+  progress, playing, paused, ended, failed) drive the page, dragging the
+  thumb holds the shown position until it is let go, then seeks; it
+  pauses while its tab is away and closes with the page. A song chosen
+  to send plays from its row.
+- **History side by side** (`shell::history_split`). With room for both
+  (`state::history_split`: the desktop layout and a window 960 pt or
+  wider: an iPad in landscape, a computer), History's stack is NSH's
+  `split_view`: its list as the sidebar column, the details of the
+  transfer chosen as the detail column (`state::past_shown`), or a line
+  saying to choose one. A press shows it there instead of pushing, and
+  the row stays marked (selected, to screen readers too). On iPadOS the
+  split is a `UISplitViewController`; elsewhere columns the user resizes.
+  Narrower, History pushes the details as before.
+- **iOS bar buttons** (`pages::header_items`). On iOS, pages give UIKit's
+  own navigation-bar buttons (`header_right_items`, Liquid Glass on iOS
+  26): Transfer, Pause or Resume/Retry and More with Stop Transfer
+  (asking first); History, More with Clear History (the page's own Clear
+  button is for the other platforms); a past transfer, More with Remove
+  from History. Each runs when the platform reports its id. The other
+  platforms keep the page's own controls.
+- **Tested** headless: `tests/sounds.rs` (the chimes, in order, with an
+  engine sending; none with Sounds off; NSH's fake speaker),
+  `tests/viewer.rs` (Play, Pause, a drag that seeks, the end),
+  `tests/split.rs` (side by side and marked on a wide window, pushed on a
+  narrow one), `tests/header.rs` (the bar items read from the screens'
+  configuration; choosing Clear History and Remove from History asks; a
+  Mac keeps its Clear button).
+
