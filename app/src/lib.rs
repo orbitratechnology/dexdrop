@@ -14,13 +14,19 @@ mod device;
 #[cfg(target_arch = "wasm32")]
 mod entropy;
 mod files;
+mod hotkey;
 mod pages;
+mod panel;
+mod paste;
 mod radios;
 mod shell;
 mod state;
 mod tray;
 mod ui;
 pub mod web;
+
+#[doc(hidden)]
+pub use paste::set_clipboard_for_tests;
 
 use nsh_base::theme;
 use nsh_core::{element::desktop::window as app_window, prelude::*};
@@ -85,6 +91,8 @@ pub fn App() -> impl IntoElement {
         bridge::start();
         // The menu-bar extra, when Settings keep it: it outlives the window.
         tray::watch();
+        // The system-wide keystroke to Send (ADR-022).
+        hotkey::watch();
         // The app's, not the window's: they keep working while the window
         // is closed and the menu-bar extra keeps the app running, and start
         // once, not again each time the window opens.

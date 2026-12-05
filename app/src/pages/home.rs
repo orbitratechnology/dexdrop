@@ -54,25 +54,32 @@ fn actions_height() -> f32 {
 const ACTION: f32 = ui::HERO;
 
 /// "Visible as Pixel 8": this device, and whether others can see it.
+/// What the status says ("Visible as Pixel 8"); Home and the menu-bar
+/// panel show it.
+pub(crate) fn status_words() -> String {
+    engine::status().with(|engine::EngineStatus(status)| {
+        engine::offline().with(|engine::Offline(offline)| match (&status, &offline) {
+            (_, Some(_)) => "Preview — open the app to share".to_owned(),
+            (Some(s), _) if s.visible => format!("Visible as {}", s.device_name),
+            (Some(s), _) => format!("{} · hidden", s.device_name),
+            (None, _) => "Starting…".to_owned(),
+        })
+    })
+}
+
+/// The status's dot: green while others can see this device.
+pub(crate) fn status_tone() -> Tone {
+    engine::status().with(|engine::EngineStatus(status)| {
+        engine::offline().with(|engine::Offline(offline)| match &status {
+            Some(s) if s.visible && offline.is_none() => Tone::Success,
+            _ => Tone::Neutral,
+        })
+    })
+}
+
 fn status() -> impl IntoElement {
-    let line = move || {
-        engine::status().with(|engine::EngineStatus(status)| {
-            engine::offline().with(|engine::Offline(offline)| match (&status, &offline) {
-                (_, Some(_)) => "Preview — open the app to share".to_owned(),
-                (Some(s), _) if s.visible => format!("Visible as {}", s.device_name),
-                (Some(s), _) => format!("{} · hidden", s.device_name),
-                (None, _) => "Starting…".to_owned(),
-            })
-        })
-    };
-    let tone = move || {
-        engine::status().with(|engine::EngineStatus(status)| {
-            engine::offline().with(|engine::Offline(offline)| match &status {
-                Some(s) if s.visible && offline.is_none() => Tone::Success,
-                _ => Tone::Neutral,
-            })
-        })
-    };
+    let line = status_words;
+    let tone = status_tone;
     ui::pressable()
         .test_id("status")
         .accessibility_label(move || Some(SharedString::from(format!("This device: {}", line()))))
@@ -299,7 +306,7 @@ fn active_row(t: ReadSignal<TransferSnapshot>) -> impl IntoElement {
 // ---------------------------------------------------------------- nearby
 
 /// The nearby devices, in the engine's order (held close first).
-fn nearby_peers() -> Vec<PeerInfo> {
+pub(crate) fn nearby_peers() -> Vec<PeerInfo> {
     engine::peers().with(|engine::Peers(peers)| {
         peers
             .iter()
@@ -489,11 +496,24 @@ fn press_device(id: dexdrop_core::identity::PeerId, choosable: bool, e: &PressEv
     let m = e.modifiers;
     if choosable && (choosing() || m.shift || m.ctrl || m.cmd) {
         toggle_chosen(id);
-    } else if send::has_selection() {
-        send::send_to(dexdrop_core::api::Target::Peer(id));
     } else {
-        picked().set(Picked::one(id));
-        crate::state::picked_code().set(crate::state::PickedCode(None));
+        send_or_choose(id, false);
+    }
+}
+
+/// With files chosen, sends them to `id`; else on to choose files for it.
+/// `open`: Send opens on its tab from wherever the app is (the menu-bar
+/// panel), rather than on top of the current page.
+pub(crate) fn send_or_choose(id: dexdrop_core::identity::PeerId, open: bool) {
+    if send::has_selection() {
+        send::send_to(dexdrop_core::api::Target::Peer(id));
+        return;
+    }
+    picked().set(Picked::one(id));
+    crate::state::picked_code().set(crate::state::PickedCode(None));
+    if open {
+        crate::state::open(Tab::Share, Route::Send);
+    } else {
         push(Route::Send);
     }
 }
@@ -561,7 +581,7 @@ fn row(peer: ReadSignal<PeerInfo>) -> impl IntoElement {
 
 /// What a device's row says under its name: held close, how it was found,
 /// or that it is reached over the internet.
-fn detail(p: &PeerInfo) -> String {
+pub(crate) fn detail(p: &PeerInfo) -> String {
     use dexdrop_core::api::Reach;
     if p.proximity != dexdrop_core::api::Proximity::Far {
         return ui::CLOSE_BY.to_owned();

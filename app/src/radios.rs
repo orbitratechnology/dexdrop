@@ -91,17 +91,6 @@ mod native {
     #[derive(Clone, Copy, Default, PartialEq)]
     struct Left(u32);
 
-    thread_local! {
-        /// The window's scope (`watch` runs in it): the asking outlives
-        /// the page or effect that asked (the lifecycle changes while the
-        /// system's prompt shows), and its alert shows in the window.
-        static APP: Cell<Option<Owner>> = const { Cell::new(None) };
-    }
-
-    fn in_app<R>(f: impl FnOnce() -> R) -> R {
-        APP.get().unwrap_or_else(Owner::detached).run(f)
-    }
-
     /// How long a system prompt may take to show (the app leaves the
     /// front), and to be answered.
     const PROMPT_SHOWS: Duration = Duration::from_secs(3);
@@ -113,7 +102,6 @@ mod native {
     /// Starts watching; called by the window's content (`shell::shell`),
     /// so its alert is the window's.
     pub fn watch() {
-        APP.set(Some(Owner::current()));
         let away = Cell::new(true);
         effect(move || {
             let now = lifecycle();
@@ -141,7 +129,7 @@ mod native {
             let _ = engine::radio().with(|engine::Radio(state)| state.clone());
             untracked(|| {
                 if !global::<Asking>().get().0 {
-                    in_app(|| spawn(refresh()));
+                    crate::ui::in_window(|| spawn(refresh()));
                 }
             });
         });
@@ -154,7 +142,7 @@ mod native {
             return;
         }
         global::<Asking>().set(Asking(true));
-        in_app(|| {
+        crate::ui::in_window(|| {
             spawn(async move {
                 let mut look_again = false;
                 #[cfg(target_os = "android")]

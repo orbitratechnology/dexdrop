@@ -1121,7 +1121,17 @@ fn drop_zone() -> impl IntoElement {
         .style_when(dropping, |s| s.shadow_lg())
         .child(ui::art(ui::Art::Drop, 150.0))
         .child(ui::strong("Drop files or folders here"))
-        .child(muted("Or choose them above. Photos show as previews."))
+        // Pasting works too (ADR-022): ⌘V on a Mac, Ctrl+V elsewhere.
+        .child(muted(
+            if matches!(
+                os(),
+                nsh_core::platform::Os::MacOs | nsh_core::platform::Os::Ios
+            ) {
+                "Or choose them above, or paste them with \u{2318}V."
+            } else {
+                "Or choose them above, or paste them with Ctrl+V."
+            },
+        ))
 }
 
 /// Picked files being handed over: a spinner and what is happening.

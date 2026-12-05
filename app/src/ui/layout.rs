@@ -140,3 +140,22 @@ pub fn window_bar(id: &str, content: impl IntoElement + 'static) -> AnyElement {
         )
         .into_element()
 }
+
+thread_local! {
+    /// The window's scope: its content's owner (`shell::shell`).
+    static WINDOW_SCOPE: std::cell::Cell<Option<Owner>> = const { std::cell::Cell::new(None) };
+}
+
+/// Called by the window's content: what [`in_window`] runs belongs to it.
+pub fn set_window_scope() {
+    WINDOW_SCOPE.set(Some(Owner::current()));
+    cleanup(|| WINDOW_SCOPE.set(None));
+}
+
+/// Runs `f` in the window's scope (detached while no window shows): a task
+/// started there outlives the page, effect or menu that started it, and an
+/// alert it shows is the window's, not the invisible app host's
+/// (`main_window`).
+pub fn in_window<R>(f: impl FnOnce() -> R) -> R {
+    WINDOW_SCOPE.get().unwrap_or_else(Owner::detached).run(f)
+}

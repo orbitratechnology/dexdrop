@@ -91,6 +91,9 @@ pub enum Command {
     SetKeepHistory(bool),
     /// Computers: keep an icon in the menu bar or tray (Settings).
     SetMenuBar(bool),
+    /// Computers: the global shortcut that opens DexDrop at Send (`None`:
+    /// none).
+    SetShortcut(Option<String>),
     /// Phones: stay reachable while the app is closed ([`Settings::background`]).
     SetBackground(bool),
     SetAllowMetered(bool),

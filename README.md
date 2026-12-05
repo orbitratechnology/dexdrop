@@ -66,7 +66,8 @@ carries. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#measured-performance).
 | Choose device | `↑` `↓` move, `Return` send to it, `A` send to all nearby |
 | A request | `Return` accept, `Esc` decline |
 | A transfer | `Space` pause or resume, `O` open what came in |
-| Anywhere | `⌘/Ctrl+1` `2` `3` Share, History, Settings; `Esc` or `←` back, `→` forward again (also `⌘[` / `⌘]` on a Mac, `Alt+←` / `Alt+→` on Windows and Linux); a focused text field keeps its own arrows |
+| Any app (computers) | `⌥⇧⌘D` (Ctrl+Alt+Shift+D on Windows and Linux) opens DexDrop at Send; change it or turn it off in Settings › This computer |
+| Anywhere | `⌘/Ctrl+V` paste copied files or a screenshot to send them; `⌘/Ctrl+1` `2` `3` Share, History, Settings; `Esc` or `←` back, `→` forward again (also `⌘[` / `⌘]` on a Mac, `Alt+←` / `Alt+→` on Windows and Linux); a focused text field keeps its own arrows |
 
 Hold (or right-click) a past transfer to remove it from History, or a
 device under *Your devices* to forget it; both ask first.

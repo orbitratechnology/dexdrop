@@ -60,6 +60,10 @@ impl StateDir {
     }
 }
 
+/// The global shortcut a new install has (ADR-022): ⌥⇧⌘D on a Mac,
+/// Ctrl+Alt+Shift+D on Windows and Linux.
+pub const DEFAULT_SHORTCUT: &str = "mod+alt+shift+d";
+
 /// The user's settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -96,6 +100,10 @@ pub struct Settings {
     /// (Windows) or the panel (Linux), and closing the window leaves the
     /// app running there, receiving.
     pub menu_bar: bool,
+    /// Computers: the system-wide keystroke that opens DexDrop at Send, in
+    /// NSH's words (`mod` is Cmd on a Mac, Ctrl elsewhere); `None`: none.
+    /// ⌥⇧⌘D / Ctrl+Alt+Shift+D unless changed (ADR-022).
+    pub shortcut: Option<String>,
     /// Phones (Android): DexDrop stays reachable while it is closed: a
     /// foreground service, with its notification, keeps the engine running
     /// and receiving (docs/BACKGROUND.md). Transfers keep going after the
@@ -118,6 +126,7 @@ impl Default for Settings {
             internet: true,
             avatar: None,
             menu_bar: false,
+            shortcut: Some(DEFAULT_SHORTCUT.to_owned()),
             background: true,
         }
     }
@@ -358,6 +367,20 @@ mod tests {
         settings.device_name = "Desk".into();
         settings.save(&state.settings()).unwrap();
         assert_eq!(Settings::load(&state.settings()).device_name, "Desk");
+    }
+
+    #[test]
+    fn the_global_shortcut_defaults_and_can_be_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateDir::new(dir.path());
+        // Settings from before the shortcut existed read the default.
+        std::fs::write(state.settings(), r#"{"device_name":"Desk"}"#).unwrap();
+        let mut settings = Settings::load(&state.settings());
+        assert_eq!(settings.shortcut.as_deref(), Some(DEFAULT_SHORTCUT));
+        // Off stays off.
+        settings.shortcut = None;
+        settings.save(&state.settings()).unwrap();
+        assert_eq!(Settings::load(&state.settings()).shortcut, None);
     }
 
     #[test]

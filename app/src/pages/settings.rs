@@ -368,24 +368,132 @@ fn menu_bar() -> impl IntoElement {
         .gap(px(space::S))
         .child(ui::section("This computer"))
         .child(
-            ui::group().child(
-                ui::switch_row(
-                    g(Icon::Paperplane),
-                    label,
-                    move || settings().menu_bar,
-                    |on| set(|s| s.menu_bar = on, Command::SetMenuBar(on)),
+            ui::group()
+                .child(
+                    ui::switch_row(
+                        g(Icon::Paperplane),
+                        label,
+                        move || settings().menu_bar,
+                        |on| set(|s| s.menu_bar = on, Command::SetMenuBar(on)),
+                    )
+                    .test_id("menu-bar"),
                 )
-                .test_id("menu-bar"),
-            ),
+                .child(ui::separator(58.0))
+                .child(open_at_login())
+                .child(ui::separator(58.0))
+                .child(shortcut()),
         )
         .child(
             muted(format!(
                 "Closing the window leaves DexDrop receiving. Its icon in the {place} opens it again \
-                 and shows what moves."
+                 and shows what moves. Opened at login, it receives after a restart too."
             ))
             .px(px(space::L))
             .text_size(px(ui::size::CAPTION)),
         )
+}
+
+/// Computers: DexDrop opens when the user logs in (ADR-022), so it keeps
+/// receiving after a restart. The system keeps the login item (the user
+/// can remove it there): the switch reads it, when it shows and when the
+/// app comes back to the front, rather than a setting of DexDrop's own.
+fn open_at_login() -> impl IntoElement {
+    use nsh_core::element::desktop::{launch_at_login, set_launch_at_login};
+    let on = signal(false);
+    let read = move || {
+        spawn(async move { on.set(launch_at_login().await) });
+    };
+    read();
+    effect(move || {
+        if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            untracked(read);
+        }
+    });
+    ui::switch_row(
+        g(Icon::Monitor),
+        "Open at login",
+        move || on.get(),
+        move |wanted| {
+            on.set(wanted);
+            spawn(async move {
+                let set = set_launch_at_login(wanted).await;
+                let now = launch_at_login().await;
+                on.set(now);
+                match set {
+                    Err(err) => crate::state::toast(
+                        NoticeKind::Error,
+                        format!("DexDrop could not change its login item: {err}"),
+                    ),
+                    // macOS waits for the user to allow it.
+                    Ok(()) if wanted && !now => crate::state::toast(
+                        NoticeKind::Info,
+                        "Allow DexDrop in System Settings \u{203a} General \u{203a} Login Items.",
+                    ),
+                    Ok(()) => {}
+                }
+            });
+        },
+    )
+    .test_id("open-at-login")
+}
+
+/// Computers: the system-wide keystroke that opens DexDrop at Send
+/// (ADR-022), or none; says so when another app holds it.
+fn shortcut() -> impl IntoElement {
+    let items: &'static [(&'static str, Option<&'static str>)] =
+        Box::leak(Box::new(crate::hotkey::choices()));
+    let chosen = move || {
+        settings()
+            .shortcut
+            .and_then(|s| items.iter().find_map(|(_, k)| k.filter(|k| *k == s)))
+    };
+    let taken = move || crate::hotkey::registered().get().0 == Some(false);
+    view()
+        .test_id("shortcut")
+        .gap(px(space::S))
+        .px(px(space::L))
+        .py(px(space::M))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::M))
+                .child(g(Icon::Keypad))
+                .child(
+                    view()
+                        .flex_1()
+                        .gap(px(2.0))
+                        .child(ui::body("Shortcut to send"))
+                        .child(
+                            muted(move || {
+                                if taken() {
+                                    "In use by another app: choose another"
+                                } else {
+                                    "Opens DexDrop at Send from any app"
+                                }
+                            })
+                            .text_size(px(ui::size::CAPTION))
+                            .text_color(move || {
+                                if taken() {
+                                    theme().destructive
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            }),
+                        ),
+                ),
+        )
+        .child(ui::segmented(
+            items,
+            chosen,
+            |keys: Option<&'static str>| {
+                let keys = keys.map(str::to_owned);
+                set(
+                    |s| s.shortcut = keys.clone(),
+                    Command::SetShortcut(keys.clone()),
+                )
+            },
+        ))
 }
 
 /// Android: DexDrop stays reachable while it is closed (docs/BACKGROUND.md):

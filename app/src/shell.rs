@@ -52,6 +52,14 @@ fn shortcuts() {
             }
         });
     }
+    // Paste files or an image to send them (ADR-022): anywhere in the
+    // window, not while a text field has the focus (NSH keeps the key for
+    // it) or a sheet is up.
+    on_key("mod+v", |_| {
+        if sheet().with_untracked(|s| *s == Sheet::None) {
+            crate::paste::paste();
+        }
+    });
 }
 
 /// Opens Send and the system's file dialog (PRD 7.3: Cmd/Ctrl+O).
@@ -158,15 +166,24 @@ pub(crate) fn application_menu() {
     set_application_menu(menus);
 }
 
-/// Quitting while files move (Cmd+Q, Ctrl+Q, the menu's Quit): ask first,
-/// as docs/nsh-desktop has an app with a running upload do; with nothing
-/// moving it quits at once. However the app stops, the engine is told to
-/// shut down (a direct link it hosts ends, peers and relays hear goodbye).
+/// Quitting while files move (Cmd+Q, Ctrl+Q, the menu's Quit, and a
+/// logout, restart or shutdown of the computer: ADR-022): ask first, as
+/// docs/nsh-desktop has an app with a running upload do; with nothing
+/// moving it quits at once. Cancel cancels the request, a logout or
+/// shutdown included (unanswered, the system's gives up after 110 s).
+/// However the app stops, the engine is told to shut down (a direct link
+/// it hosts ends, peers and relays hear goodbye).
 pub(crate) fn quit_guard() {
-    use nsh_core::element::desktop::{on_app_quit, on_quit_request, quit};
+    use nsh_core::{
+        desktop::QuitRequestOptions,
+        element::desktop::{
+            cancel_quit_request, on_app_quit, on_quit_request, quit, set_quit_request_options,
+        },
+    };
     if !crate::state::desktop_platform() {
         return;
     }
+    set_quit_request_options(QuitRequestOptions::default().system(true));
     on_quit_request(|| {
         let moving = engine::transfers().with_untracked(|engine::Transfers(t)| {
             t.iter().filter(|t| !t.state.is_finished()).count()
@@ -180,12 +197,29 @@ pub(crate) fn quit_guard() {
         } else {
             format!("{moving} transfers are still running.")
         };
-        ui::confirm(
-            "Quit DexDrop?",
-            format!("{what} Quitting stops it; it can be sent again later."),
-            "Quit",
-            quit,
-        );
+        // The window may be closed (DexDrop in the menu bar): it comes
+        // forward, and the alert is its own.
+        crate::tray::show();
+        ui::in_window(move || {
+            let answer = nsh_base::alert_dialog()
+                .title("Quit DexDrop?")
+                .description(format!(
+                    "{what} Quitting stops it; it can be sent again later."
+                ))
+                .cancel("cancel", "Cancel")
+                .destructive("quit", "Quit")
+                .show();
+            spawn(async move {
+                if answer
+                    .await
+                    .is_ok_and(|a| a.action.as_deref() == Some("quit"))
+                {
+                    quit();
+                } else {
+                    cancel_quit_request();
+                }
+            });
+        });
     });
     on_app_quit(|| {
         bridge::send(Command::Shutdown);
@@ -199,6 +233,8 @@ pub(crate) fn quit_guard() {
 /// "Closing a window destroys only that window and disposes its signals
 /// and effects"), and the menu-bar extra keeps the app running.
 pub fn shell() -> impl IntoElement {
+    // What the app starts for the window (alerts, tasks) belongs to it.
+    ui::set_window_scope();
     shortcuts();
     // Android: a phone held to this one can send to it (docs/NFC.md).
     pages::tap::keep_sharing();

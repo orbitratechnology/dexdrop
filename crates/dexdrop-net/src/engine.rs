@@ -1420,6 +1420,7 @@ impl Actor {
             }
             Command::SetAllowMetered(on) => self.update_settings(|s| s.allow_metered = on),
             Command::SetMenuBar(on) => self.update_settings(|s| s.menu_bar = on),
+            Command::SetShortcut(keys) => self.update_settings(|s| s.shortcut = keys),
             Command::SetBackground(on) => self.update_settings(|s| s.background = on),
             Command::SetPeerAutoAccept {
                 peer_id,

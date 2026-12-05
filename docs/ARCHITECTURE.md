@@ -905,9 +905,12 @@ decisions; the commits carry the details.
   `App`, not in the window's content, whose scope ends when it closes
   while the menu-bar extra keeps the app running (docs/nsh-desktop). Files
   handed to the app with its window closed open it.
-- *Quitting.* Cmd+Q / Ctrl+Q while transfers run asks first
-  (`on_quit_request`); however the app stops, the engine is told to shut
-  down (`on_app_quit`), so a direct link it hosts ends.
+- *Quitting.* Cmd+Q / Ctrl+Q, and the computer logging out, restarting
+  or shutting down (`QuitRequestOptions::system`, ADR-022), while
+  transfers run asks first (`on_quit_request`); Cancel cancels the request
+  (`cancel_quit_request`, a logout included). However the app stops, the
+  engine is told to shut down (`on_app_quit`), so a direct link it hosts
+  ends.
 - *Reactivity.* Bindings read narrow memos, not whole snapshots: a
   transfer's page and History's rows copy a transfer without its lists
   (`TransferSnapshot::without_lists`) once per update, and its lists only
@@ -1753,4 +1756,63 @@ as rarely as it can.
   alert; a radio said no to asked again only after the background or on
   *Turn on …*; a missing one never. The prompts themselves, and the
   Windows, Linux and Mac switches, are checked on the devices.
+
+## ADR-022: A computer's presence — the menu-bar panel, login, quitting, a global key, paste
+
+Status: accepted (2026-12-05). DexDrop on a computer receives in the
+background (the menu-bar extra, ADR-006); this finishes it with what NSH
+0.8.1 offers natively.
+
+- **The menu-bar panel.** A press on the icon opens a popup window
+  (`WindowKind::Popup`: no frame, floating, not in the taskbar, closed by
+  Escape and when it loses the focus) at the icon's frame the system
+  reports (`TrayClickEvent::bounds`): centred under it when the icon is in
+  the upper half of its display (macOS's menu bar), above it otherwise
+  (Windows' taskbar), 6 pt away, kept on the display's usable area
+  (`tray::panel_position`). It shows this device's status, what moves now
+  (3 at most), the devices nearby (5 at most), Open, Send Files… and
+  Receive (`panel.rs`). Every action closes it, shows the window (opened
+  again if it was closed) and goes on there. Linux reports no frame: a
+  press opens the window, as before. The icon's menu (secondary click) is
+  unchanged.
+- **Open at login.** Settings › This computer › Open at login sets the
+  system's login item (`set_launch_at_login`: `SMAppService` on macOS, the
+  `Run` key on Windows, an autostart entry on Linux). The system keeps it,
+  and the user can remove it there, so the switch reads it
+  (`launch_at_login`, again when the app comes to the front) rather than a
+  setting of DexDrop's. macOS may wait for the user to allow it: the app
+  says where. NSH says nothing of being launched at login, so the window
+  opens as on any launch.
+- **Logout and shutdown.** The app answers the system's quit requests as
+  its own (`QuitRequestOptions::system(true)`); NSH cannot tell them apart,
+  so the words are the same. The alert shows in the window, brought
+  forward first (the panel and the menu-bar extra keep the app running
+  without one).
+- **The window's scope.** Alerts and tasks started from the app's root
+  (the quit guard, the radios, the tray, the global key) run in the
+  window's scope (`ui::in_window`, set by `shell::shell`): from the root's,
+  an alert would belong to the invisible app host (`main_window`).
+- **A global key.** ⌥⇧⌘D on a Mac, Ctrl+Alt+Shift+D on Windows and Linux,
+  opens DexDrop at Send from any app (`register_global_shortcut`). It is a
+  setting (`Settings::shortcut`, `Command::SetShortcut`): Off, the default
+  or ⌥⇧⌘X / Ctrl+Alt+Shift+X, in Settings › This computer. It is
+  registered in an effect's run, so a change lets the old one go; when
+  another app holds it, Settings says so. Linux's desktop portal may ask
+  the user, or answer no without a portal.
+- **Paste.** Cmd+V / Ctrl+V anywhere in the window (not while a text
+  field has the focus, which NSH leaves the key to, nor with a sheet up)
+  adds the clipboard's files (`clipboard_files`, copied in Finder,
+  Explorer or a file manager) where they are; without files, its image
+  (`clipboard_image`, a screenshot) is saved in the staging folder as
+  "Pasted image <date> at <time>.png" (or its own format) and added. Send
+  opens, as for files dropped on the window. Headless runs cannot fake
+  those reads, so tests set the clipboard through
+  `dexdrop_app::set_clipboard_for_tests`.
+- **Tested** headless: `tests/paste.rs`, `tests/tray.rs` (the panel's
+  place, its actions, Linux's fallback, dispatching the tray's click event
+  as a platform does), `tests/desktop.rs` (the login item with a fake
+  `LoginItemBackend`, the global key's registration, press, Off and
+  refusal, quitting while a send runs). The panel under a real menu bar,
+  the login item after a restart, logging out with a transfer running and
+  the key from another app are checked on the computers.
 

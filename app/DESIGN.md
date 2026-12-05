@@ -250,6 +250,15 @@ remaining check.
 | Name field focus | Border becomes `ring` in `instant` | Instant |
 | Avatar color or emoji chosen | Choice shadow and check appear; press 0.95 | No scale |
 | Confirmations (reset identity, forget) | The system's alert | Platform's |
+| This computer (desktops) | Keep in the menu bar, Open at login (switches; the login item's state read from the system), Shortcut to send (Off and two keys as a segmented control under its title; "In use by another app: choose another" in the destructive color when refused) | — |
+
+### Menu-bar panel (desktops)
+
+| Change | Motion | Reduced |
+|---|---|---|
+| Layout | A popup window 340 × 460 pt by the icon (under it in the menu bar, above it on the taskbar): the logo and name with the status dot and line, a small *Open*; *Now* (3 transfers with their ring) and *Nearby* (5 devices, avatar, name, how found) in flat groups, *Looking for devices…* when none; *Send Files…* (primary) and *Receive* side by side at the foot | — |
+| Opens and closes | The system's popup window appearing; Escape and a click elsewhere close it | Platform's |
+| Rows: hover and press | Wash | Same |
 
 ## Accessibility and keyboard
 
