@@ -189,7 +189,7 @@ fn code_and_qr() -> impl IntoElement {
                     .test_id("receive-qr")
                     .child(ui::qr(inv.qr_width, inv.qr_modules, side))
                     .into_element(),
-                None => ui::skeleton(Some(side), side, ui::radius::lg()).into_element(),
+                None => ui::skeleton_qr(side).into_element(),
             }
         }))
         .child(

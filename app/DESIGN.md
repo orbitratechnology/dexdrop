@@ -90,7 +90,7 @@ control. Controls take variants (`Primary`, `Secondary`, `Plain`,
 | Focus | A 2 pt `ring` outline on keyboard focus (`focus_visible`). Fields and search bars ring their border. |
 | Selected | Filled chips and ticks, tinted tabs, the sliding segment, and `selected` for screen readers. |
 | Disabled | 40% opacity, with no hover and no press. |
-| Loading | Skeletons in the shape of what comes, a spinner when the shape is unknown (a progress bar with no value, "Loading", to screen readers), and a progress bar or ring when the extent is known. |
+| Loading | A skeleton in the shape of what comes (`ui::skeleton_of`): the page's own layout drawn in bones (`ui::bone`, `ui::text_bone`) — the same group, separators, picture size and corners, name and detail lines of varied length, and the tick where rows have one (`ui::RowShape`, `ui::skeleton_rows`), square tiles in the grid's columns (`ui::skeleton_tiles`), a QR code's corner marks (`ui::skeleton_qr`) — pulsing as one block, one element to screen readers ("Loading apps", a progress bar with no value); a spinner when the shape is unknown, and a progress bar or ring when the amount is known. |
 
 ## Motion inventory
 
@@ -141,6 +141,7 @@ remaining check.
 | Source tiles: press | Scale 0.97 `fast`; pictures fade to 92% on hover | No scale |
 | A file is added or removed | Selection row or tile appears and leaves with its list | Instant |
 | Photos and videos chosen | Tiles of their pictures: a video's is a frame of it (the library's thumbnail, or the system's thumbnailer for a file, `dexdrop_net::poster`; its kind until made), with the play mark (`ui::play_mark`) at its foot, clear of the remove button; pressing it plays it | The picture appears when made |
+| Recent files loading (computers) | File rows as they will be (picture, name, size and when, tick) in the section's group (`recent-loading`) | Still |
 | *Enter a code* (Home, *Use a code*) | `ui::panel_sheet` slides up over the page while the scrim fades, its field focused, so the keyboard comes up with it and lifts the sheet on its own curve; Close, the scrim, a swipe down and back slide it down. Paste sits inside the field's end; Scan QR and QR picture are two tiles under it | Appears at once |
 | Code field focus | Border becomes `ring` in `instant` | Instant |
 | Text page: Add to send | Back to Send, the text's file row appears with the selection | Instant |
@@ -185,7 +186,8 @@ remaining check.
 | Videos | The library's own frame of each, the play mark (`ui::play_mark`) in the middle, its length at the foot | — |
 | Album chip: on or off | Fill and text color `fast`; press 0.97 | Color only |
 | Picture chosen | Tick fills `fast`; the light wash and ring appear | Instant |
-| Thumbnails loading | Skeleton pulses (`pulse`), then the image draws over it | Still skeleton |
+| First page loading | Photos and Videos: a grid of square tiles in the grid's columns, edge to edge, as many as the screen shows; Audio and Large: rows (picture, name, line, tick) with the list's separators (`library-loading`); the whole block pulses | Still |
+| Thumbnails loading | The tile pulses where its picture will be, then the picture draws over it | Still |
 | Search field focus | Border becomes `ring` in `instant` | Instant |
 | Add bar appears | Rises with the selection count | Instant |
 
@@ -195,13 +197,14 @@ remaining check.
 |---|---|---|
 | Row: hover and press | Wash | Same |
 | App ticked | Tick fills `fast` | Instant |
-| List loading | Skeleton rows pulse, with no words over them ("Loading apps" to screen readers, `apps-loading`) | Still |
+| List loading | "Your apps" as it will show, its count a bone, and app rows (icon with the app icon's corners, name, version line, tick) in the list's own group, edge to edge on phones, separated as the list is (`apps-loading`; "Loading apps" to screen readers) | Still |
 
 ### Receive
 
 | Change | Motion | Reduced |
 |---|---|---|
 | Layout | One pass card fits the screen without scrolling (`ui::pass`): this device's avatar on its top edge, its name, a status dot and *Ready to receive*, the QR code as wide as the card (`receive-qr`: the phone's width less the page's and the card's margins), the code under it and one line saying what to do. Under it three round icon buttons, centered (`ui::icon_action`: Copy invitation, filled; Copy browser link; Take from their QR), named by their labels and tooltips, then one group for the ways to reach a device not on this Wi‑Fi (the direct link; NFC when it is off) | — |
+| QR code loading | A square of the QR code's size with its three corner marks, pulsing, until the invitation is made (`ui::skeleton_qr`) | Still |
 | Code refreshes | Text changes in place (a value) | — |
 | Copy invitation, Copy browser link, Take from their QR: press | Scale 0.95, a deeper wash | Wash only |
 | Their QR | `ui::panel_sheet` with its choices as rows (Scan QR, Tap phones, Paste invitation, Choose a QR picture); a choice slides it down, then runs | Appears at once |

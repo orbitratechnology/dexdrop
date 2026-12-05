@@ -12,7 +12,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -33,6 +33,16 @@ struct Asked {
     lists: Mutex<Vec<(usize, usize)>>,
     /// Originals opened (none while browsing and choosing).
     opens: AtomicUsize,
+    /// While true, listing waits (the first page stays loading).
+    hold: Mutex<bool>,
+    released: Condvar,
+}
+
+impl Asked {
+    fn hold(&self, on: bool) {
+        *self.hold.lock().unwrap() = on;
+        self.released.notify_all();
+    }
 }
 
 /// `photos` photos (`IMG_0001.jpg`…, 3 MB each, newest first), 3 videos and
@@ -146,6 +156,8 @@ impl AssetProvider for Library {
         Err(io::ErrorKind::Unsupported.into())
     }
     fn list(&self, q: &Query) -> io::Result<Page> {
+        let held = self.asked.hold.lock().unwrap();
+        drop(self.asked.released.wait_while(held, |on| *on).unwrap());
         self.asked.lists.lock().unwrap().push((q.offset, q.limit));
         let mut all: Vec<MediaItem> = self
             .all()
@@ -414,6 +426,41 @@ fn shoot_the_browser(out: &std::path::Path, dark: bool) {
     ] {
         assert!(out.join(format!("{name}.png")).is_file());
     }
+}
+
+/// The first page loading looks like what comes: Photos and Videos a grid
+/// of square tiles, four across the phone's width, edge to edge; Audio and
+/// Large rows (picture, name, line, tick); the tiles of pictures not made
+/// yet pulse where they will be. One element to screen readers.
+#[test]
+fn loading_looks_like_what_comes() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let out = std::env::var_os("DEXDROP_SHOTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/shots/library")
+        });
+    std::fs::create_dir_all(&out).unwrap();
+    let (mut app, _dir, asked, camera) = start_with(60, None, true, false);
+    asked.hold(true);
+    app.press("id:send").unwrap();
+    app.press("id:pick-photos").unwrap();
+    app.wait_for_within("id:library-loading", WAIT).unwrap();
+    assert!(app.screen().id("label:Loading pictures").is_ok());
+    let (x, _, w, h) = frame(&app, "id:library-loading");
+    // The screen's width, less a point or two of rounding (whole points).
+    assert!(x <= 1.5 && w >= 387.0, "the grid's width: {x} {w}");
+    // Four tiles across, a tile's side each row (and the gaps).
+    let side = ((390.0 - 3.0 * 3.0) / 4.0f32).floor();
+    assert!(h >= 2.0 * side, "{h} pt of tiles");
+    camera.shoot(&mut app, &out, "0-loading-photos");
+
+    app.press("text:Audio").unwrap();
+    app.wait_for_within("label:Loading files", WAIT).unwrap();
+    camera.shoot(&mut app, &out, "0-loading-audio");
+
+    asked.hold(false);
+    app.wait_for_gone("id:library-loading", WAIT).unwrap();
 }
 
 /// Where `selector` is: left, top, width, height.

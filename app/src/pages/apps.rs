@@ -68,11 +68,7 @@ pub fn page() -> impl IntoElement {
                     // Rows in the shape of the list to come, while it
                     // is read: no words over them (a screen reader hears
                     // that it loads).
-                    Apps::Loading => view()
-                        .test_id("apps-loading")
-                        .label("Loading apps")
-                        .child(ui::skeleton_rows(6))
-                        .into_element(),
+                    Apps::Loading => loading().into_element(),
                     Apps::Failed(why) => ui::empty(ui::Art::Apps, why).into_element(),
                     Apps::Ready(_) => view()
                         .gap(px(space::L))
@@ -116,6 +112,39 @@ fn load(apps: Signal<Apps>) {
     }
     #[cfg(target_arch = "wasm32")]
     apps.set(Apps::Failed("Sending apps works on Android.".into()));
+}
+
+/// While the apps are read: "Your apps" as it will show, its count to
+/// come, and app rows (icon, name, version line, tick) in the list's own
+/// group, edge to edge on phones.
+fn loading() -> impl IntoElement {
+    ui::skeleton_of(
+        "Loading apps",
+        view()
+            .test_id("apps-loading")
+            .gap(px(space::S))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(ui::section("Your apps").flex_1())
+                    .child(ui::bone(Some(48.0), 10.0, 5.0)),
+            )
+            .child(ui::bleed(ui::flat_group()).children(ui::skeleton_rows(
+                ui::RowShape {
+                    picture: 44.0,
+                    picture_radius: 44.0 * 0.24,
+                    min_h: ui::hit() + 16.0,
+                    inset: space::L,
+                    title: ui::size::BODY,
+                    detail: ui::size::CAPTION,
+                    tick: true,
+                },
+                8,
+                Some(72.0),
+            ))),
+    )
 }
 
 /// APK files already on the phone, from the system's files.

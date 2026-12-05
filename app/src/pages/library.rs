@@ -712,13 +712,48 @@ fn allow(b: Browser) -> impl IntoElement {
         ))
 }
 
+/// The first page loading: tiles where pictures come (Photos, Videos),
+/// rows where files come (Audio, Large), as many as the screen shows.
+fn loading(b: Browser) -> impl IntoElement {
+    let grid = b.category.get_untracked().grid();
+    let content = if grid {
+        let cols = columns();
+        let side = ((inner_width() - (cols - 1) as f32 * GAP) / cols as f32).floor();
+        let rows = ((window().height.0 * 0.6) / (side + GAP)).ceil().max(2.0) as u32;
+        ui::skeleton_tiles(cols, rows, side, GAP)
+    } else {
+        view().children(ui::skeleton_rows(
+            ui::RowShape {
+                picture: 44.0,
+                picture_radius: ui::radius::md(),
+                min_h: ui::hit() + 20.0,
+                inset: row_inset(),
+                title: ui::size::BODY,
+                detail: ui::size::CAPTION,
+                tick: true,
+            },
+            8,
+            Some(row_inset() + 56.0),
+        ))
+    };
+    ui::skeleton_of(
+        if grid {
+            "Loading pictures"
+        } else {
+            "Loading files"
+        },
+        content.test_id("library-loading"),
+    )
+    .self_stretch()
+}
+
 fn empty(b: Browser) -> impl IntoElement {
     view()
-        .py(px(space::XXL))
         .items_center()
+        .style_when(move || !b.loading.get(), |s| s.py(px(space::XXL)))
         .child(dynamic(move || {
             if b.loading.get() {
-                return ui::spinner(20.0).into_element();
+                return loading(b).into_element();
             }
             if let Some(why) = b.failed.get() {
                 return muted(why).text_center().into_element();
@@ -781,6 +816,11 @@ fn tile(b: Browser, item: impl Fn() -> Option<MediaItem> + Copy + 'static) -> im
         .aspect_ratio(1.0)
         .overflow_hidden()
         .bg(move || theme().muted)
+        // Its picture not made yet: the tile pulses where it will be.
+        .child(when(
+            move || picture().is_empty(),
+            || ui::skeleton(None, 0.0, 0.0).absolute().size_full(),
+        ))
         .child(
             image(picture)
                 .absolute()
