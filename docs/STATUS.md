@@ -34,7 +34,11 @@ every action, and the platform's own controls where NSH has them.
   (Send, Receive, a transfer, a History entry, the media browser, …) has
   the whole height, the bar leaving with the push (NSH's
   `hides_bottom_bar_when_pushed`, 2026-12-03). Switches are the system's on phones (`UISwitch`, Material), and the
-  file-conflict choice and the History filter use iOS's segmented control.
+  file-conflict choice, the History filter and the media browser's
+  categories (each with its icon elsewhere) use iOS's segmented control;
+  NSH has no native one on Android or the desktops. On a wide desktop
+  window the app's logo and name are in the sidebar and Home has no
+  header, so the radar has the height.
 - **Share (home):** two large *Send* and *Receive* buttons, nearby devices as
   avatars (tap one to send to it), what is moving now, and recent
   transfers.
@@ -44,8 +48,12 @@ every action, and the platform's own controls where NSH has them.
   transparent header; Android's header follows the theme and never covers
   the page.
 - **Send:** Photos, Videos or Files on phones (Files or Folder on
-  desktops, plus drag and drop onto a drop zone), picked photos as a grid
-  of previews and other files with their kind and size, then *Choose
+  desktops, plus drag and drop onto a drop zone), picked photos and
+  videos as a grid of previews (a video's frame with the play mark: the
+  library's thumbnail, or the system's thumbnailer for a file — Android's
+  `ThumbnailUtils`, Windows' shell thumbnails, Quick Look on the Mac,
+  `ffmpegthumbnailer` or Totem's on Linux where installed) and other
+  files with their kind and size, then *Choose
   device*: a radar with the nearby devices, or *Use a code*. While the
   system hands over picked files, a card says so ("Getting your photos…",
   "Preparing 12 files…").

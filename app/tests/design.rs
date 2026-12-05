@@ -161,9 +161,16 @@ fn history_filter_is_a_toggle_group_outside_ios() {
     app.wait_for("label:Sent").unwrap();
 }
 
+/// The Mac's pages, right of its sidebar: their left edge and width.
+fn pages(app: &mut Headless) -> (f32, f32) {
+    let p = frame(app, "id:pages");
+    (p.0, p.2)
+}
+
 /// Home's header is the app's icon and name, centered, and so are
-/// "Nearby" and the radar looking for devices: on an iPhone, an Android
-/// phone and a Mac.
+/// "Nearby" and the radar looking for devices: on an iPhone and an
+/// Android phone. A Mac names the app in its sidebar (its logo and name)
+/// and Home has no header: the radar starts near the top of the page.
 #[test]
 fn home_header_and_nearby_are_centered() {
     type Setup = (&'static str, fn(&mut EngineConfig), f32);
@@ -176,13 +183,22 @@ fn home_header_and_nearby_are_centered() {
         let (mut app, _dir) = start(env);
         // The Mac's sidebar takes the left; the page is centered right of it.
         let page = if name == "Mac" {
-            let p = frame(&mut app, "id:brand");
-            (p.0, p.2)
+            pages(&mut app)
         } else {
             (0.0, width)
         };
         let middle = page.0 + page.1 / 2.0;
-        for selector in ["id:brand", "text:Nearby", "id:radar"] {
+        let centered: &[&str] = if name == "Mac" {
+            assert!(app.screen().id("id:brand").is_err(), "Mac: Home's header");
+            let brand = frame(&mut app, "id:sidebar-brand");
+            assert!(brand.0 < page.0, "Mac: the logo is in the sidebar");
+            let nearby = frame(&mut app, "text:Nearby");
+            assert!(nearby.1 < 120.0, "Mac: Nearby starts at {} pt", nearby.1);
+            &["text:Nearby", "id:radar"]
+        } else {
+            &["id:brand", "text:Nearby", "id:radar"]
+        };
+        for selector in centered.iter().copied() {
             let f = frame(&mut app, selector);
             let centre = f.0 + f.2 / 2.0;
             assert!(
@@ -316,6 +332,12 @@ fn a_picked_copy_goes_when_taken_out_of_the_selection() {
     app.press("id:pick-files").unwrap();
     app.wait_for_within("label:Remove clip.mp4", Duration::from_secs(5))
         .unwrap();
+    // A video is a tile with its picture and the play mark, as photos are
+    // tiles: pressing it plays it.
+    assert!(
+        app.screen().id("label:Play clip.mp4").is_ok(),
+        "a video tile"
+    );
     // The app moves the picker's copy into its staging folder.
     let staged = find(dir.path(), "clip.mp4").expect("the copy, somewhere");
     app.press("label:Remove clip.mp4").unwrap();
@@ -354,10 +376,13 @@ fn history_and_settings_titles_are_centered() {
     ];
     for (name, env, width) in setups {
         let (mut app, _dir) = start(env);
-        // The page's middle: where Home's brand is centered (right of the
-        // Mac's sidebar).
-        let brand = frame(&mut app, "id:brand");
-        let page_middle = brand.0 + brand.2 / 2.0;
+        // The page's middle, right of the Mac's sidebar.
+        let page_middle = if name == "Mac" {
+            let (x, w) = pages(&mut app);
+            x + w / 2.0
+        } else {
+            width / 2.0
+        };
         for (key, title) in [("mod+2", "History"), ("mod+3", "Settings")] {
             app.press_key(key).unwrap();
             app.wait_for_within("id:header-title", Duration::from_secs(5))

@@ -66,17 +66,11 @@ pub fn page() -> impl IntoElement {
                 .child(search(query))
                 .child(dynamic(move || match apps.get() {
                     // Rows in the shape of the list to come, while it
-                    // is read.
+                    // is read: no words over them (a screen reader hears
+                    // that it loads).
                     Apps::Loading => view()
-                        .gap(px(space::M))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(space::S))
-                                .child(ui::spinner(16.0))
-                                .child(muted("Finding your apps…")),
-                        )
+                        .test_id("apps-loading")
+                        .label("Loading apps")
                         .child(ui::skeleton_rows(6))
                         .into_element(),
                     Apps::Failed(why) => ui::empty(ui::Art::Apps, why).into_element(),

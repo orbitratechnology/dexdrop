@@ -26,6 +26,7 @@ mod link;
 pub mod media;
 mod outgoing;
 pub mod pairing;
+pub mod poster;
 pub mod radios;
 pub mod remote;
 pub mod session;

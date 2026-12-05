@@ -56,6 +56,8 @@ windows = { version = "0.62", features = [
     "Devices_Radios",
     "Devices_WiFiDirect",
     "Foundation_Collections",
+    "Storage",
+    "Storage_FileProperties",
     "Storage_Streams",
     "Security_Credentials",
     "Win32_Foundation",

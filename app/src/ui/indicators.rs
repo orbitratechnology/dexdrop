@@ -111,6 +111,20 @@ pub fn radar(side: f32, center: impl IntoElement) -> View {
         .child(center)
 }
 
+/// The play mark over a video's picture (a tile, a thumbnail): a dark
+/// round chip, `side` across, with the play glyph, legible over any frame.
+pub fn play_mark(side: f32) -> View {
+    view()
+        .size(px(side))
+        .rounded(px(radius::FULL))
+        .items_center()
+        .justify_center()
+        .bg(media_chip)
+        .accessible(false)
+        // The glyph's weight sits left of its box: nudged to look centered.
+        .child(icon(Icon::Play, side * 0.46, on_media).ml(px(side * 0.06)))
+}
+
 /// A small turning indicator: work in progress without a known end. A
 /// faint ring with a bright arc going round it (pulsing instead with
 /// reduced motion).

@@ -484,6 +484,20 @@ fn centered_title(title: pages::Title, home: bool) -> impl IntoElement {
 /// The header desktops and the web draw: a back button and the title (a
 /// tab's root: its title centered and bold, Home's the app's icon and name).
 fn desktop_header(title: pages::Title, root: bool, home: bool) -> AnyElement {
+    // A wide window names the app in its sidebar: Home has no header, so
+    // the radar and the devices have the height.
+    if home && !ui::mobile() {
+        return when(wide, || view().h(px(space::M)))
+            .otherwise(move || {
+                view()
+                    .bg(move || theme().background)
+                    .px(px(space::XL))
+                    .pt(px(space::XL))
+                    .pb(px(space::S))
+                    .child(centered_title(title.clone(), true))
+            })
+            .into_element();
+    }
     if root && !ui::mobile() {
         return view()
             .bg(move || theme().background)
@@ -687,6 +701,7 @@ fn tab_icon(t: Tab) -> &'static str {
 fn desktop() -> impl IntoElement {
     view().flex_1().flex_row().child(sidebar()).child(
         view()
+            .test_id("pages")
             .flex_1()
             // The window's own title bar over the pages (Windows' and
             // GTK's controls sit at its right).
@@ -697,6 +712,7 @@ fn desktop() -> impl IntoElement {
 
 fn sidebar() -> impl IntoElement {
     view()
+        .test_id("sidebar")
         .w(px(220.0))
         .bg(move || theme().sidebar)
         // The window's own title bar runs over the sidebar too (macOS's
@@ -723,7 +739,9 @@ fn sidebar_content() -> impl IntoElement {
                 .gap(px(space::S))
                 .px(px(space::S))
                 .pb(px(space::L))
-                .child(ui::glyph(Icon::Paperplane, 30.0))
+                .role(AccessibilityRole::Header)
+                .label("DexDrop")
+                .child(image(asset!("brand/icon.png")).size(px(30.0)))
                 .child(
                     text("DexDrop")
                         .text_size(px(ui::size::SECTION))

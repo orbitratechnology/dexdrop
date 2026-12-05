@@ -397,6 +397,8 @@ fn shoot_the_browser(out: &std::path::Path, dark: bool) {
     camera.shoot(&mut app, out, "3-photos");
     app.press("text:Videos").unwrap();
     app.wait_for_within("label:Holiday.mov", WAIT).unwrap();
+    // A video too: on Send it is a tile with its frame and the play mark.
+    app.press("label:clip3.mp4").unwrap();
     camera.shoot(&mut app, out, "4-videos");
     app.press("text:Large").unwrap();
     app.wait_for_gone("label:clip1.mp4", WAIT).unwrap();
@@ -405,6 +407,7 @@ fn shoot_the_browser(out: &std::path::Path, dark: bool) {
     app.press("id:library-add").unwrap();
     app.wait_for_within("label:Remove IMG_0059.jpg", WAIT)
         .unwrap();
+    app.wait_for_within("label:Play clip3.mp4", WAIT).unwrap();
     camera.shoot(&mut app, out, "6-added");
     for name in [
         "1-send", "2-allow", "3-photos", "4-videos", "5-large", "6-added",

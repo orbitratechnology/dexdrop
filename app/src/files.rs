@@ -384,13 +384,67 @@ pub fn stat_of(path: &std::path::Path) -> (bool, u64) {
     std::fs::metadata(path).map_or((false, 0), |m| (m.is_dir(), m.len()))
 }
 
-/// The picture to show for a selected path: the file itself, or the
-/// thumbnail the browser made for a referenced item (none yet: its kind).
+/// The picture to show for a selected path: the thumbnail the library
+/// makes for a referenced item, a frame of a video file
+/// (`dexdrop_net::poster`), or the photo itself; none yet: its kind.
 pub fn preview(path: &Path) -> Option<PathBuf> {
     if dexdrop_core::asset::is_reference(path) {
         return crate::pages::library::thumb_of(path);
     }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if is_video(&name) {
+        return poster(path);
+    }
     Some(path.to_path_buf())
+}
+
+/// The side video posters are made at, in pixels.
+#[cfg(not(target_arch = "wasm32"))]
+const POSTER_PX: u32 = 384;
+
+/// Video posters made so far, by file (`None`: the system made none).
+#[derive(Clone, Default, PartialEq)]
+struct Posters(std::collections::HashMap<PathBuf, Option<PathBuf>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    /// Posters asked for and not made yet.
+    static MAKING: std::cell::RefCell<std::collections::HashSet<PathBuf>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// A frame of the video file `path`, once made: asks the system for one
+/// otherwise (off the UI thread), and the picture follows when it is in.
+pub fn poster(path: &Path) -> Option<PathBuf> {
+    if let Some(made) = global::<Posters>().with(|p| p.0.get(path).cloned()) {
+        return made;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = path.to_path_buf();
+        if !MAKING.with_borrow_mut(|m| m.insert(path.clone())) {
+            return None;
+        }
+        let cache = crate::bridge::state_dir("cache");
+        Owner::detached().run(|| {
+            spawn(async move {
+                let asked = path.clone();
+                let made = crate::bridge::off_thread(move || {
+                    dexdrop_net::poster::video_poster(&asked, &cache, POSTER_PX)
+                })
+                .await
+                .flatten();
+                MAKING.with_borrow_mut(|m| m.remove(&path));
+                global::<Posters>().update(|p| {
+                    p.0.insert(path, made);
+                });
+            });
+        });
+    }
+    None
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ is or where it comes from.
 | Family | Platforms | Fit |
 |---|---|---|
 | Mobile | iOS, Android | The system's tab bar on both, never one the app draws: iOS's `UITabBar` in the app's colors; Android's Material 3 bar painted in the app's background (`dexdrop_net::system_bars`: NSH sets only its tint), inside a plain view of its size that takes its touches for it (`shell::android_tab_bar`; while a page is pushed it takes none). The bar shows on the tab roots only: a page pushed in a tab hides it (`hides_bottom_bar_when_pushed`) and has the whole height, its own bars at the foot above the home indicator or the navigation (`ui::page_bottom`). Pressing the tab already shown goes back to its root, and at the root scrolls the page to its top, animated, as both systems do. Sheets come up from the bottom. Back goes back. Hit targets are 44 pt on iOS and 48 dp on Android (`ui::hit`); chips are drawn 40 pt tall and reach it above and below. Lists run the screen's full width (`ui::bleed`): the media grid (bigger tiles), the media, History and Apps rows (pressable edge to edge, their content inset 16 pt), and rows that scroll sideways (album chips: `ui::side_scroll`, the first item at the margin). Home's nearby devices are on a radar (`ui::radar_field`) centered under their heading, this device in the middle, and listed under it edge to edge. Words in a box as wide as they measure end in a thin space (`ui::fit`): Android measures with its own layout but the width comes back rounded, and a line a pixel short lost its last letter ("DexDro"). Headings, fields and buttons keep the page's 16 pt margin. The system's switch and segmented control. |
-| Desktop | macOS, Windows, Linux | The app's own title bar (`ui::window_bar`), a sidebar when wide, a drawn tab bar when narrow. Compact pointer controls (36 pt), tooltips on icon-only buttons. Hover washes. Keyboard shortcuts (`mod+1..3`, `mod+o`, ↑ Send and ↓ Receive on Home, Escape and ← back, → forward, the platform's Cmd+[ / Cmd+] or Alt+← / Alt+→, Shift+F10 for context menus). The window is declared `main`, 1040 × 720 at first, at least 360 × 560. |
+| Desktop | macOS, Windows, Linux | The app's own title bar (`ui::window_bar`), a sidebar when wide (the app's logo and name at its top, `sidebar-brand`; Home then has no header of its own, so the radar and the devices have the window's height), a drawn tab bar when narrow (Home's header the logo and name, centered). Compact pointer controls (36 pt), tooltips on icon-only buttons. Hover washes. Keyboard shortcuts (`mod+1..3`, `mod+o`, ↑ Send and ↓ Receive on Home, Escape and ← back, → forward, the platform's Cmd+[ / Cmd+] or Alt+← / Alt+→, Shift+F10 for context menus). The window is declared `main`, 1040 × 720 at first, at least 360 × 560. |
 | Web | Any browser | One page, Send to a device (`web.rs`, ADR-012): no tabs and no engine, as a browser finds no devices. It is the apps' Home: the icon and name centered, the browser's name on Home's status capsule, the device in a card with the radar, the files in a card, and Send as Home's gradient hero button floating at the bottom. One column at most 560 pt wide, centered; from 960 pt the device and the files side by side. A phone or tablet gets mobile targets (44 pt, `ui::hit` unless NSH's desktop idiom, a mouse and a wide window), the safe areas pad the page. The head (`deploy/web/finish.py`) gives the browser the page's colors and a loading screen with the icon, as the launch screens. |
 
 ## Tokens
@@ -140,6 +140,7 @@ remaining check.
 |---|---|---|
 | Source tiles: press | Scale 0.97 `fast`; pictures fade to 92% on hover | No scale |
 | A file is added or removed | Selection row or tile appears and leaves with its list | Instant |
+| Photos and videos chosen | Tiles of their pictures: a video's is a frame of it (the library's thumbnail, or the system's thumbnailer for a file, `dexdrop_net::poster`; its kind until made), with the play mark (`ui::play_mark`) at its foot, clear of the remove button; pressing it plays it | The picture appears when made |
 | *Enter a code* (Home, *Use a code*) | `ui::panel_sheet` slides up over the page while the scrim fades, its field focused, so the keyboard comes up with it and lifts the sheet on its own curve; Close, the scrim, a swipe down and back slide it down. Paste sits inside the field's end; Scan QR and QR picture are two tiles under it | Appears at once |
 | Code field focus | Border becomes `ring` in `instant` | Instant |
 | Text page: Add to send | Back to Send, the text's file row appears with the selection | Instant |
@@ -180,7 +181,8 @@ remaining check.
 
 | Change | Motion | Reduced |
 |---|---|---|
-| Category segmented control | One selection slides `base`, ease-in-out | Jumps |
+| Category segmented control | Each category with its icon (photo, video, music, disk) before its name (`ui::segmented_icons`; iOS's own `UISegmentedControl` shows the names, as an icon there takes the name's place; NSH has no native one elsewhere). One selection slides `base`, ease-in-out | Jumps |
+| Videos | The library's own frame of each, the play mark (`ui::play_mark`) in the middle, its length at the foot | — |
 | Album chip: on or off | Fill and text color `fast`; press 0.97 | Color only |
 | Picture chosen | Tick fills `fast`; the light wash and ring appear | Instant |
 | Thumbnails loading | Skeleton pulses (`pulse`), then the image draws over it | Still skeleton |
@@ -193,13 +195,13 @@ remaining check.
 |---|---|---|
 | Row: hover and press | Wash | Same |
 | App ticked | Tick fills `fast` | Instant |
-| List loading | Skeleton rows pulse | Still |
+| List loading | Skeleton rows pulse, with no words over them ("Loading apps" to screen readers, `apps-loading`) | Still |
 
 ### Receive
 
 | Change | Motion | Reduced |
 |---|---|---|
-| Layout | One pass card fits the screen without scrolling (`ui::pass`): this device's avatar on its top edge, its name, a status dot and *Ready to receive*, the QR code (148–196 pt by the screen's height), the code under it and one line saying what to do. Under it three round icon buttons, centered (`ui::icon_action`: Copy invitation, filled; Copy browser link; Take from their QR), named by their labels and tooltips, then one group for the ways to reach a device not on this Wi‑Fi (the direct link; NFC when it is off) | — |
+| Layout | One pass card fits the screen without scrolling (`ui::pass`): this device's avatar on its top edge, its name, a status dot and *Ready to receive*, the QR code as wide as the card (`receive-qr`: the phone's width less the page's and the card's margins), the code under it and one line saying what to do. Under it three round icon buttons, centered (`ui::icon_action`: Copy invitation, filled; Copy browser link; Take from their QR), named by their labels and tooltips, then one group for the ways to reach a device not on this Wi‑Fi (the direct link; NFC when it is off) | — |
 | Code refreshes | Text changes in place (a value) | — |
 | Copy invitation, Copy browser link, Take from their QR: press | Scale 0.95, a deeper wash | Wash only |
 | Their QR | `ui::panel_sheet` with its choices as rows (Scan QR, Tap phones, Paste invitation, Choose a QR picture); a choice slides it down, then runs | Appears at once |

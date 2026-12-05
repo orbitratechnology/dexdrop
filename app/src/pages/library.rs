@@ -44,11 +44,13 @@ const THUMB_PX: u32 = 256;
 /// Thumbnails made at once (the newest asked first: the tiles in view).
 const THUMB_WORKERS: usize = 4;
 
-const CATEGORIES: &[(&str, Category)] = &[
-    ("Photos", Category::Photos),
-    ("Videos", Category::Videos),
-    ("Audio", Category::Audio),
-    ("Large", Category::Large),
+/// Each category with its icon (`ui::segmented_icons`: iOS's own control
+/// shows the titles, NSH's toggle group elsewhere both).
+const CATEGORIES: &[(ui::Icon, &str, Category)] = &[
+    (ui::Icon::Photo, "Photos", Category::Photos),
+    (ui::Icon::Video, "Videos", Category::Videos),
+    (ui::Icon::Music, "Audio", Category::Audio),
+    (ui::Icon::Disk, "Large", Category::Large),
 ];
 
 const SORTS: &[(Sort, &str)] = &[
@@ -182,7 +184,7 @@ fn thumb(id: &AssetId) -> Option<PathBuf> {
 /// of what is chosen).
 pub fn thumb_of(path: &std::path::Path) -> Option<PathBuf> {
     let asset = asset::AssetPath::parse(path)?;
-    global::<Thumbs>().with(|t| t.0.get(&asset.id).cloned().flatten())
+    thumb(&asset.id)
 }
 
 fn want(id: AssetId) {
@@ -534,7 +536,7 @@ fn controls(b: Browser) -> impl IntoElement {
         .gap(px(space::M))
         .pt(px(space::S))
         .pb(px(space::M))
-        .child(ui::segmented(
+        .child(ui::segmented_icons(
             CATEGORIES,
             move || b.category.get(),
             move |c| b.set_category(c),
@@ -759,6 +761,7 @@ fn tile(b: Browser, item: impl Fn() -> Option<MediaItem> + Copy + 'static) -> im
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
+    let video = move || item().is_some_and(|i| i.media_type == asset::MediaType::Video);
     let duration = move || {
         item()
             .and_then(|i| i.duration)
@@ -794,6 +797,16 @@ fn tile(b: Browser, item: impl Fn() -> Option<MediaItem> + Copy + 'static) -> im
                 .border(px(3.0))
                 .border_color(move || theme().primary)
                 .bg(ui::media_chip_light)
+        }))
+        // A video: the play mark in the middle, its length at the foot.
+        .child(when(video, || {
+            view()
+                .absolute()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .accessible(false)
+                .child(ui::play_mark(28.0))
         }))
         .child(when(
             move || !duration().is_empty(),

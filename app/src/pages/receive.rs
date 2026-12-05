@@ -28,8 +28,8 @@ pub fn spoken_code(shown: &str) -> String {
     format!("Pairing code: {}", halves.join(", "))
 }
 
-/// The QR code's side: as large as the screen leaves room for, so the
-/// whole page fits without scrolling on phones.
+/// The QR code's side where it is not as wide as its card (a shown
+/// invitation), and Receive's until its card is measured.
 pub fn qr_side() -> f32 {
     let height = nsh_core::element::window().height.0;
     if height < 700.0 {
@@ -167,14 +167,28 @@ fn code_and_qr() -> impl IntoElement {
                 .unwrap_or_else(|| "····-····".into())
         })
     };
-    let side = qr_side();
+    // The QR code as wide as the pass: measured, the usual side until then.
+    let width = signal(0.0_f32);
     view()
         .self_stretch()
         .items_center()
         .gap(px(space::M))
+        .on_layout(move |b: &Bounds<Points>| {
+            let w = b.size.width.0.floor();
+            if (w - width.get_untracked()).abs() >= 1.0 {
+                width.set(w);
+            }
+        })
         .child(dynamic(move || {
+            let side = match width.get() {
+                w if w > 0.0 => w,
+                _ => qr_side(),
+            };
             match engine::invitation().with(|engine::Invitation(i)| i.clone()) {
-                Some(inv) => ui::qr(inv.qr_width, inv.qr_modules, side).into_element(),
+                Some(inv) => view()
+                    .test_id("receive-qr")
+                    .child(ui::qr(inv.qr_width, inv.qr_modules, side))
+                    .into_element(),
                 None => ui::skeleton(Some(side), side, ui::radius::lg()).into_element(),
             }
         }))

@@ -1175,9 +1175,12 @@ impl Pick {
         }
     }
 
-    /// Shown as a photo tile.
+    /// Shown as a tile with its picture: a photo, or a video (a frame of
+    /// it, with the play mark).
     fn photo(&self) -> bool {
-        !self.folder && crate::files::is_image(&self.name) && self.size <= 40 * 1024 * 1024
+        !self.folder
+            && (crate::files::is_video(&self.name)
+                || crate::files::is_image(&self.name) && self.size <= 40 * 1024 * 1024)
     }
 }
 
@@ -1242,7 +1245,7 @@ fn selected() -> impl IntoElement {
                         |p: &Pick| p.path.clone(),
                         move |p, _| photo_tile(p.get_untracked(), side),
                     )))
-                    .child(more(move || photos.with(Vec::len), SHOWN_PHOTOS, "photo"))
+                    .child(more(move || photos.with(Vec::len), SHOWN_PHOTOS, "item"))
             },
         ))
         .child(when(
@@ -1321,12 +1324,8 @@ fn pick_row(pick: Pick) -> View {
         } else if let Some(icon) = app {
             crate::files::app_icon(icon.as_deref(), 44.0)
         } else {
-            let (at, label) = untracked(|| (at.get(), label.get()));
-            if crate::files::is_video(&label) {
-                play_thumb(at, label)
-            } else {
-                crate::files::thumb(&label, None, 44.0, ui::radius::md())
-            }
+            let label = untracked(|| label.get());
+            crate::files::thumb(&label, None, 44.0, ui::radius::md())
         }
     });
     ui::row(
@@ -1345,52 +1344,44 @@ fn pick_row(pick: Pick) -> View {
     )
 }
 
-/// A picked video: its kind with a play button, which plays it.
-fn play_thumb(path: PathBuf, name: String) -> View {
-    view().child(
-        ui::pressable()
-            .accessibility_label(format!("Play {name}"))
-            .on_press(move || crate::files::open(path.clone()))
-            .hover(|s| s.opacity(0.92))
-            .active(|s| s.scale(ui::pressed(ui::motion::PRESS)))
-            .child(crate::files::thumb(&name, None, 44.0, ui::radius::md()))
-            .child(
-                view()
-                    .absolute()
-                    .size_full()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        view()
-                            .size(px(22.0))
-                            .rounded(px(ui::radius::md()))
-                            .items_center()
-                            .justify_center()
-                            .bg(ui::media_chip)
-                            .child(ui::icon(Icon::Play, 11.0, ui::on_media)),
-                    ),
-            ),
-    )
-}
-
-/// A picked photo: its preview, with a button to remove it.
+/// A picked photo or video: its picture (a video's frame, with the play
+/// mark), which opens it, and a button to remove it.
 fn photo_tile(pick: Pick, side: f32) -> impl IntoElement {
     let path = pick.path.clone();
     let shown = pick.path.clone();
+    let previewed = pick.path.clone();
+    let video = crate::files::is_video(&pick.name);
+    let name = pick.name.clone();
     view()
         .size(px(side))
         .child(
             ui::pressable()
-                .accessibility_label(format!("View {}", pick.name))
+                .accessibility_label(format!(
+                    "{} {}",
+                    if video { "Play" } else { "View" },
+                    pick.name
+                ))
                 .on_press(move || crate::files::open(shown.clone()))
                 .hover(|s| s.opacity(0.92))
                 .active(|s| s.scale(ui::pressed(ui::motion::PRESS)))
-                .child(crate::files::thumb(
-                    &pick.name,
-                    crate::files::preview(&pick.path).as_deref(),
-                    side,
-                    ui::radius::lg(),
-                )),
+                // The picture follows when it is made (a library
+                // thumbnail, a video's frame).
+                .child(dynamic(move || {
+                    crate::files::thumb(
+                        &name,
+                        crate::files::preview(&previewed).as_deref(),
+                        side,
+                        ui::radius::lg(),
+                    )
+                }))
+                // The play mark at the foot, clear of the remove button.
+                .children(video.then(|| {
+                    view()
+                        .absolute()
+                        .left(px(6.0))
+                        .bottom(px(6.0))
+                        .child(ui::play_mark(24.0))
+                })),
         )
         .child(
             ui::pressable()

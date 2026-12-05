@@ -127,6 +127,14 @@ fn receive_fits_one_screen() {
             app.wait_for_within("label:QR code invitation", Duration::from_secs(10))
                 .unwrap();
             assert!(app.shows("Studio Phone"), "the pass names this device");
+            // The QR code as wide as the pass lets it: the phone's width
+            // less the page's margins and the card's.
+            let (_, _, qr, _) = frame(&mut app, "id:receive-qr");
+            assert!(
+                qr >= phone.width - 2.0 * 16.0 - 2.0 * 24.0 - 1.0,
+                "{}: the QR code is {qr} pt wide",
+                phone.name
+            );
             for name in ["Copy invitation", "Copy browser link", "Take from their QR"] {
                 assert!(app.screen().id(&format!("label:{name}")).is_ok(), "{name}");
             }
