@@ -194,8 +194,9 @@ fn home_header_and_nearby_are_centered() {
 }
 
 /// With less motion asked for (CI's Android emulator turns animations off),
-/// the radar keeps its rings and this device in the middle, still: no sweep
-/// and no waves. With motion they turn while it looks.
+/// the radar keeps its rings and this device in the middle, still: no
+/// sweep. With motion it turns while it looks; no waves go out of the
+/// middle either way.
 #[test]
 fn the_radar_keeps_still_with_less_motion() {
     let (mut app, _dir) = start(|c| {

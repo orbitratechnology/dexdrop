@@ -559,6 +559,11 @@ async fn wifi_aware_that_cannot_host_falls_back_to_wifi_direct() {
         why.starts_with("hosting over Wi-Fi Aware failed: Wi-Fi Aware did not publish."),
         "{report}"
     );
+    // The last few reasons, newest first: a later one does not hide it.
+    let failures = json["direct_link"]["failures"]
+        .as_array()
+        .expect("failures");
+    assert_eq!(failures[0].as_str(), Some(why), "{report}");
     // What this device's direct link can do, so a device that offers none
     // (a PC without Wi-Fi) says why.
     assert_eq!(json["direct_link"]["can_host"], true, "{report}");

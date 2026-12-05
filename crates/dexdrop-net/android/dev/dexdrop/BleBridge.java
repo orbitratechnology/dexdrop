@@ -806,8 +806,26 @@ public final class BleBridge {
         long deadline = System.currentTimeMillis() + Long.parseLong(timeoutMs);
         try {
             BluetoothDevice device = manager.getAdapter().getRemoteDevice(address);
-            byte[] answer = new Client(device).ask(handoverUuid, unhex(requestHex), deadline);
-            return hex(answer);
+            // A connection that fails before the request is written (GATT's
+            // 133 is common) is made again here, as a card read is, rather
+            // than fail the whole attempt; once written, the request is not
+            // sent twice.
+            for (int attempt = 0; ; attempt++) {
+                Client client = new Client(device);
+                try {
+                    return hex(client.ask(handoverUuid, unhex(requestHex), deadline));
+                } catch (InterruptedException e) {
+                    throw e;
+                } catch (Exception e) {
+                    if (client.written || attempt >= AGAIN_MS.length
+                            || System.currentTimeMillis() + AGAIN_MS[attempt] >= deadline) {
+                        throw e;
+                    }
+                    Log.i(TAG, "handover to " + address + " (attempt " + (attempt + 1) + "): "
+                            + e.getMessage());
+                    Thread.sleep(AGAIN_MS[attempt]);
+                }
+            }
         } catch (Exception e) {
             return "!The device did not answer over Bluetooth (" + e.getMessage() + ").";
         }
@@ -818,6 +836,8 @@ public final class BleBridge {
         private final BluetoothDevice device;
         private final LinkedBlockingQueue<Object> results = new LinkedBlockingQueue<>();
         private BluetoothGatt gatt;
+        /** The request reached the device: not to be written again. */
+        volatile boolean written;
 
         Client(BluetoothDevice device) {
             this.device = device;
@@ -845,6 +865,8 @@ public final class BleBridge {
                     BluetoothDevice.PHY_LE_1M_MASK);
             if (gatt == null) throw new Exception("no connection");
             next("connecting");
+            // A short connection interval: each step below is a round trip.
+            gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
             Thread.sleep(SETTLE_MS);
             // Android 14+ asks for the largest MTU by itself, and may not
             // answer another request; earlier, a larger MTU saves round
@@ -905,6 +927,7 @@ public final class BleBridge {
                 }
                 if (!writing) throw new Exception("write refused");
                 next("writing");
+                written = true;
                 // Hosting a network for the transfer takes a few seconds:
                 // the answer is read again until it is there.
                 while (System.currentTimeMillis() < deadline) {

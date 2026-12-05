@@ -416,10 +416,18 @@ loopback link; not yet run between two real phones.
 Two phones that both have Wi-Fi Aware hand over to it instead of a Wi-Fi
 Direct group: the sender's Bluetooth request says it can join one
 (`ble::Request::aware`), the receiver publishes a service for the
-transfer (`DexDrop-xy`, a passphrase of its own), the sender finds it,
-says so, and both open a data path secured with the passphrase; the
-sender connects to the receiver's link-local address on it
-(`Joined::host`). Compared with joining a Wi-Fi Direct group:
+transfer (`DexDrop-xy`, a passphrase of its own), the sender finds it
+and says "join"; the receiver asks for its side of the data path and
+answers "ready", and only then does the sender ask for its side, both
+secured with the passphrase. Android turns down a data path the sender
+asks for before the receiver's side exists, which is what kept the first
+build "Reconnecting" for ever on real phones: it asked at once, and every
+retry lost the same race. "join" is said up to 4 times, 2 s apart (a
+message can be lost); with no "ready" (a receiver from before it) the
+sender asks anyway. The sender connects to the receiver's link-local
+address on it (`Joined::host`), dialing again for up to 8 s while the
+new link settles rather than giving it up. Compared with joining a Wi-Fi
+Direct group:
 
 - no system dialog on the sender (`WifiNetworkSpecifier` shows one);
 - both phones stay on their Wi-Fi network (a group's client usually
@@ -457,7 +465,9 @@ A sender tries, in order: the network in common (a device listed there),
 then a handover over Bluetooth or Wi-Fi Aware when the device is in range
 (its link, its addresses, its internet address), then the internet. A
 device listed on the network that does not answer there is still asked
-over the radio before the internet. What a handover gave is forgotten
+over the radio before the internet. After a handover, the addresses its
+answer brought for a network this device was not seen on are dialed after
+the direct link, not before it. What a handover gave is forgotten
 when it fails, so a retry asks again. Two phones sending to each other
 share one Wi-Fi Direct group (one hosts, the other joins and is offered
 to there), and a link slow to start is answered without after 60 s, in

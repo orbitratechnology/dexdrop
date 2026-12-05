@@ -1430,6 +1430,36 @@ stale.**
   and why not (`DirectLink::unavailable`: no Wi-Fi adapter, or its WLAN
   service not running).
 
+**The fourth run (2026-12-05): a Wi-Fi Aware device "Reconnecting" for
+ever, a Bluetooth one slow to start.**
+
+- *Found over Wi-Fi Aware, never connected.* The joining side said
+  "join" and asked for its data path in the same instant; the host asked
+  for its side only on reading "join", on its main thread. Android turns
+  down a data path asked for before the responder's side exists, and
+  every retry made a new one that lost the same race. Now the host asks
+  for its side, then answers "ready" (`DirectLinkBridge.serve`, once per
+  device); the joining side says "join" up to 4 times, 2 s apart, and asks
+  only on "ready", or anyway after the last try (a host from before it).
+  A new link is dialed again for up to 8 s (`DIRECT_DIAL`) instead of
+  being dropped and made again from the start on the first refusal. The
+  scope comes from the address when the interface is not found.
+- *Found over Bluetooth, a long "Connecting".* When both phones have
+  Aware, the Bluetooth handover leads to the Aware data path above, so it
+  failed too and connected only over the internet. Waits cut besides:
+  - while Aware holds the radio, the first Wi-Fi Direct attempt waits 2 s
+    for it to be on, not 8, to hear "busy" sooner; a phone that said busy
+    while Aware ran gives the radio over before asking next time;
+  - the radio stays with Wi-Fi Direct between the 5 GHz and the 2.4 GHz
+    attempts (given back in between, it was busy again), and no sleep
+    follows the last attempt;
+  - a Bluetooth connection that fails before the request is written
+    (GATT's 133) is made again inside the exchange, not by a whole new
+    attempt; the connection asks for a short interval
+    (`CONNECTION_PRIORITY_HIGH`);
+  - the addresses a handover's answer brought for a network the sender was
+    not seen on are dialed after the direct link, not 4 s before it.
+
 ## ADR-019: Bringing devices close — Bluetooth proximity, every device still listed
 
 **Context.** Phones tap each other (ADR-015), but computers have no NFC,

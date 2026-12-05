@@ -58,7 +58,7 @@ avatar code. Every stop keeps its white initial above 3:1.
 
 Reduced motion: NSH makes transitions instant and skips motions. The app
 also drops press scales (`ui::controls::pressed`), jumps the segmented
-selection, keeps the radar's rings still (no sweep, no waves, devices jump to their rings), and pulses instead of spinning.
+selection, keeps the radar's rings still (no sweep, devices jump to their rings), and pulses instead of spinning.
 
 ## The `ui` layer
 
@@ -72,7 +72,7 @@ selection, keeps the radar's rings still (no sweep, no waves, devices jump to th
 | `surfaces` | `group`, `flat_group`, `bleed` (a list edge to edge on phones), `side_scroll` (a sideways row to the screen's edges on phones), `tile`, `pass` (one centered card for what the other device scans, an avatar on its top edge), `row`, `nav_row`, `option_row` (a choice with a status line and a small action), `action_row` (a sheet's choice), `separator`, `stats` (a few figures on a card, value over name), `pill`, `dot`, `art`, `empty` |
 | `people` | `face`, `avatar`, `far_avatar`, `badge_disc`, `route_label`, `via_label` (how a device was found), `CLOSE_BY` |
 | `indicators` | `progress_ring`, `radar`, `spinner`, `skeleton`, `skeleton_rows`, `qr` |
-| `radar` | `radar_field` (rings, a turning sweep and waves while it looks, the middle and what orbits it), `orbiting` (an item on a ring, gliding to a new place on a spring), `Orbit`, `ORBITS`, `ORBITER`, `spread`, `ring_room`, `radar_side`, `edge_progress` (how far a send to several devices has gone, along the edge), `orbiter_progress` (a device's own progress round its avatar) |
+| `radar` | `radar_field` (rings on the page's own background, a turning sweep while it looks, the middle and what orbits it), `orbiting` (an item on a ring, gliding to a new place on a spring), `Orbit`, `ORBITS`, `ORBITER`, `spread`, `ring_room`, `radar_side`, `edge_progress` (how far a send to several devices has gone, along the edge), `orbiter_progress` (a device's own progress round its avatar) |
 | `dialogs` | `ask`, `confirm` (the system's alerts), `sheet` (`nsh_base::sheet`), `panel_sheet` (a short task in a sheet: handle, title and Close; the scrim and a swipe down close it too), `dialog` and `cover` (`nsh_base::dialog`), `context_menu` + `Action` (`nsh_base::context_menu`), `tooltip` (`nsh_base::tooltip`) |
 
 Each control wraps its `nsh_base` counterpart: `button`, `input`,
@@ -125,9 +125,9 @@ remaining check.
 |---|---|---|
 | Send / Receive: hover and press | Gradient deepens `instant`; scale 0.97 `fast`, soft settle | Deepens only |
 | Status pill ("Visible as …", as wide as its words, centered): visible or hidden | Dot and words change color `fast`; the pill takes the new words' width | Instant |
-| Layout | The radar (`ui::radar_field`, as wide as the page up to 340 pt and 38% of the window's height): this device's avatar in the middle; around it three rings, the inner one dashed: held close (ADR-019), heard well (in the room, `Reach::Strong`), further (heard faintly or found on the network only). Under it the nearby devices as rows (avatar, name, how close or how found, a chevron), then Your devices | — |
-| The radar turns | A light sweep goes round once every 4 s (`KeyframeAnimation` Spin on the UI thread, 30 fps); while nobody is there, two waves go out of the middle every `ping` | Still rings, no sweep or waves |
-| Looking, then nobody found (8 s) or the network keeps devices apart | In the empty radar, under this device: *Looking for devices…*, then the reason and two small capsules, *My code* and *Enter code* (named "Show my code" and "Enter a code"), so they are on the first screen above Send and Receive; Open Settings under the radar when the system blocks the local network | Instant |
+| Layout | The radar (`ui::radar_field`, as wide as the page up to 340 pt and 38% of the window's height), on the page's own background with no disc of color: this device's avatar in the middle; around it three rings, the inner one dashed: held close (ADR-019), heard well (in the room, `Reach::Strong`), further (heard faintly or found on the network only). Under it the nearby devices as rows (avatar, name, how close or how found, a chevron), then Your devices | — |
+| The radar turns | A light sweep goes round once every 4 s (`KeyframeAnimation` Spin on the UI thread, 30 fps) while nobody is there; no waves or rippling rings | Still rings, no sweep |
+| Looking, then nobody found (8 s) or the network keeps devices apart | Under the radar, never inside it: *Looking for devices…*, then the reason and two small capsules, *My code* and *Enter code* (named "Show my code" and "Enter a code"), so they are on the first screen above Send and Receive; Open Settings under the radar when the system blocks the local network | Instant |
 | A device appears | Its avatar zooms in (ZoomIn) at its place on its ring, spread from the others there; its row comes in with the list | Appears at once |
 | A device comes closer or moves away | Its avatar glides to its new ring on a spring (`animate_layout`, `LayoutTransition::spring`, response `slow`, damping 0.78); held close, its ring turns the accent color and its row says *Close by* in it | Jumps |
 | Long press on a device (on the radar or its row): choosing several | A selection haptic; the chosen get a primary ring and a check badge on the radar and a tick in their rows; Send and Receive give way to three things that fit any width: Cancel (a round X), *N chosen*, and Send (a round gradient button named "Send to N devices") | Instant |

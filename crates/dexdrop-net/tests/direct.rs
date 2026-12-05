@@ -108,6 +108,33 @@ async fn files_go_over_the_network_the_receiver_hosts() {
     assert_eq!(bob_link.stops.load(Ordering::SeqCst), 1);
 }
 
+/// A link just joined that refuses the first dials (its address still
+/// being checked) is dialed again, not given up and joined from the start:
+/// the files go over it, joined once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_that_refuses_at_first_is_dialed_again() {
+    let (alice_link, bob_link) = (Arc::new(Loopback::default()), Arc::new(Loopback::default()));
+    alice_link.refuse_dials.store(2, Ordering::SeqCst);
+    let mut alice = node("Alice", &alice_link, |_| {}).await;
+    let mut bob = node("Bob", &bob_link, |_| {}).await;
+
+    let inv = host(&mut bob).await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("clip.mov"), 100_000, 3);
+    alice.send(Command::SendFiles {
+        target: Target::Invitation(inv.encode()),
+        paths: vec![src.path().join("clip.mov")],
+    });
+    let request = bob.wait_request().await;
+    bob.send(accept(request.id));
+    let sent = alice
+        .wait_state("sent", |s| *s == TransferState::Completed)
+        .await;
+    assert_eq!(sent.route, Some(Route::PeerToPeer));
+    assert_eq!(alice_link.refuse_dials.load(Ordering::SeqCst), 0);
+    assert_eq!(alice_link.joins.load(Ordering::SeqCst), 1, "joined again");
+}
+
 /// Leaving the Receive page (its invitations closed) while a transfer runs
 /// over the network keeps it up until the transfer ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

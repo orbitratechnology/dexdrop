@@ -319,6 +319,9 @@ pub struct Loopback {
     pub refuse_aware: Mutex<Option<String>>,
     /// Hosting takes this long (as a phone waiting on its Wi-Fi panel).
     pub host_delay: Mutex<Option<std::time::Duration>>,
+    /// The next this many dials over a link it joined fail (as a data path
+    /// just up whose address is still being checked).
+    pub refuse_dials: std::sync::Arc<AtomicUsize>,
 }
 
 impl DirectLink for Loopback {
@@ -390,13 +393,38 @@ impl DirectLink for Loopback {
             return Err("The direct link's credentials are not valid.".into());
         }
         self.joins.fetch_add(1, Ordering::SeqCst);
-        Ok(Box::new(LoopbackJoined))
+        Ok(Box::new(LoopbackJoined {
+            refuse_dials: self.refuse_dials.clone(),
+        }))
     }
 }
 
-struct LoopbackJoined;
+struct LoopbackJoined {
+    refuse_dials: std::sync::Arc<AtomicUsize>,
+}
 
-impl Joined for LoopbackJoined {}
+impl Joined for LoopbackJoined {
+    fn prepare(&self, _socket: &socket2::Socket) -> io::Result<()> {
+        let mut left = self.refuse_dials.load(Ordering::SeqCst);
+        while left > 0 {
+            match self.refuse_dials.compare_exchange(
+                left,
+                left - 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AddrNotAvailable,
+                        "the link's address is not ready",
+                    ));
+                }
+                Err(now) => left = now,
+            }
+        }
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 mod tests {

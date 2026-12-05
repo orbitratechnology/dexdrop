@@ -38,6 +38,10 @@ const CONNECT_REMOTE: Duration = Duration::from_secs(20);
 const HANDSHAKE: Duration = Duration::from_secs(10);
 /// Happy Eyeballs: how long one address has before the next starts too.
 const STAGGER: Duration = Duration::from_millis(250);
+/// How long a direct link just joined is dialed before it is given up.
+const DIRECT_DIAL: Duration = Duration::from_secs(8);
+/// The pause between dials on it.
+const DIRECT_DIAL_GAP: Duration = Duration::from_millis(500);
 /// How long the network has before the internet is tried beside it.
 const LAN_HEAD_START: Duration = Duration::from_millis(1500);
 
@@ -809,8 +813,20 @@ async fn connect_once(ctx: &Ctx, route: &mut Route) -> Result<Connected, Connect
         .clone()
         .filter(|_| ctx.direct.as_ref().is_some_and(|d| d.can_join()))
     {
-        if !addrs.is_empty() {
-            match connect_raced(ctx, addrs, route.pinned, route.pairing.clone()).await {
+        // After a hand-over, the addresses its answer brought are of a
+        // network this device was not seen on: dialed after the direct
+        // link, not 4 s before it. Those this device lists now go first.
+        let (first, later): (Vec<SocketAddr>, Vec<SocketAddr>) = if route.handed_over {
+            let listed = route
+                .pinned
+                .and_then(|id| lock(&ctx.peers).get(&id).map(|p| p.addrs.clone()))
+                .unwrap_or_default();
+            addrs.into_iter().partition(|a| listed.contains(a))
+        } else {
+            (addrs, Vec::new())
+        };
+        if !first.is_empty() {
+            match connect_raced(ctx, first, route.pinned, route.pairing.clone()).await {
                 Ok(c) => return Ok(c),
                 Err(err @ ConnectError::Rejected(_)) => return Err(err),
                 // The direct link's error says more than this network's.
@@ -835,6 +851,13 @@ async fn connect_once(ctx: &Ctx, route: &mut Route) -> Result<Connected, Connect
                 err
             }
         };
+        if !later.is_empty() {
+            match connect_raced(ctx, later, route.pinned, route.pairing.clone()).await {
+                Ok(c) => return Ok(c),
+                Err(err @ ConnectError::Rejected(_)) => return Err(err),
+                Err(_) => {}
+            }
+        }
         return match internet {
             Some((endpoint, key, relay)) => pick(
                 last,
@@ -1037,11 +1060,25 @@ async fn connect_direct(
     };
     // A Wi-Fi Aware host's address is known once its data path is up.
     let host = joined.host(hint.host.port()).unwrap_or(hint.host);
-    let tcp = tcp_through(host, joined.as_ref()).await.map_err(|e| {
-        ConnectError::Unreachable(format!(
-            "The device could not be reached on the direct link ({e})."
-        ))
-    })?;
+    // A link just made can refuse for a moment (its address still being
+    // checked, the host's routes not there yet): dialed again for a few
+    // seconds rather than given up, which would make it again from the
+    // start.
+    let deadline = tokio::time::Instant::now() + DIRECT_DIAL;
+    let tcp = loop {
+        match tcp_through(host, joined.as_ref()).await {
+            Ok(tcp) => break tcp,
+            Err(e) if tokio::time::Instant::now() + DIRECT_DIAL_GAP < deadline => {
+                tracing::debug!("direct link: dial {host}: {e}; again");
+                tokio::time::sleep(DIRECT_DIAL_GAP).await;
+            }
+            Err(e) => {
+                return Err(ConnectError::Unreachable(format!(
+                    "The device could not be reached on the direct link ({e})."
+                )));
+            }
+        }
+    };
     let mut c = handshake(ctx, tls::tcp_link(tcp), route.pinned, route.pairing.clone()).await?;
     c.direct = true;
     Ok(c)

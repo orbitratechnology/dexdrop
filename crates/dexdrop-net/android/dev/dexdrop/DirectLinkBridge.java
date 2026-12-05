@@ -79,6 +79,10 @@ public final class DirectLinkBridge {
     private WifiAwareSession aware;
     private PublishDiscoverySession publishing;
     private final List<ConnectivityManager.NetworkCallback> served = new ArrayList<>();
+    /** The devices the published service made a data path ready for: a
+     *  repeated "join" (the answer was lost) is answered again, not served
+     *  twice. */
+    private final java.util.Set<PeerHandle> servedPeers = new java.util.HashSet<>();
     private final Map<String, SubscribeDiscoverySession> subscriptions = new HashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     /** Wi-Fi Direct: a phone is in one group at a time, which it hosts
@@ -150,7 +154,11 @@ public final class DirectLinkBridge {
             }
             if (failure != null) {
                 Log.w(TAG, "createGroup on " + band + ": " + failure);
-                AwareBridge.yieldWifi(false);
+                // 2.4 GHz follows a 5 GHz refusal (direct/android.rs), unless
+                // Wi-Fi Direct is taken: the radio stays with it till then.
+                if (!"5".equals(band) || failure.contains("in use by something else")) {
+                    AwareBridge.yieldWifi(false);
+                }
                 return "error\n" + failure;
             }
             final WifiP2pManager.Channel ch = channel();
@@ -176,7 +184,16 @@ public final class DirectLinkBridge {
             synchronized (lock) {
                 role = "host";
             }
-            stop();
+            // 2.4 GHz is tried next: the radio stays with Wi-Fi Direct
+            // (given back to Aware in between, it answers "busy" again).
+            if ("5".equals(band)) {
+                synchronized (lock) {
+                    role = null;
+                }
+                removeGroup();
+            } else {
+                stop();
+            }
             return "error\nThe direct link did not come up.";
         } catch (SecurityException e) {
             AwareBridge.yieldWifi(false);
@@ -198,15 +215,20 @@ public final class DirectLinkBridge {
             role = null;
         }
         try {
-            if (p2p != null) {
-                final WifiP2pManager.Channel ch = channel();
-                await(l -> p2p.removeGroup(ch, l), 5);
-            }
+            removeGroup();
             return "ok";
         } catch (Exception e) {
             return "error\n" + e;
         } finally {
             AwareBridge.yieldWifi(false);
+        }
+    }
+
+    /** Removes this phone's Wi-Fi Direct group, keeping the radio as it is. */
+    private void removeGroup() throws InterruptedException {
+        if (p2p != null) {
+            final WifiP2pManager.Channel ch = channel();
+            await(l -> p2p.removeGroup(ch, l), 5);
         }
     }
 
@@ -374,10 +396,7 @@ public final class DirectLinkBridge {
             clientSsid = null;
         }
         try {
-            if (p2p != null) {
-                final WifiP2pManager.Channel ch = channel();
-                await(l -> p2p.removeGroup(ch, l), 5);
-            }
+            removeGroup();
             return "ok";
         } catch (Exception e) {
             return "error\n" + e;
@@ -517,29 +536,53 @@ public final class DirectLinkBridge {
         }
     }
 
-    /** A data path for a device that found the published service. */
+    /**
+     * A data path for a device that found the published service and said
+     * "join": this side's network request first, then "ready" back. Android
+     * turns down a data path the initiator asks for before the responder's
+     * request exists, so the joining side asks only once it reads "ready"
+     * ({@link #joinAware}).
+     */
     private void serve(PublishDiscoverySession session, PeerHandle peer, String passphrase) {
         if (session == null || Build.VERSION.SDK_INT < 29) {
             return;
         }
         try {
-            ConnectivityManager cm =
-                    (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            NetworkRequest request = new NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
-                    .setNetworkSpecifier(new WifiAwareNetworkSpecifier.Builder(session, peer)
-                            .setPskPassphrase(passphrase)
-                            .build())
-                    .build();
-            ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback();
-            cm.requestNetwork(request, callback);
+            boolean fresh;
             synchronized (lock) {
-                served.add(callback);
+                fresh = servedPeers.add(peer);
             }
+            if (fresh) {
+                ConnectivityManager cm =
+                        (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                NetworkRequest request = new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
+                        .setNetworkSpecifier(new WifiAwareNetworkSpecifier.Builder(session, peer)
+                                .setPskPassphrase(passphrase)
+                                .build())
+                        .build();
+                ConnectivityManager.NetworkCallback callback =
+                        new ConnectivityManager.NetworkCallback();
+                cm.requestNetwork(request, callback);
+                synchronized (lock) {
+                    served.add(callback);
+                }
+            }
+            session.sendMessage(peer, READY_ID, READY);
         } catch (Exception e) {
             Log.w(TAG, "serve", e);
         }
     }
+
+    /** What the published service says once a data path can be asked for. */
+    private static final byte[] READY = "ready".getBytes();
+    private static final int READY_ID = 2;
+    /** How long the joining side waits for "ready" after each "join". */
+    private static final long READY_MS = 2_000;
+    /** How many times it says "join" (a message can be lost) before it
+     *  asks for the data path anyway: an app from before "ready" serves on
+     *  "join" alone. */
+    private static final int JOIN_TRIES = 4;
 
     /** Stops publishing, and the data paths it served. */
     public String stopAware() {
@@ -550,6 +593,7 @@ public final class DirectLinkBridge {
         synchronized (lock) {
             callbacks = new ArrayList<>(served);
             served.clear();
+            servedPeers.clear();
             session = publishing;
             publishing = null;
         }
@@ -583,6 +627,7 @@ public final class DirectLinkBridge {
             }
             final SubscribeDiscoverySession[] sub = {null};
             final PeerHandle[] peer = {null};
+            final CountDownLatch ready = new CountDownLatch(1);
             // Twice, as hostAware: a dead session kept from before Wi-Fi
             // went off and on fails at once, and a fresh one is tried.
             for (int attempt = 0; attempt < 2 && peer[0] == null; attempt++) {
@@ -597,6 +642,12 @@ public final class DirectLinkBridge {
                 final CountDownLatch found = new CountDownLatch(1);
                 SubscribeConfig config = new SubscribeConfig.Builder().setServiceName(service).build();
                 session.subscribe(config, new DiscoverySessionCallback() {
+                    @Override public void onMessageReceived(PeerHandle from, byte[] message) {
+                        if (java.util.Arrays.equals(message, READY)) {
+                            ready.countDown();
+                        }
+                    }
+
                     @Override public void onSubscribeStarted(SubscribeDiscoverySession started) {
                         sub[0] = started;
                     }
@@ -630,7 +681,16 @@ public final class DirectLinkBridge {
                 return "error\nThe device's Wi-Fi Aware service was not found.";
             }
             subscription = sub[0];
-            subscription.sendMessage(peer[0], 1, "join".getBytes());
+            // "join", until the host says its side of the data path is
+            // there; asked before it, Android turns the data path down.
+            boolean answered = false;
+            for (int i = 0; i < JOIN_TRIES && !answered; i++) {
+                subscription.sendMessage(peer[0], 1 + i, "join".getBytes());
+                answered = ready.await(READY_MS, TimeUnit.MILLISECONDS);
+            }
+            if (!answered) {
+                Log.w(TAG, "no ready from " + service + "; asking for the data path anyway");
+            }
             ConnectivityManager cm =
                     (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
             NetworkRequest request = new NetworkRequest.Builder()
@@ -680,7 +740,7 @@ public final class DirectLinkBridge {
                 return "error\nThe Wi-Fi Aware data path did not come up.";
             }
             NetworkInterface nic = NetworkInterface.getByName(iface[0]);
-            int scope = nic != null ? nic.getIndex() : 0;
+            int scope = nic != null ? nic.getIndex() : address[0].getScopeId();
             String handle = Long.toString(network[0].getNetworkHandle());
             synchronized (lock) {
                 joined.put(handle, callback);
@@ -792,6 +852,10 @@ public final class DirectLinkBridge {
     }
 
     private static final String BUSY = "Wi-Fi Direct is busy. Try again in a moment.";
+    private static final int ATTEMPTS = 4;
+    /** This phone answered "busy" while Wi-Fi Aware held the radio: its
+     *  Wi-Fi runs one of the two at a time. */
+    private static volatile boolean exclusive;
 
     /**
      * Runs a Wi-Fi Direct action once Android's Wi-Fi Direct is on. Android
@@ -803,16 +867,29 @@ public final class DirectLinkBridge {
      * time. Null when it was done, else why not.
      */
     private String whenReady(String what, ChannelAction action) throws InterruptedException {
-        for (int attempt = 0; attempt < 4; attempt++) {
+        // A phone that said "busy" while Aware ran cannot run both: the
+        // radio goes to Wi-Fi Direct before asking, not after a refusal.
+        if (exclusive && AwareBridge.holdsRadio()) {
+            AwareBridge.yieldWifi(true);
+            dropAware();
+        }
+        for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
             final WifiP2pManager.Channel ch = channel();
-            boolean on = p2pEnabled(ch, 8_000);
+            // While Aware holds the radio of such a phone, Wi-Fi Direct
+            // stays "not on": asked after 2 s, not 8, to hear "busy" sooner.
+            boolean aware = AwareBridge.holdsRadio();
+            boolean on = p2pEnabled(ch, attempt == 0 && aware ? 2_000 : 8_000);
             String failure = await(l -> action.run(ch, l), 15);
             if (!BUSY.equals(failure)) {
                 return failure;
             }
             Log.w(TAG, what + ": busy (attempt " + (attempt + 1) + ", Wi-Fi Direct "
                     + (on ? "on" : "not on") + ")");
-            if (attempt == 0) {
+            if (attempt == ATTEMPTS - 1) {
+                break;
+            }
+            if (aware) {
+                exclusive = true;
                 AwareBridge.yieldWifi(true);
                 dropAware();
             } else {

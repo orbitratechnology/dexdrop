@@ -192,10 +192,23 @@ fn enter_a_code_is_a_sheet_with_the_field_focused() {
         let (mut app, _dir, camera) = start(ANDROID, dark);
         app.fast_forward(Duration::from_secs(9)).unwrap();
         app.wait_for("id:enter-code").unwrap();
-        // Nobody found: the two ways with a code are in the empty radar,
-        // above Send and Receive.
+        // Nobody found: the words and the two ways with a code are under
+        // the radar, not in it, above Send and Receive.
         let enter = frame(&mut app, "id:enter-code");
+        let show = frame(&mut app, "id:show-code");
+        let words = frame(&mut app, "id:looking");
+        let radar = frame(&mut app, "id:radar");
         let send = frame(&mut app, "id:send");
+        for (what, f) in [
+            ("the words", words),
+            ("My code", show),
+            ("Enter code", enter),
+        ] {
+            assert!(
+                f.1 >= radar.1 + radar.3,
+                "{what} {f:?} inside the radar {radar:?}"
+            );
+        }
         assert!(
             enter.1 + enter.3 <= send.1,
             "Enter a code {enter:?} under Send {send:?}"

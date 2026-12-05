@@ -292,7 +292,7 @@ pub async fn spawn(
         joining: Mutex::new(HashMap::new()),
         network_turns: Default::default(),
         hosted: Mutex::new(None),
-        direct_failure: Mutex::new(None),
+        direct_failure: Mutex::new(std::collections::VecDeque::new()),
         browsers: Default::default(),
     });
 
@@ -585,7 +585,9 @@ pub(crate) struct Ctx {
     /// it failed, or the device answered without one) and when, Unix
     /// seconds: the diagnostics say it, as a transfer that went over the
     /// internet instead does not.
-    pub direct_failure: Mutex<Option<(u64, String)>>,
+    /// Why the direct link was last not used, newest first: the last few,
+    /// so a later failure (a join) does not hide an earlier one (hosting).
+    pub direct_failure: Mutex<std::collections::VecDeque<(u64, String)>>,
     /// Transfers waiting for a browser to open their invitation.
     pub browsers: crate::browser::Waiting,
     /// The platform's Bluetooth, if it has one.
@@ -626,7 +628,9 @@ impl Ctx {
     pub(crate) fn direct_failed(&self, why: impl Into<String>) {
         let why = why.into();
         tracing::info!("direct link: {why}");
-        *lock(&self.direct_failure) = Some((unix_now(), why));
+        let mut failures = lock(&self.direct_failure);
+        failures.push_front((unix_now(), why));
+        failures.truncate(DIRECT_FAILURES_KEPT);
     }
 }
 
@@ -759,6 +763,9 @@ struct PendingOffer {
 
 /// How long a device that asked to be hosted for waits for the offer.
 const OFFER_WAIT: Duration = Duration::from_secs(120);
+
+/// How many reasons the direct link was not used the diagnostics keep.
+const DIRECT_FAILURES_KEPT: usize = 5;
 
 struct Transfer {
     snap: TransferSnapshot,
@@ -3685,9 +3692,11 @@ impl Actor {
             DirectState::Hosting { band, .. } => format!("hosting ({band:?})"),
             DirectState::Failed(why) => format!("failed: {why}"),
         };
-        let last = lock(&self.ctx.direct_failure)
-            .as_ref()
-            .map(|(at, why)| format!("{why} ({} s ago)", unix_now().saturating_sub(*at)));
+        let failures: Vec<String> = lock(&self.ctx.direct_failure)
+            .iter()
+            .map(|(at, why)| format!("{why} ({} s ago)", unix_now().saturating_sub(*at)))
+            .collect();
+        let last = failures.first().cloned();
         let (host, join, aware, why) = match &self.ctx.direct {
             Some(d) => (d.can_host(), d.can_join(), d.can_aware(), d.unavailable()),
             None => (
@@ -3698,10 +3707,11 @@ impl Actor {
             ),
         };
         format!(
-            "{{\"state\": {}, \"can_host\": {host}, \"can_join\": {join}, \"can_aware\": {aware}, \"unavailable\": {}, \"last_failure\": {}}}",
+            "{{\"state\": {}, \"can_host\": {host}, \"can_join\": {join}, \"can_aware\": {aware}, \"unavailable\": {}, \"last_failure\": {}, \"failures\": {}}}",
             serde_json::Value::String(state),
             why.map_or(serde_json::Value::Null, serde_json::Value::String),
             last.map_or(serde_json::Value::Null, serde_json::Value::String),
+            serde_json::Value::from(failures),
         )
     }
 }

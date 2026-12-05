@@ -1,7 +1,7 @@
 //! The radar: this device in the middle, the devices around it on rings by
 //! how close they are (Home), or by how far their files have gone (a send
-//! to several devices). A light sweep turns round it and waves go out from
-//! the middle while it looks; with reduced motion the rings stay still.
+//! to several devices). A light sweep turns round it while it looks; with
+//! reduced motion the rings stay still.
 
 use nsh_base::theme;
 use nsh_core::{
@@ -59,7 +59,7 @@ pub fn ring_room(side: f32, ring: usize) -> usize {
         .max(1.0) as usize
 }
 
-/// The radar `side` across: its rings, the sweep and waves while
+/// The radar `side` across: its rings, the sweep while
 /// `looking`, `center` in the middle (this device) and `items` placed with
 /// [`orbiting`].
 pub fn radar_field(
@@ -75,28 +75,13 @@ pub fn radar_field(
         .self_center()
         .items_center()
         .justify_center()
-        // The rings: a faint disc, the inner ring dashed (held close is a
-        // different thing from being in the room).
+        // The rings on the page's own background, the inner ring dashed
+        // (held close is a different thing from being in the room).
         .child(
             canvas(move || {
                 let edge = pick(theme().foreground);
-                let tint = pick(theme().primary);
                 let dashed = [px(4.0), px(4.0)];
-                let mut p = Painter::new()
-                    .fill_style(
-                        CanvasGradient::radial(
-                            point(px(half), px(half)),
-                            px(0.0),
-                            point(px(half), px(half)),
-                            px(half),
-                        )
-                        .add_color_stop(Percentage(0.0), tint.opacity(0.10))
-                        .add_color_stop(Percentage(1.0), tint.opacity(0.02)),
-                    )
-                    .begin_path()
-                    .arc(half, half, half - 1.0, 0.0, std::f32::consts::TAU)
-                    .fill()
-                    .line_width(1.0);
+                let mut p = Painter::new().line_width(1.0);
                 for (i, f) in ORBITS.iter().enumerate() {
                     p = p
                         .stroke_color(edge.opacity(0.16 - i as f32 * 0.03))
@@ -112,7 +97,7 @@ pub fn radar_field(
             .accessible(false)
             .pointer_events(PointerEvents::None),
         )
-        // While it looks: a sweep turning, and waves out of the middle.
+        // While it looks: a sweep turning.
         .child(when(
             move || looking() && !reduce_motion(),
             move || {
@@ -125,8 +110,6 @@ pub fn radar_field(
                     .accessible(false)
                     .pointer_events(PointerEvents::None)
                     .child(sweep(side))
-                    .child(wave(side, 0.0))
-                    .child(wave(side, motion::PING / 2.0))
             },
         ))
         .child(center)
@@ -168,23 +151,6 @@ fn sweep(side: f32) -> View {
                     .fill()
             })
             .size_full(),
-        )
-}
-
-/// A wave going out of the middle and fading.
-fn wave(side: f32, delay: f32) -> View {
-    let d = side * ORBITS[0];
-    view()
-        .absolute()
-        .size(px(d))
-        .rounded(px(d / 2.0))
-        .border_2()
-        .border_color(move || theme().primary.opacity(0.25))
-        .animation(
-            KeyframeAnimation::new(Keyframes::Ping)
-                .duration(motion::PING)
-                .delay(delay)
-                .frame_rate(motion::LOOP_FPS),
         )
 }
 

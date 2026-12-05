@@ -134,6 +134,11 @@ public final class AwareBridge {
         bridge.events.offer(yield ? "off" : "on");
     }
 
+    /** Whether Aware runs and holds the radio (not yielded to Wi-Fi Direct). */
+    static boolean holdsRadio() {
+        return instance != null && !yielded;
+    }
+
     /** Waits up to {@code ms} for the requests received to be answered. */
     private void awaitAnswers(long ms) {
         long until = SystemClock.elapsedRealtime() + ms;

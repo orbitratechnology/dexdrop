@@ -380,49 +380,46 @@ fn nearby() -> impl IntoElement {
                 )),
         )
         // This device in the middle, the nearby ones around it by how
-        // close they are; waves go out while nobody is there yet.
+        // close they are; the sweep turns while nobody is there yet.
         .child(ui::radar_field(
             side,
             empty,
             me(),
-            view()
-                .size_full()
-                // Nobody yet: the words and the two ways with a code, in
-                // the empty radar under this device, on the first screen.
-                .child(when(empty, move || {
-                    view()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(px(side / 2.0 + 40.0))
-                        .items_center()
-                        .child(looking())
-                }))
-                .child(each(
-                    nearby_peers,
-                    |p: &PeerInfo| p.peer_id,
-                    move |p, _| {
-                        let id = p.with_untracked(|p| p.peer_id);
-                        ui::orbiting(
-                            side,
-                            ui::ORBITER,
-                            move || orbit_of(id, side),
-                            radar_device(p),
-                        )
-                    },
-                )),
-        ))
-        .child(when(empty, open_settings).otherwise(move || {
-            ui::bleed(ui::group()).test_id("devices").child(each(
+            view().size_full().child(each(
                 nearby_peers,
                 |p: &PeerInfo| p.peer_id,
-                |p, i| {
-                    view()
-                        .child(when(move || i.get() > 0, || ui::separator(68.0)))
-                        .child(row(p))
+                move |p, _| {
+                    let id = p.with_untracked(|p| p.peer_id);
+                    ui::orbiting(
+                        side,
+                        ui::ORBITER,
+                        move || orbit_of(id, side),
+                        radar_device(p),
+                    )
                 },
-            ))
-        }))
+            )),
+        ))
+        // Nobody yet: the words and the two ways with a code, under the
+        // radar, still on the first screen.
+        .child(
+            when(empty, || {
+                view()
+                    .gap(px(space::M))
+                    .child(looking())
+                    .child(open_settings())
+            })
+            .otherwise(move || {
+                ui::bleed(ui::group()).test_id("devices").child(each(
+                    nearby_peers,
+                    |p: &PeerInfo| p.peer_id,
+                    |p, i| {
+                        view()
+                            .child(when(move || i.get() > 0, || ui::separator(68.0)))
+                            .child(row(p))
+                    },
+                ))
+            }),
+        )
 }
 
 /// This device, in the middle of the radar: its avatar on a ring of the
