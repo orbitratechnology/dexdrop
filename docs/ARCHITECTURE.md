@@ -2182,7 +2182,10 @@ is no network in common.
   headers; 16 connections per address, 64 in all; header timeouts; the
   page's files and the listed files only.
 - **The page** (`app/src/web_local.rs`) is local when its own address is an
-  IP; otherwise it is the internet page. It waits to be let in, lists the
+  IP, it carries no invitation, and `/dexdrop/hello` there answers as a
+  device (`web_local::device_at`); otherwise it is the internet page (a
+  copy of it served from an address, as CI's Playwright check does, stays
+  the internet page). It waits to be let in, lists the
   device's files with Download (an `<a download>` to the file: the browser's
   own download) and Download all, and sends files chosen in the browser's
   file input with `XMLHttpRequest` (the `File` read from disk as it goes,

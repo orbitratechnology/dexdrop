@@ -425,7 +425,7 @@ pub fn page() -> impl IntoElement {
     let served = signal(None::<Option<String>>);
     spawn(async move {
         let url = app_url().await.unwrap_or_default();
-        served.set(Some(crate::web_local::served_by_device(&url)));
+        served.set(Some(crate::web_local::device_at(&url).await));
     });
     dynamic(move || match served.get() {
         None => view().into_element(),

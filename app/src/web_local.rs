@@ -111,6 +111,19 @@ pub fn served_by_device(url: &str) -> Option<String> {
     local.then(|| format!("http://{host_port}"))
 }
 
+/// The origin of the device that served this page, when one did: the page's
+/// host is an address, it carries no invitation, and `/dexdrop/hello`
+/// answers there (a page served some other way from an address, a test's
+/// server, is the internet one).
+pub async fn device_at(url: &str) -> Option<String> {
+    if url.contains("#DEXDROP1:") {
+        return None;
+    }
+    let origin = served_by_device(url)?;
+    local(&origin).hello(&browser_id()).await.ok()?;
+    Some(origin)
+}
+
 /// This browser's id with the device: kept, so a device that let it in
 /// knows it again while it shares.
 fn browser_id() -> String {
@@ -459,8 +472,11 @@ impl Local for Http {
         let url = self.url("/dexdrop/hello", browser);
         Box::pin(async move {
             let v = get_json(url).await?;
+            let Some(name) = v["name"].as_str() else {
+                return Err("not a device".into());
+            };
             Ok(Hello {
-                name: v["name"].as_str().unwrap_or("The device").to_string(),
+                name: name.to_string(),
                 platform: v["platform"].as_str().unwrap_or("").to_string(),
                 avatar: v["avatar"].as_str().map(str::to_string),
                 allowed: v["allowed"].as_bool(),

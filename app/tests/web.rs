@@ -533,3 +533,27 @@ fn the_page_is_the_apps_home_on_every_screen() {
     let (mut app, _dir, camera) = start_as(1280.0, 800.0, true, true);
     camera.shoot(&mut app, &out.join("dark"), "wide-home");
 }
+
+/// The internet page served from an address (a test's server, a computer's
+/// own copy) where no device answers `/dexdrop/hello` stays the internet
+/// page: not the local network's "this device stopped sharing" (ADR-028).
+#[test]
+fn an_address_with_no_device_is_the_internet_page() {
+    fake();
+    let dir = tempfile::tempdir().unwrap();
+    // A port nothing listens on.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+    config.data_dir = Some(dir.path().to_path_buf());
+    config.viewport = size(px(390.0), px(760.0));
+    config.environment.window = config.viewport;
+    config.environment.os = Os::Web;
+    config.environment.platform = Some("web");
+    let mut app = Headless::start_at_page(config, &format!("http://127.0.0.1:{port}/")).unwrap();
+    app.wait_for_within("Send to a device", WAIT).unwrap();
+    assert!(!app.shows("This device stopped sharing"));
+}
