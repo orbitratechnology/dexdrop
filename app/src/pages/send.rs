@@ -1388,6 +1388,9 @@ fn photo_tile(pick: Pick, side: f32) -> impl IntoElement {
     let path = pick.path.clone();
     let shown = pick.path.clone();
     let previewed = pick.path.clone();
+    // Its own picture, in a memo: the thumbnails and posters are shared,
+    // and one arriving for another tile must not make this one again.
+    let picture = computed(move || crate::files::preview(&previewed));
     let video = crate::files::is_video(&pick.name);
     let name = pick.name.clone();
     view()
@@ -1405,12 +1408,8 @@ fn photo_tile(pick: Pick, side: f32) -> impl IntoElement {
                 // The picture follows when it is made (a library
                 // thumbnail, a video's frame).
                 .child(dynamic(move || {
-                    crate::files::thumb(
-                        &name,
-                        crate::files::preview(&previewed).as_deref(),
-                        side,
-                        ui::radius::lg(),
-                    )
+                    picture
+                        .with(|p| crate::files::thumb(&name, p.as_deref(), side, ui::radius::lg()))
                 }))
                 // The play mark at the foot, clear of the remove button.
                 .children(video.then(|| {
@@ -1869,10 +1868,12 @@ fn device_row(
         sent.get()
             .is_some_and(|(_, s, _)| !s.is_finished() && !matches!(s, TransferState::Paused { .. }))
     };
-    let done = move || {
+    // A memo: `sent` changes with every progress tick, the glyph it
+    // selects only once.
+    let done = computed(move || {
         sent.get()
             .is_some_and(|(_, s, _)| s == TransferState::Completed)
-    };
+    });
     ui::pressable()
         .test_id("device-row")
         .accessibility_label(move || {
@@ -1921,7 +1922,7 @@ fn device_row(
                 })),
         )
         .child(dynamic(move || {
-            if done() {
+            if done.get() {
                 ui::soft_glyph(Icon::Check, ui::Tone::Success, 36.0).into_element()
             } else {
                 ui::soft_glyph(Icon::Paperplane, ui::Tone::Accent, 36.0).into_element()

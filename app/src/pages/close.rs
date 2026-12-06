@@ -173,15 +173,26 @@ pub fn showing() -> bool {
 /// phones, in the bottom corner on computers), counting down [`WAIT`].
 pub fn banner() -> impl IntoElement {
     when(showing, || {
-        let left = signal(1.0f64);
-        // Its clock runs only while it shows (it goes with it).
+        // The share of the wait left, run on the UI thread: the bar empties
+        // every frame with no commit. The seconds left, for screen readers,
+        // change once a second (a write of the same value notifies nobody).
+        let left = animated_value(1.0);
+        let seconds = signal(WAIT.as_secs() as u32);
+        // Whether the bar runs, from when (a new offer starts it again).
+        let running = std::cell::Cell::new(None::<Instant>);
+        // Its clock decides (sends, calls off) and runs only while it shows
+        // (it goes with it); it writes nothing while nothing changes.
         set_interval(Duration::from_millis(50), move || {
             let Some(started) = pending().with_untracked(|p| p.0.as_ref().map(|(.., at)| *at))
             else {
                 return;
             };
-            // Not the closest for a moment: nothing goes meanwhile.
+            // Not the closest for a moment: nothing goes meanwhile, and
+            // the bar waits where it is.
             if let Some(since) = lapsed().with_untracked(|l| l.0) {
+                if running.take().is_some() {
+                    left.stop();
+                }
                 if now().saturating_duration_since(since) >= GRACE {
                     lapse();
                 }
@@ -190,9 +201,21 @@ pub fn banner() -> impl IntoElement {
             let gone = now().saturating_duration_since(started);
             if gone >= WAIT {
                 send_now();
-            } else {
-                left.set(1.0 - gone.as_secs_f64() / WAIT.as_secs_f64());
+                return;
             }
+            let rest = WAIT - gone;
+            let share = rest.as_secs_f32() / WAIT.as_secs_f32();
+            let whole = rest.as_secs_f32().ceil() as u32;
+            if reduce_motion() {
+                // A step a second, no movement.
+                if seconds.get_untracked() != whole {
+                    left.set(whole as f32 / WAIT.as_secs_f32());
+                }
+            } else if running.get() != Some(started) {
+                run_down(left, share, rest);
+            }
+            running.set(Some(started));
+            seconds.set(whole);
         });
         on_key("escape", |_| cancel());
         let name = move || {
@@ -221,16 +244,38 @@ pub fn banner() -> impl IntoElement {
         placed.child(undo_card(
             move || format!("Sending to {}", name()),
             "Held close",
-            move || left.get(),
+            ui::countdown_bar(left, move || seconds.get(), "Time to cancel"),
         ))
     })
+}
+
+/// Runs the countdown's bar from `share` to empty in `rest`, linearly, on
+/// the UI thread, then holds it empty. The app ends the countdown, not the
+/// bar: the send goes (the banner with it), or the device moves away for a
+/// moment (the bar stops where it is). So the bar runs as a loop longer
+/// than any countdown, which the app stops, rather than as an animation
+/// that ends by itself (NSH's headless steps run those to their end at
+/// once on a manual clock, and a loop along with the clock).
+fn run_down(left: AnimatedValue, share: f32, rest: Duration) {
+    const HOLD: Duration = Duration::from_secs(60);
+    let at = rest.as_secs_f32() / (rest + HOLD).as_secs_f32();
+    let _ = left.keyframes(
+        [
+            Keyframe::at(0.0, share),
+            Keyframe::at(at, 0.0),
+            Keyframe::at(1.0, 0.0),
+        ],
+        KeyframeTiming::new((rest + HOLD).as_secs_f32() * 1000.0)
+            .easing(Easing::Linear)
+            .infinite(),
+    );
 }
 
 /// The card: what is about to happen, why, a countdown and Cancel.
 fn undo_card(
     title: impl Fn() -> String + Copy + 'static,
     why: &'static str,
-    left: impl Fn() -> f64 + 'static,
+    countdown: View,
 ) -> View {
     let rise = motion().entering(MotionPreset::FadeInUp);
     view()
@@ -264,5 +309,5 @@ fn undo_card(
                         .on_press(cancel),
                 ),
         )
-        .child(ui::progress(left, false).accessibility_label("Time to cancel"))
+        .child(countdown)
 }

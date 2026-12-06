@@ -264,6 +264,7 @@ pub fn orbiter_progress(
     let side = ORBITER + 8.0;
     let stroke = 3.0;
     let r = side / 2.0 - stroke / 2.0;
+    let mark_memo = computed(mark);
     view()
         .size(px(side))
         .items_center()
@@ -299,8 +300,9 @@ pub fn orbiter_progress(
             .size_full(),
         )
         .child(face)
+        // Made again when the mark changes, not on every progress tick.
         .child(dynamic(move || {
-            mark().map(|(i, tone)| {
+            mark_memo.get().map(|(i, tone)| {
                 view()
                     .absolute()
                     .right(px(-2.0))
