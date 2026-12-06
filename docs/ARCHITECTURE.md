@@ -2073,3 +2073,52 @@ and keeps these rules (`ui::tokens` `the_theme_reads_whole`); the headless
 pictures in dark (`tests/library.rs`, `tests/passes.rs`) show the
 surfaces, though not the hairlines (the headless renderer draws no
 shadows or rings).
+
+## ADR-027: The question shows what comes, with pictures
+
+Status: accepted (2026-12-06). The incoming request said "wants to send
+Holiday · 12 MB": the sender's label, nothing to see. The receiver already
+holds the whole manifest when it asks (names, sizes, folders), so the
+question can show the files; it cannot show what they look like, because
+nothing of a file arrives before Accept.
+
+- **The list** (`api::RequestItem`, `RequestItem::list`): the offer's
+  top-level files and folders in the sender's order, a folder with how many
+  files it holds and their size, the first 50 (`more` counts the rest). The
+  sheet shows one item as a card (its picture or kind, its whole name in
+  semibold, its size) and several as a list (picture or kind, name ending
+  in "…" before its size), scrolling past about three and a half rows on
+  phones (the half row says it scrolls) so Accept stays on screen. The
+  heading counts the list: "wants to send 2 files and a folder · 6.47 kB".
+- **Kinds** come from the name (`ui::file_badge`, the `kind-*` colors, as
+  Send's), a folder its folder glyph.
+- **Pictures** (`dexdrop_core::preview`): protocol version 2. After the
+  manifest a sender speaking it to a receiver that does too
+  (`Hello::takes_previews`) sends `Message::Previews` (possibly empty): a
+  JPEG of each of the first 6 top-level image files it decodes (JPEG, PNG,
+  WebP, GIF, BMP; up to 40 MB each), 240 px on the longer side and at most
+  32 KB, made while it connects within 1.5 s (whatever is not done by then
+  is left out; a resume makes none). HEIC and video get their kind: this
+  crate decodes neither, and the platforms' decoders are not reachable
+  from the engine.
+- **Untrusted until accepted.** Any device that reaches this one can make
+  an offer, so a picture is checked before anything draws it: at most 6,
+  each at most 32 KB (more is an invalid offer), decoded here in pure Rust
+  as a JPEG no larger than 240 × 240 within a 4 MB allocation limit, and
+  encoded again as a PNG; only that PNG (a `data:` URI) reaches the screen,
+  never the bytes that came.
+- **Compatibility.** Version 1 builds neither send nor expect the message:
+  discovery and the hello still accept them (the minimum stays 1), and
+  nothing changes between a version 2 build and a version 1 build. The web
+  page speaks version 2 and sends no pictures (an empty message); it skips
+  the ones a device sends it.
+
+Tested by `dexdrop_core::preview` (photos pictured small, a broken one and
+a text skipped, no time no pictures; what came refused unless a small JPEG;
+a version 1 hello gets none; a list of 57 stops at 50 with 7 more),
+dexdrop-net `transfers.rs` (`requests_list_their_files_with_pictures`: a
+real offer's list, the folder's count and size, only the decodable photo
+pictured) and the app's `tests/request.rs` (360 × 760, light and dark: one
+photo as a card with its picture and name, several as a list of three with
+one picture and the folder's "2 files · 10 B", a long name ending before
+its size, Accept on screen; pictures in `target/shots/request`).

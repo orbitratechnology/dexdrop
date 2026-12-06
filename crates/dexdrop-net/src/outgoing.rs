@@ -54,6 +54,10 @@ pub(crate) struct Job {
     pub control: watch::Receiver<Control>,
 }
 
+/// How long the pictures of an offer may take to make before it goes
+/// without the rest (`dexdrop_core::preview`).
+const PREVIEW_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
+
 pub(crate) async fn run(ctx: Arc<Ctx>, mut job: Job) {
     let state = drive(&ctx, &mut job).await;
     if state.is_finished() && !matches!(state, TransferState::Failed(_)) {
@@ -340,6 +344,13 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
     };
     let entries: Vec<WireEntry> = job.manifest.wire_entries();
     let mut failures = 0u32;
+    // The pictures for the receiver's question, made while connecting (a
+    // resume asks nothing: none).
+    let mut making = (!job.resume).then(|| {
+        let manifest = job.manifest.clone();
+        tokio::task::spawn_blocking(move || dexdrop_core::preview::make(&manifest, PREVIEW_BUDGET))
+    });
+    let mut previews: Option<Vec<dexdrop_core::protocol::Preview>> = None;
     wait_to_be_dialed(ctx, job.id, &mut route);
     loop {
         // Out of quick retries: the link joined for this is left (not held
@@ -493,6 +504,22 @@ async fn drive(ctx: &Arc<Ctx>, job: &mut Job) -> TransferState {
             match retry(ctx, job, &mut failures, &err.to_string()).await {
                 Some(end) => return end,
                 None => continue,
+            }
+        }
+        if c.hello.takes_previews() {
+            if previews.is_none() {
+                let made = match making.take() {
+                    Some(task) => task.await.unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                previews = Some(made);
+            }
+            let sent = session::send_previews(&mut c.stream, previews.as_deref().unwrap_or(&[]));
+            if let Err(err) = sent.await {
+                match retry(ctx, job, &mut failures, &err.to_string()).await {
+                    Some(end) => return end,
+                    None => continue,
+                }
             }
         }
         report(ctx, job.id, TransferState::Waiting);

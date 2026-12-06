@@ -224,6 +224,7 @@ remaining check.
 | Change | Motion | Reduced |
 |---|---|---|
 | Request arrives | `ui::sheet` slides up from the bottom while the scrim fades | Appears at once |
+| What comes (ADR-027) | Still, part of the sheet: one item a card on `muted` (its picture 56 pt in a rounded square, or its kind's glyph; the name in semibold, two lines; its size), several a list on `muted` (36 pt picture or kind, the name ending in "…" before its size) that scrolls past about three and a half rows on phones (220 pt on computers); "and 12 more" past fifty | — |
 | Trust this device | Shown with the request, on (accepting trusts the device: its next transfers need no answer) | — |
 | Options open | Options group (what to do with a file already there) appears below | Instant |
 | Accept, Decline: press | Scale 0.97 | — |

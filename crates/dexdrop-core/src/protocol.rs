@@ -27,7 +27,10 @@
 use serde::{Deserialize, Serialize};
 
 /// The newest protocol version this build speaks.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
+/// The first version whose sender follows the manifest with
+/// [`Message::Previews`] (and whose receiver reads it).
+pub const PREVIEWS_FROM: u16 = 2;
 /// The oldest protocol version this build still speaks.
 pub const MIN_PROTOCOL_VERSION: u16 = 1;
 /// The TLS ALPN identifier.
@@ -152,6 +155,13 @@ impl Hello {
     pub fn with_avatar(mut self, avatar: Option<&str>) -> Self {
         self.avatar = crate::avatar::Avatar::clean(avatar);
         self
+    }
+
+    /// Whether an offer between this build and the device that said
+    /// `self` carries [`Message::Previews`] after its manifest.
+    pub fn takes_previews(&self) -> bool {
+        self.protocol.min(PROTOCOL_VERSION) >= PREVIEWS_FROM
+            && self.min_protocol <= PROTOCOL_VERSION
     }
 
     /// The version both sides speak, if any.
@@ -371,6 +381,21 @@ pub enum Message {
     Ping,
     /// The answer to [`Message::Ping`].
     Pong,
+    /// Sender, right after the manifest, when both speak
+    /// [`PREVIEWS_FROM`] or later: small pictures of a few of the files, for
+    /// the receiver's question (possibly none). Older builds neither send
+    /// nor expect it.
+    Previews(Vec<Preview>),
+}
+
+/// A small picture of one file of an offer ([`crate::preview`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preview {
+    /// The file's index in the manifest.
+    pub index: u32,
+    /// A JPEG at most [`crate::preview::SIDE`] pixels on its longer side
+    /// and [`crate::preview::MAX_BYTES`] long.
+    pub jpeg: Vec<u8>,
 }
 
 /// Errors decoding a frame.
@@ -441,6 +466,7 @@ impl Message {
             Message::PairAnswer { .. } => "PairAnswer",
             Message::Ping => "Ping",
             Message::Pong => "Pong",
+            Message::Previews(_) => "Previews",
         }
     }
 }

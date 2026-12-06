@@ -20,11 +20,11 @@ use dexdrop_core::{
     journal::{FileProgress, FileState, JournalWriter, ReceiveJournal, RecordDir, partial_path},
     manifest::Manifest,
     naming::{self, ConflictPolicy},
-    pathsafe,
+    pathsafe, preview,
     protocol::{
         self, CancelReason, ChunkHeader, EntryKind, FileFailure, MANIFEST_PAGE_ENTRIES,
-        MAX_CHUNK_SIZE, MAX_ENTRIES, MIN_CHUNK_SIZE, ManifestPage, Message, Offer, RejectReason,
-        WireEntry,
+        MAX_CHUNK_SIZE, MAX_ENTRIES, MIN_CHUNK_SIZE, ManifestPage, Message, Offer, Preview,
+        RejectReason, WireEntry,
     },
 };
 use tokio::{
@@ -158,6 +158,40 @@ pub struct ReceivedOffer {
     pub offer: Offer,
     pub entries: Arc<Vec<WireEntry>>,
     pub components: Arc<Vec<Vec<String>>>,
+    /// The pictures that followed the manifest ([`read_previews`]).
+    pub previews: Vec<Preview>,
+}
+
+/// Sends the pictures that follow the manifest (a sender speaking
+/// [`protocol::PREVIEWS_FROM`] to a receiver that does too).
+pub async fn send_previews<W: AsyncWrite + Unpin>(
+    w: &mut W,
+    previews: &[Preview],
+) -> Result<(), SessionError> {
+    wire::send(w, &Message::Previews(previews.to_vec())).await?;
+    Ok(())
+}
+
+/// Reads the pictures that follow the manifest; more than
+/// [`preview::MAX_COUNT`], or one too large, are an invalid offer.
+pub async fn read_previews<R: AsyncRead + Unpin>(
+    r: &mut R,
+) -> Result<Result<Vec<Preview>, RejectReason>, SessionError> {
+    match wire::read_msg_within(r, Duration::from_secs(30)).await? {
+        Message::Previews(previews) => {
+            if previews.len() > preview::MAX_COUNT
+                || previews.iter().any(|p| p.jpeg.len() > preview::MAX_BYTES)
+            {
+                return Ok(Err(RejectReason::InvalidManifest));
+            }
+            Ok(Ok(previews))
+        }
+        Message::Cancel(_) => Err(SessionError::Wire(WireError::Closed)),
+        other => Err(protocol_err(format!(
+            "expected Previews, got {}",
+            other.name()
+        ))),
+    }
 }
 
 /// Reads and validates an offer and its manifest (FR-045, FR-057).
@@ -265,6 +299,7 @@ fn validate(offer: Offer, entries: Vec<WireEntry>) -> Result<ReceivedOffer, Reje
         return Err(RejectReason::InvalidManifest);
     }
     Ok(ReceivedOffer {
+        previews: Vec::new(),
         offer,
         entries: Arc::new(entries),
         components: Arc::new(components),

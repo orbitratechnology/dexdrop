@@ -1190,8 +1190,9 @@ fn request_sheet(r: IncomingRequest) -> impl IntoElement {
                 .child(
                     muted(format!(
                         "wants to send {} · {}",
-                        r.label,
-                        format::bytes(r.total_bytes)
+                        request_counted(&r),
+                        // "6.47 kB" stays on one line.
+                        format::bytes(r.total_bytes).replace(' ', "\u{a0}")
                     ))
                     .text_center()
                     .w_full(),
@@ -1211,6 +1212,8 @@ fn request_sheet(r: IncomingRequest) -> impl IntoElement {
                         ),
                 ),
         )
+        // What comes: one item highlighted, several as a list.
+        .child(offered(&r))
         .child(
             view()
                 .flex_row()
@@ -1299,6 +1302,156 @@ fn request_sheet(r: IncomingRequest) -> impl IntoElement {
                         .on_press(accept),
                 ),
         )
+}
+
+/// What a request's list holds, as its heading counts it: its top-level
+/// files and folders ("2 files and a folder"), or "60 items" past the
+/// fifty listed.
+fn request_counted(r: &IncomingRequest) -> String {
+    if r.items.is_empty() {
+        return counted(r.files, r.folders);
+    }
+    if r.more > 0 {
+        return format!("{} items", r.items.len() as u64 + r.more);
+    }
+    let folders = r.items.iter().filter(|i| i.folder_files.is_some()).count() as u64;
+    counted(r.items.len() as u64 - folders, folders)
+}
+
+/// "3 files", "a folder", "2 files and a folder".
+fn counted(files: u64, folders: u64) -> String {
+    let some = |n: u64, one: &str, many: &str| match n {
+        1 => format!("a {one}"),
+        n => format!("{n} {many}"),
+    };
+    match (files, folders) {
+        (f, 0) => some(f, "file", "files"),
+        (0, d) => some(d, "folder", "folders"),
+        (f, d) => format!(
+            "{} and {}",
+            some(f, "file", "files"),
+            some(d, "folder", "folders")
+        ),
+    }
+}
+
+/// What a request brings (its top-level items): one is a card with its
+/// picture or kind and its name in full; several are a list, each with its
+/// picture or kind, name and size, scrolling past a few rows, and "and 12
+/// more" past the fifty listed.
+fn offered(r: &IncomingRequest) -> View {
+    let items = r.items.clone();
+    let more = r.more;
+    if let [item] = items.as_slice()
+        && more == 0
+    {
+        let detail = match item.folder_files {
+            Some(n) => format!("{} · {}", counted(n, 0), format::bytes(item.bytes)),
+            None => format::bytes(item.bytes),
+        };
+        return view()
+            .test_id("request-item")
+            .flex_row()
+            .items_center()
+            .gap(px(space::M))
+            .p(px(space::M))
+            .rounded(px(ui::radius::lg()))
+            .bg(move || theme().muted)
+            .child(thumb(item, 56.0))
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .gap(px(2.0))
+                    .child(
+                        text(item.name.clone())
+                            .test_id("request-name")
+                            .text_size(px(ui::size::BODY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .number_of_lines(2)
+                            .text_color(move || theme().foreground),
+                    )
+                    .child(muted(detail).text_size(px(ui::size::CAPTION))),
+            );
+    }
+    let rows = items.iter().map(|item| {
+        let size = match item.folder_files {
+            Some(n) => format!("{} · {}", counted(n, 0), format::bytes(item.bytes)),
+            None => format::bytes(item.bytes),
+        };
+        view()
+            .test_id("request-item")
+            .flex_row()
+            .items_center()
+            .gap(px(space::M))
+            .px(px(space::M))
+            .min_h(px(48.0))
+            .child(thumb(item, 36.0))
+            .child(
+                text(item.name.clone())
+                    .flex_1()
+                    // Shrinks to end in "…" before the size, never under it.
+                    .min_w(px(0.0))
+                    .text_size(px(ui::size::SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .number_of_lines(1)
+                    .text_color(move || theme().foreground),
+            )
+            .child(
+                muted(size)
+                    .flex_none()
+                    .text_size(px(ui::size::CAPTION))
+                    .tabular_nums(),
+            )
+    });
+    let list = view()
+        .py(px(space::XS))
+        .children(rows.collect::<Vec<_>>())
+        .child(when(
+            move || more > 0,
+            move || {
+                muted(format!("and {more} more"))
+                    .text_size(px(ui::size::CAPTION))
+                    .px(px(space::M))
+                    .py(px(space::S))
+            },
+        ));
+    // A few rows show; the rest scroll (the row cut in half says so).
+    view()
+        .test_id("request-items")
+        .rounded(px(ui::radius::lg()))
+        .bg(move || theme().muted)
+        .overflow_hidden()
+        .child(
+            scroll()
+                .max_h(px(if ui::mobile() { 172.0 } else { 220.0 }))
+                .child(list),
+        )
+}
+
+/// An item's picture (the sender's preview, cropped to a rounded square)
+/// or its kind: a folder, or the file's kind by its name.
+fn thumb(item: &dexdrop_core::api::RequestItem, side: f32) -> View {
+    let frame = view()
+        .size(px(side))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .accessible(false);
+    match (&item.preview, item.folder_files) {
+        (Some(picture), _) => frame
+            .test_id("request-preview")
+            .rounded(px(ui::radius::md()))
+            .overflow_hidden()
+            .bg(move || theme().card)
+            .child(
+                image(picture.clone())
+                    .size_full()
+                    .object_fit(nsh_core::ResizeMode::Cover),
+            ),
+        (None, Some(_)) => frame.child(ui::kind_glyph(Icon::Folder, side * 0.78)),
+        (None, None) => frame.child(ui::file_badge(&item.name, side * 0.78)),
+    }
 }
 
 /// What to do with a file that already exists: the system's segmented

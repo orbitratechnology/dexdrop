@@ -275,15 +275,16 @@ pub async fn send_files<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> Result<Sent, WebError> {
     let ours = Hello::new(device_name, "web", Some(Pairing::Token(token)));
     send(s, &Message::Hello(ours.clone())).await?;
-    match read_msg(s).await? {
+    let previews = match read_msg(s).await? {
         Message::Hello(theirs) => {
             if ours.negotiate(&theirs).is_none() {
                 return Ok(Sent::Declined(RejectReason::Incompatible));
             }
+            theirs.takes_previews()
         }
         Message::Reject(reason) => return Ok(Sent::Declined(reason)),
         other => return Err(unexpected(&other)),
-    }
+    };
 
     let entries = manifest(files);
     let total: u64 = files.iter().map(|f| f.bytes().len() as u64).sum();
@@ -309,6 +310,11 @@ pub async fn send_files<S: AsyncRead + AsyncWrite + Unpin>(
             }),
         )
         .await?;
+    }
+    // A browser makes no pictures: it says so, to a device that expects
+    // them after the manifest.
+    if previews {
+        write_msg(s, &Message::Previews(Vec::new())).await?;
     }
     s.flush().await?;
 
@@ -450,15 +456,16 @@ pub async fn receive_files<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> Result<Received, WebError> {
     let ours = Hello::new(device_name, "web", Some(Pairing::Token(token)));
     send(s, &Message::Hello(ours.clone())).await?;
-    match read_msg(s).await? {
+    let previews = match read_msg(s).await? {
         Message::Hello(theirs) => {
             if ours.negotiate(&theirs).is_none() {
                 return Ok(Received::Declined(RejectReason::Incompatible));
             }
+            theirs.takes_previews()
         }
         Message::Reject(reason) => return Ok(Received::Declined(reason)),
         other => return Err(unexpected(&other)),
-    }
+    };
     let offer = match read_msg(s).await? {
         Message::Offer(offer) => offer,
         Message::Cancel(_) | Message::Pause => return Ok(Received::Stopped),
@@ -480,6 +487,14 @@ pub async fn receive_files<S: AsyncRead + AsyncWrite + Unpin>(
                     break;
                 }
             }
+            Message::Cancel(_) | Message::Pause => return Ok(Received::Stopped),
+            other => return Err(unexpected(&other)),
+        }
+    }
+    // The device's pictures follow; a browser's page shows none.
+    if previews {
+        match read_msg(s).await? {
+            Message::Previews(_) => {}
             Message::Cancel(_) | Message::Pause => return Ok(Received::Stopped),
             other => return Err(unexpected(&other)),
         }

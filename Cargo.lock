@@ -1520,6 +1520,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "if-addrs",
+ "image",
  "iroh",
  "jni 0.21.1",
  "libc",

@@ -3632,6 +3632,11 @@ impl Actor {
             .unwrap_or_else(|| self.config.default_download_dir.clone());
         let _ = std::fs::create_dir_all(&destination);
         let trusted = self.trust.get(&peer_id).cloned();
+        let (items, more) = dexdrop_core::api::RequestItem::list(
+            &offer.entries,
+            &offer.components,
+            &offer.previews,
+        );
         let request = IncomingRequest {
             id,
             peer_id,
@@ -3650,6 +3655,8 @@ impl Actor {
                 .take(5)
                 .map(|c| c[0].clone())
                 .collect(),
+            items,
+            more,
             trusted: trusted.is_some(),
             via_invitation,
             destination,

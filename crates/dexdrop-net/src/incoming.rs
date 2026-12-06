@@ -324,13 +324,24 @@ where
         Some(first) => session::read_offer_from(&mut stream, first).await?,
         None => session::read_offer(&mut stream).await?,
     };
-    let offer = match read {
+    let mut offer = match read {
         Ok(offer) => offer,
         Err(reason) => {
             wire::send(&mut stream, &Message::Reject(reason)).await?;
             return Ok(());
         }
     };
+    // The pictures follow the manifest, before the question (none from a
+    // build that sends none).
+    if hello.takes_previews() {
+        match session::read_previews(&mut stream).await? {
+            Ok(previews) => offer.previews = previews,
+            Err(reason) => {
+                wire::send(&mut stream, &Message::Reject(reason)).await?;
+                return Ok(());
+            }
+        }
+    }
     let id = offer.offer.transfer_id;
     let (decide, decision) = oneshot::channel();
     let arrived = OfferArrived {

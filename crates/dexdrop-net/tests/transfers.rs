@@ -1693,3 +1693,65 @@ async fn copies_nothing_selects_go() {
         "the copy taken out of the selection stayed"
     );
 }
+
+/// The question lists the top-level files and folders (a folder with what
+/// it holds), with pictures of the photos the sender could make: a photo
+/// that is no picture, a text and a folder get none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_list_their_files_with_pictures() {
+    let a = Node::start("Alice").await;
+    let mut b = Node::start("Bob").await;
+    let src = tempfile::tempdir().unwrap();
+    image::RgbImage::from_fn(900, 600, |x, y| image::Rgb([x as u8, y as u8, 90]))
+        .save(src.path().join("beach.jpg"))
+        .unwrap();
+    write_file(&src.path().join("broken.jpg"), 5_000, 1);
+    write_file(&src.path().join("notes.txt"), 120, 2);
+    write_file(&src.path().join("Trip/a.txt"), 10, 3);
+    write_file(&src.path().join("Trip/b/c.txt"), 20, 4);
+    a.send(Command::SendFiles {
+        target: b.target(),
+        paths: ["beach.jpg", "broken.jpg", "notes.txt", "Trip"]
+            .iter()
+            .map(|n| src.path().join(n))
+            .collect(),
+    });
+    let request = b.wait_request().await;
+    let listed: Vec<(&str, u64, Option<u64>, bool)> = request
+        .items
+        .iter()
+        .map(|i| {
+            (
+                i.name.as_str(),
+                i.bytes,
+                i.folder_files,
+                i.preview.is_some(),
+            )
+        })
+        .collect();
+    let beach = std::fs::metadata(src.path().join("beach.jpg"))
+        .unwrap()
+        .len();
+    assert_eq!(
+        listed,
+        vec![
+            ("beach.jpg", beach, None, true),
+            ("broken.jpg", 5_000, None, false),
+            ("notes.txt", 120, None, false),
+            ("Trip", 30, Some(2), false),
+        ]
+    );
+    assert_eq!(request.more, 0);
+    assert!(
+        request.items[0]
+            .preview
+            .as_deref()
+            .is_some_and(|p| p.starts_with("data:image/png;base64,"))
+    );
+    b.send(accept(request.id));
+    b.wait("received", |e| match e {
+        Event::Transfer(t) if t.state == TransferState::Completed => Some(()),
+        _ => None,
+    })
+    .await;
+}

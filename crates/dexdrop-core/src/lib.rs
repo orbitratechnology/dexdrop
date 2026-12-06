@@ -32,6 +32,7 @@ pub mod manifest;
 pub mod naming;
 pub mod nfc;
 pub mod pathsafe;
+pub mod preview;
 pub mod protocol;
 pub mod proximity;
 pub mod source;

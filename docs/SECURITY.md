@@ -76,6 +76,17 @@ local network can; every transfer still needs the receiver's consent unless
 the receiver trusts that sender and allows auto-accept. Turning off
 "Send over the internet" closes the internet endpoint entirely.
 
+## Pictures before accepting
+
+The question shows small pictures of the photos a device offers (ADR-027),
+before anyone accepted, from any device that can reach this one. The
+sender sends at most 6 JPEGs of at most 32 KB; anything more makes the
+offer invalid. Each is decoded in pure Rust (the `image` crate) as a JPEG of
+at most 240 × 240 pixels within a 4 MB allocation limit, and encoded again
+as a PNG; only that PNG is handed to the platform to draw, never the bytes
+that came, so a crafted file never reaches the system's image decoders.
+Nothing is saved.
+
 ## Other local data
 
 `trusted-devices.json`, `known-devices.json` (devices this one exchanged

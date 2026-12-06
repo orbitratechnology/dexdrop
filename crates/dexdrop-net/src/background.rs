@@ -613,6 +613,8 @@ mod tests {
             folders: 1,
             total_bytes: 2_000_000,
             sample: Vec::new(),
+            items: Vec::new(),
+            more: 0,
             trusted: false,
             via_invitation: false,
             destination: std::path::PathBuf::new(),

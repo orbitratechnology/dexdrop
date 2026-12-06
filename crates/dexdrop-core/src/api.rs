@@ -572,6 +572,10 @@ pub struct IncomingRequest {
     pub total_bytes: u64,
     /// Up to five top-level names.
     pub sample: Vec<String>,
+    /// The top-level files and folders, in the sender's order, for the
+    /// question's list (at most [`RequestItem::MAX`]; `more` the rest).
+    pub items: Vec<RequestItem>,
+    pub more: u64,
     pub trusted: bool,
     pub via_invitation: bool,
     pub destination: PathBuf,
@@ -579,6 +583,68 @@ pub struct IncomingRequest {
     /// How the sender's connection arrived (over the internet: shown).
     pub route: Route,
     pub peer_avatar: Option<String>,
+}
+
+/// One top-level file or folder of an incoming request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestItem {
+    pub name: String,
+    /// The file's size, or everything the folder holds.
+    pub bytes: u64,
+    /// A folder: how many files it holds; `None` for a file.
+    pub folder_files: Option<u64>,
+    /// Its picture, when the sender sent one (`dexdrop_core::preview`): a
+    /// PNG `data:` URI made on this device.
+    pub preview: Option<String>,
+}
+
+impl RequestItem {
+    /// The most items a request lists.
+    pub const MAX: usize = 50;
+
+    /// The top-level items of a manifest (`entries` and their safe path
+    /// `components`), the first [`Self::MAX`], and how many more there are;
+    /// with the pictures that came for files at `index` (made safe by
+    /// `show`).
+    pub fn list(
+        entries: &[crate::protocol::WireEntry],
+        components: &[Vec<String>],
+        previews: &[crate::protocol::Preview],
+    ) -> (Vec<RequestItem>, u64) {
+        use crate::protocol::EntryKind;
+        let mut items: Vec<RequestItem> = Vec::new();
+        let mut index_of = std::collections::HashMap::<String, usize>::new();
+        let mut top_level = 0u64;
+        for (i, (entry, comps)) in entries.iter().zip(components).enumerate() {
+            let Some(top) = comps.first() else { continue };
+            let file = entry.kind == EntryKind::File;
+            if comps.len() == 1 {
+                top_level += 1;
+                if items.len() >= Self::MAX {
+                    continue;
+                }
+                let preview = previews
+                    .iter()
+                    .find(|p| p.index as usize == i && file)
+                    .and_then(|p| crate::preview::show(&p.jpeg));
+                index_of.insert(top.clone(), items.len());
+                items.push(RequestItem {
+                    name: top.clone(),
+                    bytes: if file { entry.size } else { 0 },
+                    folder_files: (!file).then_some(0),
+                    preview,
+                });
+            } else if file && let Some(&at) = index_of.get(top) {
+                let item = &mut items[at];
+                item.bytes = item.bytes.saturating_add(entry.size);
+                if let Some(n) = &mut item.folder_files {
+                    *n += 1;
+                }
+            }
+        }
+        let more = top_level.saturating_sub(items.len() as u64);
+        (items, more)
+    }
 }
 
 impl IncomingRequest {
