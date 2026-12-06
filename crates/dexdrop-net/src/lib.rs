@@ -35,6 +35,7 @@ pub mod remote;
 pub mod session;
 pub mod system_bars;
 pub mod tls;
+mod webshare;
 pub mod wire;
 
 pub use dexdrop_core::api::*;

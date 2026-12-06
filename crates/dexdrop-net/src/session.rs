@@ -269,7 +269,10 @@ pub async fn read_offer_from<R: AsyncRead + Unpin>(
     Ok(validate(offer, entries))
 }
 
-fn validate(offer: Offer, entries: Vec<WireEntry>) -> Result<ReceivedOffer, RejectReason> {
+pub(crate) fn validate(
+    offer: Offer,
+    entries: Vec<WireEntry>,
+) -> Result<ReceivedOffer, RejectReason> {
     if entries.len() as u64 != offer.entries || entries.is_empty() {
         return Err(RejectReason::InvalidManifest);
     }
@@ -1093,7 +1096,7 @@ impl Shared {
 }
 
 /// Maps the first component through the journal's top-level renames.
-fn mapped(
+pub(crate) fn mapped(
     components: &[String],
     renames: &std::collections::BTreeMap<String, String>,
 ) -> Vec<String> {
@@ -2254,7 +2257,11 @@ fn libc_nofollow() -> i32 {
 static RENAME_FALLBACK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Moves a verified temporary file to its final place (FR-046). Blocking.
-fn commit(temp: &Path, planned: &Path, conflict: ConflictPolicy) -> std::io::Result<PathBuf> {
+pub(crate) fn commit(
+    temp: &Path,
+    planned: &Path,
+    conflict: ConflictPolicy,
+) -> std::io::Result<PathBuf> {
     match conflict {
         ConflictPolicy::Replace => {
             if std::fs::metadata(planned).is_ok_and(|m| m.is_dir()) {

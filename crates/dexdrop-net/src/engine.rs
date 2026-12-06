@@ -93,6 +93,9 @@ pub struct EngineConfig {
     /// a device listed and not answering there, discovery stopping).
     #[doc(hidden)]
     pub discovered: Vec<DiscoveryEvent>,
+    /// The page served to a browser on the local network (ADR-028): this
+    /// build's (`dexdrop_webbundle::BUNDLE`, empty without it), or a test's.
+    pub web_bundle: &'static [dexdrop_webbundle::Asset],
 }
 
 impl EngineConfig {
@@ -121,6 +124,7 @@ impl EngineConfig {
             hosting_budget: Duration::from_secs(60),
             free_space: None,
             discovered: Vec::new(),
+            web_bundle: dexdrop_webbundle::BUNDLE,
         }
     }
 }
@@ -451,6 +455,8 @@ pub async fn spawn(
         clip_latest: None,
         clip_nudged: HashMap::new(),
         clip_tickets: HashMap::new(),
+        web: None,
+        web_starting: false,
         handover_hosted: None,
         hosting_aware: false,
     };
@@ -480,6 +486,17 @@ fn bind_listener(listen: IpAddr, port: u16) -> std::io::Result<TcpListener> {
     crate::link::allow_peer_to_peer(&listener)?;
     listener.set_nonblocking(true)?;
     TcpListener::from_std(listener)
+}
+
+/// A listener on `port` on every address, IPv6 and IPv4 (sharing with a
+/// browser, ADR-028).
+pub(crate) fn bind_any(port: u16) -> std::io::Result<TcpListener> {
+    bind_dual_stack(port).or_else(|_| {
+        let listener =
+            std::net::TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port))?;
+        listener.set_nonblocking(true)?;
+        TcpListener::from_std(listener)
+    })
 }
 
 fn bind_dual_stack(port: u16) -> std::io::Result<TcpListener> {
@@ -783,6 +800,27 @@ pub(crate) enum Internal {
         peer: PeerId,
         route: Option<Route>,
     },
+    /// Sharing with a browser started (its files read, its port bound), or
+    /// could not.
+    WebStarted(Result<(Arc<crate::webshare::Share>, tokio::task::JoinHandle<()>), String>),
+    /// A browser opened the shared page (or another change to show).
+    WebChanged,
+    /// No request for a long while: sharing stops.
+    WebIdle,
+    /// A browser's first download: its transfer, and the counter its bytes
+    /// go to.
+    WebDownload {
+        name: String,
+        label: String,
+        files: u64,
+        bytes: u64,
+        reply: oneshot::Sender<(TransferId, LiveCell)>,
+    },
+    /// A browser downloaded every file.
+    WebDownloadEnded {
+        id: TransferId,
+        complete: bool,
+    },
     /// A device answered for a clipboard item sent to it.
     ClipDelivered {
         peer: PeerId,
@@ -921,6 +959,10 @@ struct Actor {
     /// The single-use key each device asking over Bluetooth was given for
     /// its item, and when.
     clip_tickets: HashMap<PeerId, ([u8; 32], Instant)>,
+    /// Sharing with a browser on the local network (ADR-028): the share and
+    /// its server; `web_starting` while its files are read.
+    web: Option<(Arc<crate::webshare::Share>, tokio::task::JoinHandle<()>)>,
+    web_starting: bool,
     config: EngineConfig,
     ctx: Arc<Ctx>,
     events: mpsc::UnboundedSender<Event>,
@@ -1552,6 +1594,15 @@ impl Actor {
                 }
             }
             Command::SetInternet(on) => self.update_settings(|s| s.internet = on),
+            Command::StartWebShare { paths } => self.start_web_share(paths),
+            Command::StopWebShare => self.stop_web_share(),
+            Command::AllowBrowser { id, allow } => {
+                if let Some((share, _)) = &self.web
+                    && share.allow(&id, allow)
+                {
+                    self.emit_web();
+                }
+            }
             Command::LocalNetworkExplained => {
                 self.update_settings(|s| s.local_network_explained = true);
                 if self.config.discovery && self.discovery.is_none() {
@@ -2009,6 +2060,154 @@ impl Actor {
         }
     }
 
+    /// Starts sharing with a browser on the local network (ADR-028): the
+    /// selection is read off the engine's thread, the port bound, then the
+    /// page served until stopped.
+    fn start_web_share(&mut self, paths: Vec<PathBuf>) {
+        if self.web.is_some() || self.web_starting {
+            self.stop_web_share();
+        }
+        let assets = self.config.web_bundle;
+        if !assets.iter().any(|a| a.path == "/index.html") {
+            self.notice(
+                NoticeKind::Error,
+                "This version of DexDrop cannot share with a browser.",
+            );
+            self.emit(Event::WebShare(None));
+            return;
+        }
+        self.web_starting = true;
+        let ctx = self.ctx.clone();
+        tokio::spawn(async move {
+            let started = async {
+                let manifest = if paths.is_empty() {
+                    None
+                } else {
+                    let read = tokio::task::spawn_blocking(move || Manifest::build(&paths))
+                        .await
+                        .map_err(|_| "The files could not be read.".to_string())?;
+                    Some(read.map_err(|e| format!("The files could not be read ({e})."))?)
+                };
+                let listener = crate::webshare::bind()
+                    .map_err(|_| "No port is free to share on.".to_string())?;
+                let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+                let share = Arc::new(crate::webshare::Share::new(manifest.as_ref(), port, assets));
+                let task =
+                    tokio::spawn(crate::webshare::serve(ctx.clone(), share.clone(), listener));
+                Ok::<_, String>((share, task))
+            };
+            let _ = ctx.internal.send(Internal::WebStarted(started.await));
+        });
+    }
+
+    /// Stops sharing with a browser: what a browser downloaded in part is
+    /// cancelled (nothing downloaded: no trace), what it was sending ends.
+    fn stop_web_share(&mut self) {
+        self.web_starting = false;
+        let Some((share, task)) = self.web.take() else {
+            self.emit(Event::WebShare(None));
+            return;
+        };
+        task.abort();
+        let (downloads, uploads) = share.take_unfinished();
+        for (id, _live, any) in downloads {
+            if any {
+                self.web_download_ended(id, false);
+            } else if let Some(t) = self.transfers.remove(&id) {
+                self.order.retain(|o| *o != id);
+                drop(t);
+                self.emit(Event::TransferRemoved(id));
+            }
+        }
+        for ended in uploads {
+            self.incoming_ended(
+                ended.id,
+                Ok(SessionEnd::Cancelled { by_peer: false }),
+                ended.journal,
+            );
+        }
+        self.emit(Event::WebShare(None));
+    }
+
+    /// A browser's downloads ended: every file (complete), or sharing
+    /// stopped first.
+    fn web_download_ended(&mut self, id: TransferId, complete: bool) {
+        let Some(t) = self.transfers.get_mut(&id) else {
+            return;
+        };
+        t.running = false;
+        apply_live(&mut t.snap, &t.live);
+        t.snap.average_rate = t.rate.average(t.snap.bytes_done);
+        t.snap.rate = None;
+        t.snap.eta = None;
+        t.snap.current = None;
+        t.snap.state = if complete {
+            t.snap.bytes_done = t.snap.total_bytes;
+            TransferState::Completed
+        } else {
+            TransferState::Cancelled { by_peer: false }
+        };
+        let snap = t.snap.clone();
+        self.emit(Event::Transfer(snap.clone()));
+        self.record_history(&snap);
+        if complete {
+            self.notice(
+                NoticeKind::Success,
+                format!("Sent {} to {}.", snap.label, snap.peer_name),
+            );
+        }
+    }
+
+    /// What sharing with a browser shows: where to open it, and who did.
+    fn emit_web(&mut self) {
+        let Some((share, _)) = &self.web else {
+            return;
+        };
+        let port = share.port;
+        let hosted = lock(&self.ctx.hosted).clone();
+        let mut ips: Vec<IpAddr> = Vec::new();
+        if let Some(h) = &hosted {
+            ips.push(h.ip);
+        }
+        let mut lan: Vec<IpAddr> = self
+            .addrs
+            .iter()
+            .copied()
+            .filter(|ip| !ip.is_loopback() && !ips.contains(ip))
+            .collect();
+        // IPv4 first: shorter to type, and what every network gives.
+        lan.sort_by_key(|ip| !ip.is_ipv4());
+        ips.extend(lan);
+        let urls = ips
+            .iter()
+            .map(|ip| match ip {
+                IpAddr::V4(v4) => format!("http://{v4}:{port}"),
+                IpAddr::V6(v6) => format!("http://[{v6}]:{port}"),
+            })
+            .collect();
+        let state = dexdrop_core::api::WebShare {
+            urls,
+            port,
+            files: share.files.len() as u64,
+            bytes: share.bytes(),
+            browsers: share
+                .browsers()
+                .into_iter()
+                .map(|b| dexdrop_core::api::WebBrowser {
+                    id: b.id,
+                    addr: b.addr,
+                    name: b.name,
+                    allowed: b.allowed,
+                })
+                .collect(),
+            network: hosted.map(|h| dexdrop_core::api::WebNetwork {
+                ssid: h.ssid,
+                passphrase: h.passphrase,
+            }),
+        };
+        self.emit(Event::WebShare(Some(state)));
+    }
+
     fn emit_links(&self) {
         let mut links: Vec<DeviceLink> = self
             .links
@@ -2283,7 +2482,8 @@ impl Actor {
             );
             return;
         }
-        if trust {
+        // A browser on the local network has no key to trust (ADR-028).
+        if trust && request.route != Route::LocalBrowser {
             self.trust.trust(TrustedPeer {
                 peer_id: request.peer_id,
                 name: request.peer_name.clone(),
@@ -3194,6 +3394,44 @@ impl Actor {
                     self.emit(Event::PairRequest(None));
                 }
             }
+            Internal::WebStarted(result) => {
+                self.web_starting = false;
+                match result {
+                    Ok(run) => {
+                        self.web = Some(run);
+                        self.emit_web();
+                    }
+                    Err(why) => {
+                        self.notice(NoticeKind::Error, why);
+                        self.emit(Event::WebShare(None));
+                    }
+                }
+            }
+            Internal::WebChanged => self.emit_web(),
+            Internal::WebIdle => self.stop_web_share(),
+            Internal::WebDownload {
+                name,
+                label,
+                files,
+                bytes,
+                reply,
+            } => {
+                let id: TransferId = dexdrop_core::random_bytes();
+                let mut snap = blank_snapshot(id, Direction::Outgoing);
+                snap.peer_name = name;
+                snap.peer_platform = "web".into();
+                snap.label = label;
+                snap.files = files;
+                snap.total_bytes = bytes;
+                snap.route = Some(Route::LocalBrowser);
+                snap.state = TransferState::Transferring;
+                self.insert(snap, None);
+                if let Some(t) = self.transfers.get_mut(&id) {
+                    t.running = true;
+                    let _ = reply.send((id, t.live.clone()));
+                }
+            }
+            Internal::WebDownloadEnded { id, complete } => self.web_download_ended(id, complete),
             Internal::Linked { peer, route } => {
                 let changed = match route {
                     Some(route) => self.links.insert(peer, route) != Some(route),
@@ -4239,6 +4477,7 @@ impl Actor {
                     Some(Route::PeerToPeer) => "direct_link",
                     Some(Route::Direct) => "internet",
                     Some(Route::Relayed) => "internet_relayed",
+                    Some(Route::LocalBrowser) => "local_browser",
                 };
                 format!(
                     "{{\"direction\":\"{:?}\",\"peer_platform\":\"{}\",\"files\":{},\"bytes\":{},\"outcome\":\"{}\",\"route\":\"{}\"}}",

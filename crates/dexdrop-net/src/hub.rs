@@ -41,6 +41,7 @@ struct Present {
     pairing: Option<Event>,
     pair_request: Option<Event>,
     links: Option<Event>,
+    web: Option<Event>,
     stopped: bool,
 }
 
@@ -78,6 +79,7 @@ impl Present {
             Event::Pairing(_) => self.pairing = Some(event.clone()),
             Event::PairRequest(_) => self.pair_request = Some(event.clone()),
             Event::Links(_) => self.links = Some(event.clone()),
+            Event::WebShare(_) => self.web = Some(event.clone()),
             Event::Notice { .. } | Event::Diagnostics(_) | Event::ClipboardSent { .. } => {}
         }
     }
@@ -104,6 +106,7 @@ impl Present {
         out.extend(self.pairing.clone());
         out.extend(self.pair_request.clone());
         out.extend(self.links.clone());
+        out.extend(self.web.clone());
         if self.stopped {
             out.push(Event::Stopped);
         }

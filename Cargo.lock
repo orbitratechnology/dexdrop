@@ -1515,10 +1515,16 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "block2",
+ "bytes",
  "dexdrop-core",
+ "dexdrop-webbundle",
  "dispatch2",
+ "flate2",
  "futures-util",
  "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "if-addrs",
  "image",
  "iroh",
@@ -1604,6 +1610,13 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "dexdrop-webbundle"
+version = "0.1.0"
+dependencies = [
+ "flate2",
 ]
 
 [[package]]

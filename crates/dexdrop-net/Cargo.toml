@@ -11,8 +11,15 @@ test-relay = ["iroh/test-utils"]
 
 [dependencies]
 blake3 = "1.8.7"
+# Sharing with a browser on the local network (src/webshare.rs, ADR-028):
+# HTTP/1 from the hyper Iroh's relay client already builds.
+bytes = "1.12.2"
 dexdrop-core = { version = "0.1.0", path = "../dexdrop-core" }
+dexdrop-webbundle = { version = "0.1.0", path = "../dexdrop-webbundle" }
 futures-util = "0.3.34"
+http-body-util = "0.1.5"
+hyper = { version = "1.12.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
 getrandom = "0.4.3"
 if-addrs = "0.15.0"
 iroh = "1.5.0"
@@ -30,6 +37,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 tracing = "0.1.44"
 
 [dev-dependencies]
+flate2 = "1.1.11"
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["full", "test-util"] }

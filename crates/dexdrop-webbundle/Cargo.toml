@@ -1,0 +1,13 @@
+[package]
+name = "dexdrop-webbundle"
+description = "The browser page (the app's web build) inside the native apps, for sharing with a browser on the local network (ADR-028)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+flate2 = "1.1.11"
+
+[dev-dependencies]
+flate2 = "1.1.11"

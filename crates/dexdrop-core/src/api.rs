@@ -151,6 +151,19 @@ pub enum Command {
     /// Turns transfers over the internet on or off (applies when the engine
     /// starts again; the app restarts it).
     SetInternet(bool),
+    /// Shares with a browser on the local network (ADR-028): serves the page
+    /// at `http://<this device>:<port>` with `paths` to download (none: the
+    /// browser only sends), until [`Command::StopWebShare`] or half an hour
+    /// with no request ([`Event::WebShare`]).
+    StartWebShare {
+        paths: Vec<PathBuf>,
+    },
+    StopWebShare,
+    /// Lets the browser `id` in, or not ([`WebShare::browsers`]).
+    AllowBrowser {
+        id: String,
+        allow: bool,
+    },
     ExportDiagnostics,
     Shutdown,
 }
@@ -218,6 +231,62 @@ pub enum Route {
     Direct,
     /// The internet, through a relay server that forwards encrypted data.
     Relayed,
+    /// A browser on the local network, over plain HTTP (ADR-028).
+    LocalBrowser,
+}
+
+/// Sharing with a browser on the local network (ADR-028).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebShare {
+    /// What to open in the browser, the likeliest first:
+    /// `http://192.168.1.23:8080`.
+    pub urls: Vec<String>,
+    pub port: u16,
+    /// What the browser can download (none: it only sends).
+    pub files: u64,
+    pub bytes: u64,
+    /// Browsers that opened the page, the newest last.
+    pub browsers: Vec<WebBrowser>,
+    /// The network this device hosts, while it does: what a computer with
+    /// no network in common joins (its address is the first of `urls`).
+    pub network: Option<WebNetwork>,
+}
+
+/// A browser that opened the shared page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebBrowser {
+    pub id: String,
+    pub addr: IpAddr,
+    /// "Chrome on Windows", from what it says it is.
+    pub name: String,
+    /// Let in, kept out, or not answered yet.
+    pub allowed: Option<bool>,
+}
+
+/// A network a computer joins to reach this device's page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebNetwork {
+    pub ssid: String,
+    pub passphrase: String,
+}
+
+impl WebNetwork {
+    /// The QR code phones join a Wi-Fi network with.
+    pub fn wifi_qr(&self) -> String {
+        let esc = |s: &str| {
+            s.chars()
+                .flat_map(|c| match c {
+                    '\\' | ';' | ',' | ':' | '"' => vec!['\\', c],
+                    c => vec![c],
+                })
+                .collect::<String>()
+        };
+        format!(
+            "WIFI:T:WPA;S:{};P:{};;",
+            esc(&self.ssid),
+            esc(&self.passphrase)
+        )
+    }
 }
 
 /// Adding one of my devices, on the device that asked (ADR-025).
@@ -719,6 +788,8 @@ pub enum Event {
     PairRequest(Option<PairRequest>),
     /// How each of my devices is connected now (only the connected ones).
     Links(Vec<DeviceLink>),
+    /// Sharing with a browser on the local network, or not (`None`).
+    WebShare(Option<WebShare>),
     Status(Status),
     Settings(Settings),
     Peers(Vec<PeerInfo>),

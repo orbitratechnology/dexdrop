@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/dexdrop-core", "crates/dexdrop-net", "crates/dexdrop-web", "crates/dexdrop-photos", "crates/dexdrop-nfc", "crates/dexdrop-scan", "crates/dexdrop-cli", "crates/dexdrop-bench", "app"]
-default-members = ["crates/dexdrop-core", "crates/dexdrop-net", "crates/dexdrop-web", "crates/dexdrop-photos", "crates/dexdrop-nfc", "crates/dexdrop-scan", "crates/dexdrop-cli", "app"]
+members = ["crates/dexdrop-core", "crates/dexdrop-webbundle", "crates/dexdrop-net", "crates/dexdrop-web", "crates/dexdrop-photos", "crates/dexdrop-nfc", "crates/dexdrop-scan", "crates/dexdrop-cli", "crates/dexdrop-bench", "app"]
+default-members = ["crates/dexdrop-core", "crates/dexdrop-webbundle", "crates/dexdrop-net", "crates/dexdrop-web", "crates/dexdrop-photos", "crates/dexdrop-nfc", "crates/dexdrop-scan", "crates/dexdrop-cli", "app"]
 # Patched crates.io crates ([patch.crates-io] below), not ours.
 exclude = ["third_party"]
 
