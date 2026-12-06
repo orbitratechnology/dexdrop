@@ -274,6 +274,18 @@ async fn a_browser_on_the_network_downloads_and_uploads() {
         trust: true,
         conflict: dexdrop_core::naming::ConflictPolicy::KeepBoth,
     });
+    // Answered before the page asks (`dexdrop share --yes` answers at
+    // once): the answer is kept for it, not only told to a page waiting.
+    phone
+        .wait("the upload accepted", |e| match e {
+            Event::Transfer(t)
+                if t.id == request_shown.id && t.state == TransferState::Transferring =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
     let state = get(port, &format!("/dexdrop/offer/{offer}{q}"))
         .await
         .json();

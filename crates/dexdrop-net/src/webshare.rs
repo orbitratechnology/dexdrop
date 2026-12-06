@@ -238,7 +238,7 @@ impl Share {
         let uploads = lock(&self.uploads)
             .drain()
             .filter_map(|(_, u)| {
-                let _ = u.state.send(UploadState::Ended);
+                let _ = u.state.send_replace(UploadState::Ended);
                 u.accepted.map(|a| Ended {
                     id: u.id,
                     journal: a.journal,
@@ -906,11 +906,11 @@ async fn answered(
                     control,
                 });
                 u.last = Instant::now();
-                let _ = u.state.send(UploadState::Accepted);
+                let _ = u.state.send_replace(UploadState::Accepted);
                 watch
             }
             _ => {
-                let _ = u.state.send(UploadState::Declined);
+                let _ = u.state.send_replace(UploadState::Declined);
                 return;
             }
         }
@@ -951,7 +951,7 @@ fn end_upload(ctx: &Ctx, share: &Share, key: &str, result: Result<SessionEnd, St
     let Some(u) = lock(&share.uploads).remove(key) else {
         return;
     };
-    let _ = u.state.send(UploadState::Ended);
+    let _ = u.state.send_replace(UploadState::Ended);
     if let Some(a) = u.accepted {
         let _ = ctx.internal.send(Internal::IncomingEnded {
             id: u.id,
