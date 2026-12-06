@@ -55,6 +55,7 @@ fn trusts(state: &Path, peer: PeerId, name: &str, platform: &str) {
             added: 1_700_000_000,
             avatar: None,
             clipboard: true,
+            mine: false,
         }],
     }
     .save(&StateDir::new(state).trusted())

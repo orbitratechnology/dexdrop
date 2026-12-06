@@ -6,6 +6,7 @@ pub mod history;
 pub mod home;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod library;
+pub mod mine;
 /// The browser preview has no device media: Send uses the pickers.
 #[cfg(target_arch = "wasm32")]
 pub mod library {

@@ -26,6 +26,7 @@ mod jvm;
 pub mod keep;
 mod link;
 pub mod media;
+mod mine;
 mod outgoing;
 pub mod pairing;
 pub mod poster;

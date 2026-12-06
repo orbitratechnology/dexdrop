@@ -201,6 +201,10 @@ pub struct ClipHeader {
     pub kind: ClipKind,
     /// How many bytes follow.
     pub len: u32,
+    /// The hash of what the sender's clipboard held when this was copied:
+    /// a receiver holding that item knows this one came after it, however
+    /// quick (no race to settle).
+    pub after: Option<[u8; 32]>,
 }
 
 /// What became of an item, the receiver's answer (`Message::ClipAck`).
@@ -297,6 +301,12 @@ impl ClipState {
         self.suppress.retain(|(_, until)| *until > now_ms);
     }
 
+    /// The hash of what the clipboard holds now, as far as DexDrop knows (an
+    /// item's `after` when this device copies something new).
+    pub fn current_hash(&self) -> Option<[u8; 32]> {
+        self.current.map(|c| c.hash)
+    }
+
     /// This device's clipboard changed to content of `hash`: whether it is
     /// a new copy to send. Not when it is what the clipboard held already
     /// (a platform that reports a change for the same content), nor an
@@ -321,6 +331,20 @@ impl ClipState {
     /// or not. A later one wins; within [`TIE_MS`] the larger device id
     /// does, the same on both devices, so a race is settled once.
     pub fn arrived(&mut self, origin: PeerId, hash: [u8; 32], age_ms: u64, now_ms: u64) -> Arrival {
+        self.arrived_after(origin, hash, age_ms, now_ms, None)
+    }
+
+    /// [`ClipState::arrived`], knowing what the sender's clipboard held when
+    /// it was copied (`after`): an item copied after what this clipboard
+    /// holds wins, however soon after.
+    pub fn arrived_after(
+        &mut self,
+        origin: PeerId,
+        hash: [u8; 32],
+        age_ms: u64,
+        now_ms: u64,
+        after: Option<[u8; 32]>,
+    ) -> Arrival {
         self.forget_old(now_ms);
         let copied_ms = now_ms.saturating_sub(age_ms);
         if let Some(c) = self.current {
@@ -329,7 +353,7 @@ impl ClipState {
             }
             // One device's items come in the order it copied them (one
             // channel each): its later one wins, however quick.
-            let newer = if origin == c.origin {
+            let newer = if origin == c.origin || after == Some(c.hash) {
                 true
             } else if copied_ms.abs_diff(c.copied_ms) <= TIE_MS {
                 origin > c.origin
@@ -363,6 +387,25 @@ mod tests {
 
     fn text(s: &str) -> [u8; 32] {
         ClipContent::Text(s.into()).hash()
+    }
+
+    /// A copy made right after an item came in (its sender held that item)
+    /// wins over it, however soon: no race. Without knowing, it is one.
+    #[test]
+    fn a_copy_made_after_an_item_came_wins_however_soon() {
+        let mut a = ClipState::new(peer(9));
+        assert!(a.local(text("from a"), 10_000));
+        // peer 1 is the smaller ID: in a race it would lose.
+        assert_eq!(
+            a.arrived_after(peer(1), text("from b"), 0, 10_050, Some(text("from a"))),
+            Arrival::Apply
+        );
+        let mut a = ClipState::new(peer(9));
+        assert!(a.local(text("from a"), 10_000));
+        assert_eq!(
+            a.arrived_after(peer(1), text("from b"), 0, 10_050, None),
+            Arrival::Stale
+        );
     }
 
     /// Two quick copies on one device: the second wins on the other, not

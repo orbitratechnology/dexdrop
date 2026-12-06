@@ -228,6 +228,11 @@ pub struct TrustedPeer {
     /// on: on for a trusted device unless turned off for it.
     #[serde(default = "yes")]
     pub clipboard: bool,
+    /// One of the user's own devices (My Devices, ADR-025): paired once,
+    /// trusted on both sides, kept connected, its transfers accepted
+    /// without asking.
+    #[serde(default)]
+    pub mine: bool,
 }
 
 fn yes() -> bool {
@@ -409,6 +414,7 @@ mod tests {
             added: 0,
             avatar: None,
             clipboard: true,
+            mine: false,
         };
         list.trust(peer.clone());
         list.trust(TrustedPeer {

@@ -107,6 +107,26 @@ pub enum Command {
     /// Universal Clipboard is on for (the engine decides whether it is a
     /// new copy: not one it just put there itself).
     ShareClipboard(crate::clipboard::ClipContent),
+    /// My Devices (ADR-025): asks the device `target` reaches (one nearby,
+    /// or a code it shows) to be one of this user's own devices; both
+    /// screens show the same number and it confirms ([`Event::Pairing`]).
+    AddMyDevice {
+        target: Target,
+        name: String,
+        clipboard: bool,
+    },
+    /// Stops asking ([`Command::AddMyDevice`]).
+    CancelPairing,
+    /// The answer to a device asking to be one of mine
+    /// ([`Event::PairRequest`]).
+    RespondPair {
+        id: u64,
+        accept: bool,
+        clipboard: bool,
+    },
+    /// No longer one of my devices: it stays trusted, no longer kept
+    /// connected or accepted without asking.
+    RemoveMyDevice(PeerId),
     /// Phones: stay reachable while the app is closed ([`Settings::background`]).
     SetBackground(bool),
     SetAllowMetered(bool),
@@ -198,6 +218,48 @@ pub enum Route {
     Direct,
     /// The internet, through a relay server that forwards encrypted data.
     Relayed,
+}
+
+/// Adding one of my devices, on the device that asked (ADR-025).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Pairing {
+    #[default]
+    Idle,
+    /// Reaching it.
+    Connecting { name: String },
+    /// Waiting for the other device's user: both screens show `sas`.
+    Confirming {
+        peer_id: PeerId,
+        name: String,
+        sas: String,
+    },
+    /// It is one of my devices now.
+    Added { peer_id: PeerId, name: String },
+    /// Not added: why, in a sentence.
+    Failed(String),
+}
+
+/// A device asking to be one of mine (ADR-025).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PairRequest {
+    pub id: u64,
+    pub peer_id: PeerId,
+    pub name: String,
+    pub platform: String,
+    pub avatar: Option<String>,
+    /// The number the asking device shows too.
+    pub sas: String,
+    /// It asks to share the clipboard.
+    pub clipboard: bool,
+    /// Over the internet (shown, as for a transfer).
+    pub route: Route,
+}
+
+/// One of my devices, connected (ADR-025).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceLink {
+    pub peer_id: PeerId,
+    pub route: Route,
 }
 
 /// A device the user can send to.
@@ -583,6 +645,14 @@ pub enum Event {
         peer_id: PeerId,
         outcome: crate::clipboard::ClipOutcome,
     },
+    /// Where adding one of my devices stands (ADR-025), on the device that
+    /// asked.
+    Pairing(Pairing),
+    /// A device asks to be one of mine; `None`: the question is gone
+    /// (answered, given up, or the device left).
+    PairRequest(Option<PairRequest>),
+    /// How each of my devices is connected now (only the connected ones).
+    Links(Vec<DeviceLink>),
     Status(Status),
     Settings(Settings),
     Peers(Vec<PeerInfo>),

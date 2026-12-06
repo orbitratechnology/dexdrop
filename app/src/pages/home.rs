@@ -41,6 +41,8 @@ pub fn page() -> impl IntoElement {
                     },
                     active,
                 ))
+                // My own devices first: always connected (ADR-025).
+                .child(super::mine::home_section())
                 .child(nearby())
                 .child(far_devices())
                 // Room for the actions floating over the bottom.
@@ -484,21 +486,22 @@ fn me() -> impl IntoElement {
 /// Devices this one exchanged files with, not on this network: reached over
 /// the internet.
 fn far_devices() -> impl IntoElement {
+    // My devices have their own section (ADR-025).
     let far = move || {
         engine::peers().with(|engine::Peers(peers)| {
             peers
                 .iter()
-                .filter(|p| !p.nearby)
+                .filter(|p| !p.nearby && !super::mine::is_mine(&p.peer_id))
                 .cloned()
                 .collect::<Vec<_>>()
         })
     };
     when(
-        move || engine::peers().with(|engine::Peers(peers)| peers.iter().any(|p| !p.nearby)),
+        move || !far().is_empty(),
         move || {
             view()
                 .gap(px(space::M))
-                .child(ui::section("Your devices"))
+                .child(ui::section("Recent devices"))
                 .child(ui::bleed(ui::group()).child(each(
                     far,
                     |p: &PeerInfo| p.peer_id,

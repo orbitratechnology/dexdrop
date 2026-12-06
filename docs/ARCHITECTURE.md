@@ -1886,7 +1886,8 @@ Status: accepted (2026-12-06). The Universal Clipboard spec: what is
 copied on one device is pasted on another with the normal paste, with as
 little to do as each system allows.
 
-- **Who.** Trusted devices only (the trust a transfer already made),
+- **Who.** Trusted devices only (the trust a transfer already made, or My
+  Devices' pairing, which needs no transfer: ADR-025),
   opt-in: Settings › Universal Clipboard (`ClipboardSettings`, off by
   default: what is copied can be private), Images too, and each trusted
   device's *Share clipboard* (`TrustedPeer::clipboard`, on unless turned
@@ -1920,7 +1921,7 @@ little to do as each system allows.
      the device, else where it answered last this run (`Ctx::reached`;
      multicast is blocked on many office networks). The fastest and
      cheapest, for any size.
-  2. **Bluetooth**, for a text of up to 320 bytes (`clip::BLE_MAX`) when
+  2. **Bluetooth**, for a text of up to 288 bytes (`clip::BLE_MAX`) when
      the device is in Bluetooth range and on no network in common: two
      exchanges on the handover characteristic (ADR-018), so no platform's
      Bluetooth code changed: the sender asks with a fresh X25519 key
@@ -1966,3 +1967,65 @@ little to do as each system allows.
   Settings and Share clipboard off refusing) and
   `tests/clipboard_phone.rs` (the iPhone's offer and its tap; Android's
   Settings).
+
+## ADR-025: My Devices — paired once, always connected
+
+Status: accepted (2026-12-06). Universal Clipboard first asked for a file
+sent each way to make two devices trust each other. Most copying is
+between one person's own devices, used every day: they should be set up
+once and then just work.
+
+- **Adding one, as Bluetooth accessories pair** (`dexdrop_net::mine`). In
+  Settings › My devices › *Add a device*, the user presses a nearby device,
+  or types the code its Receive shows when it is not nearby. This device
+  reaches it every way a transfer would (`outgoing::connect_target`: the
+  network in common, a Bluetooth hand-over and the network it gives, a code
+  shown nearby, the internet) and asks with `Message::Pair`. Both screens
+  show the session's 6-digit number (from the mutual-TLS session, so a
+  device in the middle cannot make them agree). The other device asks its
+  user, "Add Mac as your device?", with Share clipboard and Not now / Add,
+  and answers with `Message::PairAnswer`. A code or invitation alone never
+  adds a device: whoever was read a code could otherwise take the
+  clipboard, so the device asked always confirms. A device already mine is
+  answered yes at once (a reinstall on the other side).
+- **What it becomes** (`TrustedPeer::mine`): trusted on both sides, its
+  transfers accepted without asking (whatever "Auto-accept trusted
+  devices" says), its clipboard shared as each side chose (Universal
+  Clipboard turned on for it, without images on Android), its internet
+  address kept. Removing it keeps it trusted, no longer kept connected or
+  accepted without asking.
+- **Always connected** (`clip::channel` with `keep`). Each device keeps one
+  connection to each of its devices: on the network in common (where
+  discovery lists it, or where it answered last: the asking device sends
+  its listening port with `Pair`, so the device asked can reach it back on
+  a network that blocks discovery), else over the internet. It is pinged
+  every 25 s (`Message::Ping`/`Pong`), made again at once when it breaks
+  and when the device comes back in sight (discovery or Bluetooth), and
+  otherwise after 1, 2, 4… s up to 30 s. Clipboard items go over it, so a
+  copy needs no connection made first. Its state is `Event::Links`; Home
+  and Settings show "Connected · Wi-Fi", "Connected · over the internet",
+  "In reach · Bluetooth" or "Not connected". Bluetooth carries no lasting
+  link; short texts still go over it (ADR-024).
+- **Copies after an item came in.** An item now says which item its
+  device's clipboard held when it was copied (`ClipHeader::after`): a
+  device holding that item knows the new one came after it, however
+  quick, so a reply copied right after an item arrived is never taken for
+  a race (ADR-024's tie rule is for copies made truly at once). The
+  Bluetooth item carries it too, so its text limit is 288 bytes.
+- **Limits.** The link runs while the engine does: on Android while
+  DexDrop runs or receives in the background (its service), on iOS while
+  DexDrop is in front (it reconnects when it comes back), on computers
+  while DexDrop runs (the menu-bar icon keeps it running with the window
+  closed). Where a device answered last is kept for the run, not across
+  restarts: then discovery or the internet finds it again.
+- **Tested**: `dexdrop-net` `tests/mydevices.rs` (two engines, no file
+  sent: the same number on both, Not now refuses, Add makes each the
+  other's with Universal Clipboard on, links both ways (back to where the
+  asking device listens), the clipboard both ways at once, a file accepted
+  without asking, asked again answered at once, Remove drops the link),
+  `dexdrop-core` unit tests (a copy made after an item came wins however
+  soon), app `tests/mydevices.rs` (a Mac and an engine: the question with
+  the same number, Not now, Add; Home's My devices, Connected; the
+  clipboard with no file sent; Add a device looking nearby and a code
+  that no device shows; Remove asked first), with headless pictures in
+  `target/shots/mine`.

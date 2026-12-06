@@ -256,6 +256,15 @@ remaining check.
 | Sounds (Receiving) | A switch: a chime for a request and for a finished transfer, played in front; the notification's in the background | — |
 | This computer (desktops) | Keep in the menu bar, Open at login (switches; the login item's state read from the system), Shortcut to send (Off and two keys as a segmented control under its title; "In use by another app: choose another" in the destructive color when refused) | — |
 
+### My Devices (ADR-025)
+
+| Change | Motion | Reduced |
+|---|---|---|
+| Home | *My devices* above Nearby while there are any: a group of rows (avatar, name, how it is connected, a status dot green while connected); a press sends to it as a nearby device's does. Known devices that are not mine keep *Recent devices* | Rows appear and go without motion |
+| Settings › My devices | The same rows with Remove (the system's alert asks first), then *Add a device* (`Plus`); a caption says what my devices do | — |
+| Add a device (panel sheet) | Nearby devices not mine yet, or *Looking for your devices nearby…* with a spinner; a code field with Add; why the last attempt failed in the destructive color. Then *Connecting to X…* (spinner), then *Confirm on X* with the number large in tabular figures and Cancel, then the done picture, "X is one of your devices" and Done. Each step replaces the last in place | Same, no spinner turn |
+| Asked (bottom card, as an incoming transfer's) | The device's avatar, "Add X as your device?", the number, "Check that X shows the same number.", a warning line when over the internet, Share clipboard, Not now and Add side by side | Platform's sheet |
+
 ### Universal Clipboard (ADR-024)
 
 | Change | Motion | Reduced |

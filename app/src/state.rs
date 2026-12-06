@@ -14,7 +14,10 @@ use nsh_core::prelude::*;
 /// Only the bridge writes them.
 pub mod engine {
     use dexdrop_core::{
-        api::{IncomingRequest, InvitationView, PeerInfo, RadioState, Status, TransferSnapshot},
+        api::{
+            DeviceLink, IncomingRequest, InvitationView, PairRequest, Pairing, PeerInfo,
+            RadioState, Status, TransferSnapshot,
+        },
         store::{Settings, TrustedPeer},
     };
     use nsh_core::prelude::*;
@@ -71,6 +74,18 @@ pub mod engine {
     concern!(
         /// What Bluetooth (and Wi-Fi Aware) does (none: no radio here).
         Radio(Option<RadioState>), radio
+    );
+    concern!(
+        /// Adding one of my devices, on this device (ADR-025).
+        PairingState(Pairing), pairing
+    );
+    concern!(
+        /// A device asking to be one of mine.
+        PairAsk(Option<PairRequest>), pair_request
+    );
+    concern!(
+        /// How each of my devices is connected (the connected ones).
+        Links(Vec<DeviceLink>), links
     );
 }
 

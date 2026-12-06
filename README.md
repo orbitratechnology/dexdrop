@@ -57,6 +57,9 @@ the transport decision.
   devices") and invitation links work from any network, on a direct path
   when hole punching succeeds and through a relay otherwise; the app always
   says which. Local transfers stay on the local network.
+- My Devices: add your own devices once (press a nearby one, or type a
+  code; both show the same number and the other confirms), and they stay
+  connected, share the clipboard and send files without asking.
 - Universal Clipboard (opt-in): copy on one trusted device, paste on
   another. Computers send their copies by themselves, Android while
   DexDrop is open, iPhones with one tap; over the network in common,

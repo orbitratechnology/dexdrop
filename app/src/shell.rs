@@ -271,6 +271,9 @@ pub fn shell() -> impl IntoElement {
             drop_hint,
         ))
         .child(pages::transfer::request_overlay())
+        // My Devices (ADR-025): adding one, and a device asking.
+        .child(pages::mine::add_sheet())
+        .child(pages::mine::request_sheet())
         .child(pages::tap::overlay())
         .child(pages::send::code_overlay())
         .child(overlay_sheet())
@@ -306,6 +309,7 @@ fn nothing_over_the_page() -> bool {
         && sheet().with(|s| *s == Sheet::None)
         && !pages::send::code_showing()
         && !pages::receive::take_sheet().get().0
+        && !pages::mine::showing()
         && crate::state::toasts_showing().get().0 == 0
         && !pages::close::showing()
 }

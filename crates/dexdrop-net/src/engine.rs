@@ -289,6 +289,7 @@ pub async fn spawn(
         radio: config.radio.clone(),
         ble_peers: Mutex::new(HashMap::new()),
         reached: Mutex::new(HashMap::new()),
+        port,
         asking: Mutex::new(HashSet::new()),
         hosting_for: Mutex::new(HashSet::new()),
         joining: Mutex::new(HashMap::new()),
@@ -442,6 +443,11 @@ pub async fn spawn(
         clip: dexdrop_core::clipboard::ClipState::new(me),
         clip_epoch: Instant::now(),
         clip_channels: HashMap::new(),
+        pairing_task: None,
+        pairing: Pairing::Idle,
+        pair_asked: None,
+        next_pair: 1,
+        links: HashMap::new(),
         clip_latest: None,
         clip_nudged: HashMap::new(),
         clip_tickets: HashMap::new(),
@@ -607,6 +613,9 @@ pub(crate) struct Ctx {
     /// Universal Clipboard tries it when discovery does not list the device
     /// (multicast blocked on the network, an announcement not yet heard).
     pub reached: Mutex<HashMap<PeerId, std::net::SocketAddr>>,
+    /// The port this device listens on (one of my devices pairing with it
+    /// learns it, to reach it back).
+    pub port: u16,
     /// Devices this one is asking over Bluetooth right now (a handover
     /// waiting for its answer): one that asks back meanwhile is tie-broken
     /// (ADR-020).
@@ -761,6 +770,19 @@ pub(crate) enum Internal {
     },
     /// A clipboard item came in from a device (ADR-024).
     ClipArrived(Box<crate::clip::ClipArrived>),
+    /// Adding one of my devices moved on (ADR-025).
+    PairProgress(Pairing),
+    /// A device was added as one of mine, by this device's asking.
+    Paired(Box<crate::mine::Paired>),
+    /// A device asks to be one of mine.
+    PairAsked(Box<crate::mine::PairAsked>),
+    /// The device that asked gave up.
+    PairGone(PeerId),
+    /// How one of my devices is connected now (`None`: not).
+    Linked {
+        peer: PeerId,
+        route: Option<Route>,
+    },
     /// A device answered for a clipboard item sent to it.
     ClipDelivered {
         peer: PeerId,
@@ -881,7 +903,15 @@ struct Actor {
     clip: dexdrop_core::clipboard::ClipState,
     clip_epoch: Instant,
     /// Each device's channel (its kept connection), by device.
-    clip_channels: HashMap<PeerId, mpsc::UnboundedSender<crate::clip::ClipItem>>,
+    /// Each kept channel says whether it is one of my devices' link.
+    clip_channels: HashMap<PeerId, (mpsc::UnboundedSender<crate::clip::Feed>, bool)>,
+    /// My Devices (ADR-025): the asking under way, where it stands, the
+    /// question asked here, and how each of my devices is connected.
+    pairing_task: Option<tokio::task::AbortHandle>,
+    pairing: Pairing,
+    pair_asked: Option<(u64, crate::mine::PairAsked)>,
+    next_pair: u64,
+    links: HashMap<PeerId, Route>,
     /// The latest item copied here, and the devices that have it: one that
     /// comes back in sight gets it while it is fresh.
     clip_latest: Option<(crate::clip::ClipItem, std::collections::HashSet<PeerId>)>,
@@ -1057,6 +1087,8 @@ impl Actor {
         self.emit_peers();
         self.emit(Event::Trusted(self.trust.peers.clone()));
         self.emit(Event::History(self.history.entries.clone()));
+        // My devices: kept connected from the start (ADR-025).
+        self.ensure_links();
     }
 
     /// Whether discovery waits for the user to read why the local network is
@@ -1461,11 +1493,29 @@ impl Actor {
                 let off = !clipboard.enabled;
                 self.update_settings(|s| s.clipboard = clipboard);
                 if off {
-                    // Off: nothing more goes out, the connections go.
-                    self.clip_channels.clear();
+                    // Off: nothing more goes out; the connections go, but
+                    // my devices' links, which are not the clipboard's.
+                    self.clip_channels.retain(|_, (_, keep)| *keep);
                     self.clip_latest = None;
                 }
             }
+            Command::AddMyDevice {
+                target,
+                name,
+                clipboard,
+            } => self.add_my_device(target, name, clipboard),
+            Command::CancelPairing => {
+                if let Some(task) = self.pairing_task.take() {
+                    task.abort();
+                }
+                self.set_pairing(Pairing::Idle);
+            }
+            Command::RespondPair {
+                id,
+                accept,
+                clipboard,
+            } => self.respond_pair(id, accept, clipboard),
+            Command::RemoveMyDevice(peer_id) => self.remove_my_device(peer_id),
             Command::SetPeerClipboard { peer_id, on } => self.set_peer_clipboard(peer_id, on),
             Command::ShareClipboard(content) => self.share_clipboard(content),
             Command::SetBackground(on) => self.update_settings(|s| s.background = on),
@@ -1480,6 +1530,7 @@ impl Actor {
                 }
             }
             Command::ForgetPeer(peer_id) => {
+                self.drop_link(peer_id);
                 if self.trust.forget(&peer_id) {
                     let _ = self.trust.save(&self.ctx.state.trusted());
                     self.emit(Event::Trusted(self.trust.peers.clone()));
@@ -1573,6 +1624,7 @@ impl Actor {
             return;
         }
         let now = self.clip_now();
+        let after = self.clip.current_hash();
         if !self.clip.local(content.hash(), now) {
             return;
         }
@@ -1580,6 +1632,7 @@ impl Actor {
             id: dexdrop_core::random_bytes(),
             copied: Instant::now(),
             content: Arc::new(content),
+            after,
         };
         self.clip_latest = Some((item.clone(), std::collections::HashSet::new()));
         for peer in self.clip_peers() {
@@ -1589,20 +1642,39 @@ impl Actor {
 
     /// Hands `item` to `peer`'s channel, starting it (again) when needed.
     fn clip_send(&mut self, peer: PeerId, item: crate::clip::ClipItem) {
-        if let Some(tx) = self.clip_channels.get(&peer)
-            && tx.send(item.clone()).is_ok()
+        if let Some((tx, _)) = self.clip_channels.get(&peer)
+            && tx.send(crate::clip::Feed::Item(item.clone())).is_ok()
         {
             return;
         }
+        let tx = self.spawn_channel(peer);
+        let _ = tx.send(crate::clip::Feed::Item(item));
+    }
+
+    /// Starts `peer`'s channel: kept for good when it is one of my devices
+    /// (its link, ADR-025), else for a while after each item.
+    fn spawn_channel(&mut self, peer: PeerId) -> mpsc::UnboundedSender<crate::clip::Feed> {
+        let keep = self.trust.get(&peer).is_some_and(|t| t.mine);
         let (tx, rx) = mpsc::unbounded_channel();
-        let _ = tx.send(item);
-        tokio::spawn(crate::clip::channel(self.ctx.clone(), peer, rx));
-        self.clip_channels.insert(peer, tx);
+        tokio::spawn(crate::clip::channel(self.ctx.clone(), peer, rx, keep));
+        self.clip_channels.insert(peer, (tx.clone(), keep));
+        tx
     }
 
     /// `peer` is in sight again: it gets the latest item if it has not and
     /// the item is fresh.
     fn clip_nudge(&mut self, peer: PeerId) {
+        // One of my devices back in sight: its link, if down, is made again
+        // now rather than after its wait.
+        if let Some((tx, true)) = self.clip_channels.get(&peer)
+            && !self.links.contains_key(&peer)
+            && !self
+                .clip_nudged
+                .get(&peer)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+        {
+            let _ = tx.send(crate::clip::Feed::Wake);
+        }
         let settings = lock(&self.ctx.settings).clipboard.clone();
         let Some((item, sent)) = self.clip_latest.clone() else {
             return;
@@ -1718,11 +1790,12 @@ impl Actor {
             ClipOutcome::Refused
         } else {
             let now = self.clip_now();
-            match self.clip.arrived(
+            match self.clip.arrived_after(
                 arrived.peer_id,
                 arrived.content.hash(),
                 arrived.header.age_ms,
                 now,
+                arrived.header.after,
             ) {
                 Arrival::Apply => {
                     let name = self
@@ -1754,11 +1827,199 @@ impl Actor {
             return;
         };
         peer.clipboard = on;
+        let mine = peer.mine;
         let _ = self.trust.save(&self.ctx.state.trusted());
-        if !on {
+        // Off: its connection goes, unless it is one of my devices' link.
+        if !on && !mine {
             self.clip_channels.remove(&peer_id);
         }
         self.emit(Event::Trusted(self.trust.peers.clone()));
+    }
+
+    // ------------------------------------------------------- My Devices
+
+    fn set_pairing(&mut self, pairing: Pairing) {
+        self.pairing = pairing.clone();
+        self.emit(Event::Pairing(pairing));
+    }
+
+    /// Asks the device `target` reaches to be one of mine (one asking at a
+    /// time: a new one replaces it).
+    fn add_my_device(&mut self, target: Target, name: String, clipboard: bool) {
+        if let Some(task) = self.pairing_task.take() {
+            task.abort();
+        }
+        let task = tokio::spawn(crate::mine::ask(self.ctx.clone(), target, name, clipboard));
+        self.pairing_task = Some(task.abort_handle());
+    }
+
+    /// A device asks to be one of mine: one already mine is answered yes at
+    /// once; otherwise the user is asked (one question at a time).
+    fn pair_asked(&mut self, asked: crate::mine::PairAsked) {
+        if let Some(t) = self.trust.get(&asked.peer_id).filter(|t| t.mine) {
+            let clipboard = t.clipboard;
+            let _ = asked.answer.send((true, clipboard));
+            self.make_mine(crate::mine::Paired {
+                peer_id: asked.peer_id,
+                name: asked.name,
+                platform: asked.platform,
+                avatar: asked.avatar,
+                key: asked.key,
+                clipboard,
+            });
+            return;
+        }
+        if self.pair_asked.is_some() {
+            let _ = asked.answer.send((false, false));
+            return;
+        }
+        let id = self.next_pair;
+        self.next_pair += 1;
+        self.emit(Event::PairRequest(Some(PairRequest {
+            id,
+            peer_id: asked.peer_id,
+            name: asked.name.clone(),
+            platform: asked.platform.clone(),
+            avatar: asked.avatar.clone(),
+            sas: asked.sas.clone(),
+            clipboard: asked.clipboard,
+            route: asked.route,
+        })));
+        self.pair_asked = Some((id, asked));
+    }
+
+    fn respond_pair(&mut self, id: u64, accept: bool, clipboard: bool) {
+        let Some((asked_id, _)) = &self.pair_asked else {
+            return;
+        };
+        if *asked_id != id {
+            return;
+        }
+        let Some((_, asked)) = self.pair_asked.take() else {
+            return;
+        };
+        self.emit(Event::PairRequest(None));
+        let _ = asked.answer.send((accept, clipboard));
+        if accept {
+            let name = asked.name.clone();
+            self.make_mine(crate::mine::Paired {
+                peer_id: asked.peer_id,
+                name: asked.name,
+                platform: asked.platform,
+                avatar: asked.avatar,
+                key: asked.key,
+                clipboard,
+            });
+            self.notice(
+                NoticeKind::Success,
+                format!("{name} is one of your devices."),
+            );
+        }
+    }
+
+    /// `paired` is one of my devices: trusted, accepted without asking, its
+    /// clipboard shared as chosen (Universal Clipboard turned on for it),
+    /// its internet address kept, and kept connected.
+    fn make_mine(&mut self, paired: crate::mine::Paired) {
+        let crate::mine::Paired {
+            peer_id,
+            name,
+            platform,
+            avatar,
+            key,
+            clipboard,
+        } = paired;
+        self.trust.trust(TrustedPeer {
+            peer_id,
+            name: name.clone(),
+            platform: platform.clone(),
+            auto_accept: true,
+            added: self
+                .trust
+                .get(&peer_id)
+                .map(|t| t.added)
+                .unwrap_or_else(unix_now),
+            avatar: avatar.clone(),
+            clipboard,
+            mine: true,
+        });
+        let _ = self.trust.save(&self.ctx.state.trusted());
+        if clipboard && !lock(&self.ctx.settings).clipboard.enabled {
+            // Android's clipboard carries text only.
+            let images = self.ctx.platform != "android";
+            self.update_settings(|s| {
+                s.clipboard.enabled = true;
+                s.clipboard.images = s.clipboard.images && images;
+            });
+        }
+        if let Some(key) = key {
+            self.remember(peer_id, name, platform, avatar, key);
+        }
+        self.emit(Event::Trusted(self.trust.peers.clone()));
+        self.emit_peers();
+        // A channel it had as a trusted device becomes its kept link.
+        if self
+            .clip_channels
+            .get(&peer_id)
+            .is_some_and(|(_, keep)| !keep)
+        {
+            self.clip_channels.remove(&peer_id);
+        }
+        self.ensure_links();
+    }
+
+    /// No longer one of my devices: still trusted, no longer kept connected
+    /// or accepted without asking.
+    fn remove_my_device(&mut self, peer_id: PeerId) {
+        let Some(peer) = self.trust.peers.iter_mut().find(|t| t.peer_id == peer_id) else {
+            return;
+        };
+        peer.mine = false;
+        peer.auto_accept = false;
+        let _ = self.trust.save(&self.ctx.state.trusted());
+        self.drop_link(peer_id);
+        self.emit(Event::Trusted(self.trust.peers.clone()));
+    }
+
+    /// Each of my devices has its kept link.
+    fn ensure_links(&mut self) {
+        let mine: Vec<PeerId> = self
+            .trust
+            .peers
+            .iter()
+            .filter(|t| t.mine)
+            .map(|t| t.peer_id)
+            .collect();
+        for peer in mine {
+            let alive = self
+                .clip_channels
+                .get(&peer)
+                .is_some_and(|(tx, keep)| *keep && !tx.is_closed());
+            if !alive {
+                self.spawn_channel(peer);
+            }
+        }
+    }
+
+    /// `peer`'s channel and link go.
+    fn drop_link(&mut self, peer: PeerId) {
+        self.clip_channels.remove(&peer);
+        if self.links.remove(&peer).is_some() {
+            self.emit_links();
+        }
+    }
+
+    fn emit_links(&self) {
+        let mut links: Vec<DeviceLink> = self
+            .links
+            .iter()
+            .map(|(peer_id, route)| DeviceLink {
+                peer_id: *peer_id,
+                route: *route,
+            })
+            .collect();
+        links.sort_by_key(|l| l.peer_id.0);
+        self.emit(Event::Links(links));
     }
 
     fn update_settings(&mut self, f: impl FnOnce(&mut Settings)) {
@@ -2035,6 +2296,8 @@ impl Actor {
                 // Universal Clipboard with it unless it was turned off for
                 // it before (ADR-024).
                 clipboard: self.trust.get(&request.peer_id).is_none_or(|t| t.clipboard),
+                // One of my devices stays one (ADR-025).
+                mine: self.trust.get(&request.peer_id).is_some_and(|t| t.mine),
             });
             let _ = self.trust.save(&self.ctx.state.trusted());
             self.emit(Event::Trusted(self.trust.peers.clone()));
@@ -2906,6 +3169,40 @@ impl Actor {
     fn internal(&mut self, message: Internal) {
         match message {
             Internal::ClipArrived(arrived) => self.clip_arrived(*arrived),
+            Internal::PairProgress(pairing) => {
+                // A failure or the number shown ends nothing else; once
+                // added or failed the asking is over.
+                if matches!(pairing, Pairing::Failed(_)) {
+                    self.pairing_task = None;
+                }
+                self.set_pairing(pairing);
+            }
+            Internal::Paired(paired) => {
+                self.pairing_task = None;
+                let (peer_id, name) = (paired.peer_id, paired.name.clone());
+                self.make_mine(*paired);
+                self.set_pairing(Pairing::Added { peer_id, name });
+            }
+            Internal::PairAsked(asked) => self.pair_asked(*asked),
+            Internal::PairGone(peer) => {
+                if self
+                    .pair_asked
+                    .as_ref()
+                    .is_some_and(|(_, a)| a.peer_id == peer)
+                {
+                    self.pair_asked = None;
+                    self.emit(Event::PairRequest(None));
+                }
+            }
+            Internal::Linked { peer, route } => {
+                let changed = match route {
+                    Some(route) => self.links.insert(peer, route) != Some(route),
+                    None => self.links.remove(&peer).is_some(),
+                };
+                if changed {
+                    self.emit_links();
+                }
+            }
             Internal::ClipDelivered {
                 peer,
                 item_id,
@@ -3381,6 +3678,8 @@ impl Actor {
         }
 
         let auto = finished_here
+            // My devices' transfers need no answer (ADR-025).
+            || (trusted.as_ref().is_some_and(|p| p.mine) && request.enough_space())
             || (settings.auto_accept_trusted
                 && trusted.is_some_and(|p| p.auto_accept)
                 && request.enough_space());

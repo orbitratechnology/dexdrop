@@ -709,6 +709,27 @@ pub(crate) async fn connect_internet(ctx: &Ctx, id: PeerId) -> Result<Connected,
         .map_err(|err| describe(&err))
 }
 
+/// Reaches the device `target` names every way a transfer would (the
+/// network in common, a Bluetooth hand-over and the network it gives, a
+/// code shown nearby, the internet), trying a few times: for adding one of
+/// my devices (ADR-025).
+pub(crate) async fn connect_target(ctx: &Ctx, target: &Target) -> Result<Connected, String> {
+    let mut route = route_of(target)?;
+    let mut last = String::from("The device could not be reached.");
+    for attempt in 0..3u64 {
+        match connect(ctx, &mut route).await {
+            Ok(c) => return Ok(c),
+            Err(ConnectError::Unreachable(why)) if route.code.is_none() => {
+                last = why;
+                tokio::time::sleep(Duration::from_secs(1 + attempt)).await;
+            }
+            Err(ConnectError::Rejected(reason)) => return Err(reason.explain().into()),
+            Err(err) => return Err(describe(&err)),
+        }
+    }
+    Err(last)
+}
+
 /// What went wrong reaching a device, in a few words (no contents).
 fn describe(err: &ConnectError) -> String {
     match err {

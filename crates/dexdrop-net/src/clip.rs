@@ -34,6 +34,7 @@ use std::{
 };
 
 use dexdrop_core::{
+    api::Route,
     clipboard::{ClipContent, ClipHeader, ClipOutcome, HARD_MAX_BYTES},
     identity::PeerId,
     protocol::{Hello, Message, clean_name},
@@ -66,7 +67,7 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// The longest text that goes over Bluetooth (bytes of UTF-8): what fits
 /// in one GATT value (512) with the seal, both signatures' parts and the
 /// framing around it.
-pub const BLE_MAX: usize = 320;
+pub const BLE_MAX: usize = 288;
 
 /// What a sealed Bluetooth item's signature covers first.
 const BLE_SIGNED: &[u8] = b"dexdrop 2026 clipboard ble v1";
@@ -78,6 +79,8 @@ pub(crate) struct ClipItem {
     /// When it was copied (this device's clock).
     pub copied: Instant,
     pub content: Arc<ClipContent>,
+    /// What this clipboard held when it was copied (`ClipHeader::after`).
+    pub after: Option<[u8; 32]>,
 }
 
 /// An item that came in, for the engine to decide on.
@@ -100,6 +103,7 @@ where
         age_ms: item.copied.elapsed().as_millis() as u64,
         kind,
         len: bytes.len() as u32,
+        after: item.after,
     };
     wire::write_msg(stream, &Message::Clip(header))
         .await
@@ -113,29 +117,87 @@ where
     }
 }
 
-/// The channel to `peer`: sends the items `items` gives, newest first,
-/// over one kept connection, until no item came for [`IDLE`] (or the
-/// engine let go of it).
+/// What the engine gives a channel: an item to send, or a nudge (the
+/// device came back in sight: a kept link that is down is made again now).
+#[derive(Debug)]
+pub(crate) enum Feed {
+    Item(ClipItem),
+    Wake,
+}
+
+/// How often a kept link (one of my devices, ADR-025) says it is there
+/// while idle.
+pub const KEEPALIVE: Duration = Duration::from_secs(25);
+
+/// The channel to `peer`: sends the items `feed` gives, newest first, over
+/// one kept connection. For a trusted device it ends once no item came for
+/// [`IDLE`]; for one of my devices (`keep`) it is kept for good: connected
+/// whenever the device can be reached (the network in common, else the
+/// internet), pinged while idle, made again at once when it breaks and
+/// when the device comes back in sight, and its state reported
+/// ([`Internal::Linked`]). It ends when the engine lets go of it.
 pub(crate) async fn channel(
     ctx: Arc<Ctx>,
     peer: PeerId,
-    mut items: mpsc::UnboundedReceiver<ClipItem>,
+    mut feed: mpsc::UnboundedReceiver<Feed>,
+    keep: bool,
 ) {
     let mut conn: Option<crate::outgoing::Connected> = None;
     let mut pending: Option<ClipItem> = None;
     let mut failures: u32 = 0;
+    let mut link = Link::new(&ctx, peer, keep);
     loop {
+        link.set(conn.as_ref());
         if pending.is_none() {
-            match tokio::time::timeout(IDLE, items.recv()).await {
-                Ok(Some(item)) => pending = Some(item),
-                // The engine let go of the channel, or nothing came for a
-                // while: the connection goes.
-                Ok(None) | Err(_) => return,
+            let wait = match (&conn, keep) {
+                (_, false) => IDLE,
+                (Some(_), true) => KEEPALIVE,
+                (None, true) => backoff(failures),
+            };
+            let got = if wait.is_zero() {
+                None
+            } else {
+                tokio::time::timeout(wait, feed.recv()).await.ok()
+            };
+            match got {
+                Some(Some(Feed::Item(item))) => pending = Some(item),
+                Some(Some(Feed::Wake)) => {
+                    if conn.is_none() {
+                        failures = 0;
+                    }
+                    continue;
+                }
+                // The engine let go of the channel.
+                Some(None) => return,
+                // Nothing came for a while: a trusted device's connection
+                // goes; one of my devices' is pinged, or made again.
+                None if !keep => return,
+                None => {
+                    match conn.as_mut() {
+                        Some(c) => {
+                            if let Err(why) = ping(&mut c.stream).await {
+                                tracing::debug!("link: ping failed: {why}");
+                                conn = None;
+                                failures = 0;
+                            }
+                        }
+                        None => match crate::outgoing::connect_lan(&ctx, peer).await {
+                            Ok(c) => conn = linked(c, &mut failures).await,
+                            Err(_) => match crate::outgoing::connect_internet(&ctx, peer).await {
+                                Ok(c) => conn = linked(c, &mut failures).await,
+                                Err(_) => failures += 1,
+                            },
+                        },
+                    }
+                    continue;
+                }
             }
         }
         // A newer copy replaces one not yet sent.
-        while let Ok(newer) = items.try_recv() {
-            pending = Some(newer);
+        while let Ok(newer) = feed.try_recv() {
+            if let Feed::Item(newer) = newer {
+                pending = Some(newer);
+            }
         }
         let Some(item) = pending.clone() else {
             continue;
@@ -161,7 +223,7 @@ pub(crate) async fn channel(
                         dexdrop_core::hex(&peer.0[..4])
                     );
                     failures += 1;
-                    if !wait(&mut items, &mut pending, failures).await {
+                    if !wait(&mut feed, &mut pending, failures).await {
                         return;
                     }
                     continue;
@@ -182,11 +244,99 @@ pub(crate) async fn channel(
                 // again at once. Otherwise a growing wait.
                 if !reused {
                     failures += 1;
-                    if !wait(&mut items, &mut pending, failures).await {
+                    if !wait(&mut feed, &mut pending, failures).await {
                         return;
                     }
                 }
             }
+        }
+    }
+}
+
+/// The wait before trying to reach a device again: none at first, then 1,
+/// 2, 4… s, to [`MAX_BACKOFF`].
+fn backoff(failures: u32) -> Duration {
+    if failures == 0 {
+        return Duration::ZERO;
+    }
+    Duration::from_secs(1 << failures.min(5).saturating_sub(1)).min(MAX_BACKOFF)
+}
+
+/// A link just made: pinged at once (so the other side knows what the
+/// connection is for), kept if it answers.
+async fn linked(
+    mut c: crate::outgoing::Connected,
+    failures: &mut u32,
+) -> Option<crate::outgoing::Connected> {
+    match ping(&mut c.stream).await {
+        Ok(()) => {
+            *failures = 0;
+            Some(c)
+        }
+        Err(why) => {
+            tracing::debug!("link: first ping failed: {why}");
+            *failures += 1;
+            None
+        }
+    }
+}
+
+/// Says the link is there, and waits for the answer.
+async fn ping<S>(stream: &mut S) -> Result<(), String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    wire::send(stream, &Message::Ping)
+        .await
+        .map_err(|e| e.to_string())?;
+    match wire::read_msg_within(stream, ACK_WAIT).await {
+        Ok(Message::Pong) => Ok(()),
+        Ok(other) => Err(format!("expected Pong, got {}", other.name())),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+/// What a kept link last told the engine (only for my devices).
+struct Link {
+    ctx: Arc<Ctx>,
+    peer: PeerId,
+    keep: bool,
+    told: Option<Option<Route>>,
+}
+
+impl Link {
+    fn new(ctx: &Arc<Ctx>, peer: PeerId, keep: bool) -> Link {
+        Link {
+            ctx: ctx.clone(),
+            peer,
+            keep,
+            told: None,
+        }
+    }
+
+    /// Tells the engine how the device is connected, when that changed.
+    fn set(&mut self, conn: Option<&crate::outgoing::Connected>) {
+        if !self.keep {
+            return;
+        }
+        let now = conn.map(|c| c.route());
+        if self.told != Some(now) {
+            self.told = Some(now);
+            let _ = self.ctx.internal.send(Internal::Linked {
+                peer: self.peer,
+                route: now,
+            });
+        }
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        if self.keep && self.told.is_some_and(|r| r.is_some()) {
+            let _ = self.ctx.internal.send(Internal::Linked {
+                peer: self.peer,
+                route: None,
+            });
         }
     }
 }
@@ -250,7 +400,7 @@ async fn send_ble(ctx: &Arc<Ctx>, peer: PeerId, item: &ClipItem) -> Result<ClipO
         .and_then(|r| r.handle(false).map(str::to_owned))
         .ok_or("not in Bluetooth range")?;
     let ctx = ctx.clone();
-    let (id, copied) = (item.id, item.copied);
+    let (id, copied, after) = (item.id, item.copied, item.after);
     tokio::task::spawn_blocking(move || {
         let (secret, public) = crate::ble::fresh_key().ok_or("no key")?;
         let me = ctx.identity.peer_id();
@@ -260,7 +410,8 @@ async fn send_ble(ctx: &Arc<Ctx>, peer: PeerId, item: &ClipItem) -> Result<ClipO
             .and_then(|k| k.try_into().ok())
             .ok_or("an unreadable key")?;
         let age = copied.elapsed().as_millis() as u64;
-        let sealed = seal_ble(&ctx.identity, &key, &me, id, age, &text).ok_or("not sealed")?;
+        let sealed =
+            seal_ble(&ctx.identity, &key, &me, id, age, after, &text).ok_or("not sealed")?;
         let answer = radio.exchange(&handle, &crate::ble::clip_item(&me, &sealed))?;
         crate::ble::read_clip_taken(&answer).ok_or_else(|| crate::ble::open_answer_refusal(&answer))
     })
@@ -276,7 +427,8 @@ fn ble_key(key: &[u8; 32]) -> Option<ring::aead::LessSafeKey> {
 
 /// A short text sealed for Bluetooth with the single-use `key` the device
 /// gave: this device's identity key (32) and its signature (64) over the
-/// key and the item, the item's ID (16), age (8, big-endian) and text, all
+/// key and the item, the item's ID (16), age (8, big-endian), what the
+/// clipboard held when it was copied (32, zeros for nothing) and text, all
 /// sealed with ChaCha20-Poly1305 (the key is used once: a zero nonce).
 pub(crate) fn seal_ble(
     identity: &dexdrop_core::Identity,
@@ -284,6 +436,7 @@ pub(crate) fn seal_ble(
     from: &PeerId,
     item_id: [u8; 16],
     age_ms: u64,
+    after: Option<[u8; 32]>,
     text: &str,
 ) -> Option<Vec<u8>> {
     let signer =
@@ -291,7 +444,13 @@ pub(crate) fn seal_ble(
     let id_key = ring::signature::KeyPair::public_key(&signer)
         .as_ref()
         .to_vec();
-    let item = [item_id.as_slice(), &age_ms.to_be_bytes(), text.as_bytes()].concat();
+    let item = [
+        item_id.as_slice(),
+        &age_ms.to_be_bytes(),
+        &after.unwrap_or([0; 32]),
+        text.as_bytes(),
+    ]
+    .concat();
     let signature = signer.sign(&[BLE_SIGNED, key.as_slice(), &item].concat());
     let mut body = [id_key.as_slice(), signature.as_ref(), &item].concat();
     ble_key(key)?
@@ -319,7 +478,7 @@ pub(crate) fn open_ble(
             &mut body,
         )
         .ok()?;
-    if plain.len() < 32 + 64 + 24 {
+    if plain.len() < 32 + 64 + 56 {
         return None;
     }
     let id_key: [u8; 32] = plain[..32].try_into().ok()?;
@@ -330,12 +489,14 @@ pub(crate) fn open_ble(
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, id_key)
         .verify(&[BLE_SIGNED, key.as_slice(), item].concat(), &plain[32..96])
         .ok()?;
-    let text = String::from_utf8(item[24..].to_vec()).ok()?;
+    let text = String::from_utf8(item[56..].to_vec()).ok()?;
+    let after: [u8; 32] = item[24..56].try_into().ok()?;
     let header = ClipHeader {
         item_id: item[..16].try_into().ok()?,
         age_ms: u64::from_be_bytes(item[16..24].try_into().ok()?),
         kind: dexdrop_core::clipboard::ClipKind::Text,
         len: text.len() as u32,
+        after: (after != [0; 32]).then_some(after),
     };
     Some((header, ClipContent::Text(text)))
 }
@@ -343,80 +504,88 @@ pub(crate) fn open_ble(
 /// Waits before the next attempt (1, 2, 4… s, to [`MAX_BACKOFF`]), or less
 /// when a newer item comes; `false` when the engine let go of the channel.
 async fn wait(
-    items: &mut mpsc::UnboundedReceiver<ClipItem>,
+    feed: &mut mpsc::UnboundedReceiver<Feed>,
     pending: &mut Option<ClipItem>,
     failures: u32,
 ) -> bool {
-    let delay = Duration::from_secs(1 << failures.min(5).saturating_sub(1)).min(MAX_BACKOFF);
     tokio::select! {
-        _ = tokio::time::sleep(delay) => true,
-        newer = items.recv() => match newer {
-            Some(item) => {
+        _ = tokio::time::sleep(backoff(failures)) => true,
+        newer = feed.recv() => match newer {
+            Some(Feed::Item(item)) => {
                 *pending = Some(item);
                 true
             }
+            Some(Feed::Wake) => true,
             None => false,
         },
     }
 }
 
-/// A device's connection that brought an item instead of an offer: takes
-/// it and the ones after it on the same connection, each answered with
-/// what the engine made of it, until the sender lets the connection go.
+/// A device's connection that brought a clipboard item, or a kept link's
+/// ping, instead of an offer: takes its items, each answered with what the
+/// engine made of it, and answers its pings, until the sender lets the
+/// connection go.
 pub(crate) async fn serve<S>(
     ctx: Arc<Ctx>,
     mut stream: S,
     peer: tls::PeerSession,
     hello: Hello,
-    first: ClipHeader,
+    first: Message,
 ) -> Result<(), SessionError>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let name = clean_name(&hello.device_name);
-    let mut header = first;
+    let mut message = first;
     loop {
-        if u64::from(header.len) > HARD_MAX_BYTES {
-            return Err(SessionError::Protocol("clipboard item too large".into()));
-        }
-        let mut bytes = vec![0u8; header.len as usize];
-        tokio::time::timeout(PAYLOAD_WAIT, stream.read_exact(&mut bytes))
-            .await
-            .map_err(|_| SessionError::Wire(WireError::Timeout))?
-            .map_err(|e| SessionError::Wire(WireError::Io(e)))?;
-        let outcome = match ClipContent::decode(&header.kind, bytes) {
-            None => ClipOutcome::Refused,
-            Some(content) => {
-                let (answer, outcome) = oneshot::channel();
-                let arrived = ClipArrived {
-                    peer_id: peer.peer_id,
-                    peer_name: name.clone(),
-                    header: header.clone(),
-                    content,
-                    answer,
-                };
-                if ctx
-                    .internal
-                    .send(Internal::ClipArrived(Box::new(arrived)))
-                    .is_err()
-                {
-                    return Ok(());
+        match message {
+            Message::Ping => wire::send(&mut stream, &Message::Pong).await?,
+            Message::Clip(header) => {
+                if u64::from(header.len) > HARD_MAX_BYTES {
+                    return Err(SessionError::Protocol("clipboard item too large".into()));
                 }
-                outcome.await.unwrap_or(ClipOutcome::Refused)
+                let mut bytes = vec![0u8; header.len as usize];
+                tokio::time::timeout(PAYLOAD_WAIT, stream.read_exact(&mut bytes))
+                    .await
+                    .map_err(|_| SessionError::Wire(WireError::Timeout))?
+                    .map_err(|e| SessionError::Wire(WireError::Io(e)))?;
+                let outcome = match ClipContent::decode(&header.kind, bytes) {
+                    None => ClipOutcome::Refused,
+                    Some(content) => {
+                        let (answer, outcome) = oneshot::channel();
+                        let arrived = ClipArrived {
+                            peer_id: peer.peer_id,
+                            peer_name: name.clone(),
+                            header: header.clone(),
+                            content,
+                            answer,
+                        };
+                        if ctx
+                            .internal
+                            .send(Internal::ClipArrived(Box::new(arrived)))
+                            .is_err()
+                        {
+                            return Ok(());
+                        }
+                        outcome.await.unwrap_or(ClipOutcome::Refused)
+                    }
+                };
+                wire::send(
+                    &mut stream,
+                    &Message::ClipAck {
+                        item_id: header.item_id,
+                        outcome,
+                    },
+                )
+                .await?;
             }
-        };
-        wire::send(
-            &mut stream,
-            &Message::ClipAck {
-                item_id: header.item_id,
-                outcome,
-            },
-        )
-        .await?;
-        // The next item on the same connection, or the sender lets it go.
+            _ => return Ok(()),
+        }
+        // The next item or ping on the same connection, or the sender lets
+        // it go (a kept link pings well within this).
         match wire::read_msg_within(&mut stream, IDLE + PAYLOAD_WAIT).await {
-            Ok(Message::Clip(next)) => header = next,
-            Ok(_) | Err(WireError::Closed) | Err(WireError::Timeout) => return Ok(()),
+            Ok(next) => message = next,
+            Err(WireError::Closed) | Err(WireError::Timeout) => return Ok(()),
             Err(err) => return Err(err.into()),
         }
     }
@@ -438,10 +607,20 @@ mod tests {
         .unwrap();
         let me = identity.peer_id();
         let key = [7u8; 32];
-        let sealed = seal_ble(&identity, &key, &me, [1; 16], 1234, "https://example.com").unwrap();
+        let sealed = seal_ble(
+            &identity,
+            &key,
+            &me,
+            [1; 16],
+            1234,
+            Some([5; 32]),
+            "https://example.com",
+        )
+        .unwrap();
         let (header, content) = open_ble(&key, &me, &sealed).unwrap();
         assert_eq!(header.item_id, [1; 16]);
         assert_eq!(header.age_ms, 1234);
+        assert_eq!(header.after, Some([5; 32]));
         assert_eq!(content, ClipContent::Text("https://example.com".into()));
         assert!(open_ble(&[8; 32], &me, &sealed).is_none(), "another key");
         assert!(
@@ -453,7 +632,7 @@ mod tests {
         assert!(open_ble(&key, &me, &altered).is_none(), "altered");
         // The longest text fits in one GATT value with the framing.
         let long = "x".repeat(BLE_MAX);
-        let sealed = seal_ble(&identity, &key, &me, [1; 16], 0, &long).unwrap();
+        let sealed = seal_ble(&identity, &key, &me, [1; 16], 0, Some([5; 32]), &long).unwrap();
         assert!(crate::ble::clip_item(&me, &sealed).len() <= 512);
         assert!(crate::ble::is_whole(&crate::ble::clip_item(&me, &sealed)));
         assert!(ble_text(&ClipContent::Text("x".repeat(BLE_MAX + 1))).is_none());

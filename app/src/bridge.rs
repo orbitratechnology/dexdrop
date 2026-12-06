@@ -479,6 +479,9 @@ fn apply(event: Event) {
         Event::Code { code, expires } => engine::code().set(engine::Code(Some((code, expires)))),
         Event::Clipboard(item) => crate::clipboard::arrived(item),
         Event::ClipboardSent { .. } => {}
+        Event::Pairing(pairing) => engine::pairing().set(engine::PairingState(pairing)),
+        Event::PairRequest(request) => engine::pair_request().set(engine::PairAsk(request)),
+        Event::Links(links) => engine::links().set(engine::Links(links)),
         Event::PairingUsed { code, by } => {
             if code {
                 engine::code().set(engine::Code(None));

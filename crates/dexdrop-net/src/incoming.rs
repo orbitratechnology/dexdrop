@@ -254,13 +254,29 @@ where
     // came through an invitation or a browser: the engine checks the
     // device is trusted.
     let first = wire::read_msg_within(&mut stream, Duration::from_secs(30)).await?;
-    if let Message::Clip(header) = first {
-        if invited != Invited::No || matches!(via, Via::Web(_)) {
-            return Err(SessionError::Protocol(
-                "a clipboard item through an invitation".into(),
-            ));
+    match first {
+        Message::Clip(_) | Message::Ping => {
+            if invited != Invited::No || matches!(via, Via::Web(_)) {
+                return Err(SessionError::Protocol(
+                    "a clipboard item through an invitation".into(),
+                ));
+            }
+            return crate::clip::serve(ctx, stream, peer, hello, first).await;
         }
-        return crate::clip::serve(ctx, stream, peer, hello, header).await;
+        // One of my devices asking (ADR-025): through a code or an
+        // invitation too (the way to reach a device not nearby), never from
+        // a browser. Its user confirms.
+        Message::Pair { clipboard, port } => {
+            if matches!(via, Via::Web(_)) {
+                return Err(SessionError::Protocol("pairing from a browser".into()));
+            }
+            let back = match &via {
+                Via::Nearby(addr) if port != 0 => Some(std::net::SocketAddr::new(addr.ip(), port)),
+                _ => None,
+            };
+            return crate::mine::serve(ctx, stream, peer, hello, route, clipboard, back).await;
+        }
+        _ => {}
     }
     receive(
         ctx,

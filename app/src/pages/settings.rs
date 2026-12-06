@@ -38,6 +38,7 @@ pub fn page() -> impl IntoElement {
             .child(device())
             .child(receiving())
             .child(internet())
+            .child(super::mine::settings_section())
             .child(universal_clipboard())
             .child(trust())
             .child(when(desktop_platform, menu_bar))

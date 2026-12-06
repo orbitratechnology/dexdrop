@@ -36,6 +36,11 @@ struct Present {
     /// The latest clipboard item from a device (ADR-024): a screen made
     /// after it came puts it on the clipboard while it is fresh.
     clip: Option<Event>,
+    /// My Devices (ADR-025): the asking's state, the question asked here,
+    /// how my devices are connected.
+    pairing: Option<Event>,
+    pair_request: Option<Event>,
+    links: Option<Event>,
     stopped: bool,
 }
 
@@ -70,6 +75,9 @@ impl Present {
             Event::PairingUsed { code: false, .. } => self.invitation = None,
             Event::Stopped => self.stopped = true,
             Event::Clipboard(_) => self.clip = Some(event.clone()),
+            Event::Pairing(_) => self.pairing = Some(event.clone()),
+            Event::PairRequest(_) => self.pair_request = Some(event.clone()),
+            Event::Links(_) => self.links = Some(event.clone()),
             Event::Notice { .. } | Event::Diagnostics(_) | Event::ClipboardSent { .. } => {}
         }
     }
@@ -93,6 +101,9 @@ impl Present {
         out.extend(self.invitation.clone().map(Event::Invitation));
         out.extend(self.code.clone());
         out.extend(self.clip.clone());
+        out.extend(self.pairing.clone());
+        out.extend(self.pair_request.clone());
+        out.extend(self.links.clone());
         if self.stopped {
             out.push(Event::Stopped);
         }

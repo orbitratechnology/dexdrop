@@ -157,6 +157,14 @@ every action, and the platform's own controls where NSH has them.
 - **iOS bar buttons:** Transfer has Pause/Resume and More (Stop) as
   UIKit's own navigation-bar buttons, History More (Clear History), a
   past transfer More (Remove from History) (ADR-023, `tests/header.rs`).
+- **My Devices** (ADR-025): the user's own devices, added once (a nearby
+  device pressed, or the code its Receive shows; both screens show the same
+  number and the other confirms), then always connected (one connection
+  kept to each, pinged, remade by itself; Home and Settings show how), the
+  clipboard shared and files accepted without asking, with no file ever
+  sent first (`tests/mydevices.rs` in dexdrop-net and the app). Not yet:
+  remembering where a device answered across restarts; a lasting link over
+  Bluetooth.
 - **Universal Clipboard** (ADR-024): copy on a trusted device, paste on
   another with the normal paste. Opt-in (Settings › Universal Clipboard,
   Images too, each trusted device's Share clipboard). Computers notice
