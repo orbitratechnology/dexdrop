@@ -533,3 +533,73 @@ fn the_page_is_the_apps_home_on_every_screen() {
     let (mut app, _dir, camera) = start_as(1280.0, 800.0, true, true);
     camera.shoot(&mut app, &out.join("dark"), "wide-home");
 }
+
+/// The page reads as a document where search engines and screen readers
+/// look (docs/web#search-engines): one first-level heading (the app's
+/// name), the page's heading under it, its summary a paragraph, the column
+/// the page's `<main>`, a footer whose links crawlers follow, and the tab's
+/// title the descriptive one `deploy/web/finish.py` writes for crawlers.
+#[test]
+fn the_page_reads_as_a_document_for_search_engines() {
+    fake();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+    config.data_dir = Some(dir.path().to_path_buf());
+    config.viewport = size(px(390.0), px(844.0));
+    config.environment.window = config.viewport;
+    config.environment.os = Os::Web;
+    config.environment.platform = Some("web");
+    let mut app = Headless::start(config).unwrap();
+    // The markup is the web's alone: read it from what the page mounts.
+    let mounted = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = mounted.clone();
+    app.observe(move |_, batch| {
+        let mut log = log.lock().unwrap();
+        log.extend(batch.items.iter().map(|item| format!("{item:?}")));
+    });
+    app.wait_for("Send to a device").unwrap();
+    app.settle();
+
+    let screen = app.screen();
+    assert_eq!(screen.accessibility_level("id:brand").unwrap(), Some(1));
+    assert_eq!(screen.accessibility_level("id:web-title").unwrap(), Some(2));
+    let mounted = mounted.lock().unwrap();
+    let has = |what: &[&str]| mounted.iter().any(|m| what.iter().all(|w| m.contains(w)));
+    assert!(has(&["web_element: Some(Main)"]), "the column is <main>");
+    assert!(
+        has(&["\"web-summary\"", "web_element: Some(P)"]),
+        "the summary is a <p>"
+    );
+    assert!(
+        has(&["\"web-footer\"", "web_element: Some(Footer)"]),
+        "the footer is a <footer>"
+    );
+    let privacy = format!("{}privacy.html", dexdrop_app::web::SITE);
+    for (id, href) in [
+        ("privacy", privacy.as_str()),
+        ("source", dexdrop_app::web::SOURCE),
+    ] {
+        assert!(
+            has(&[&format!("\"{id}\""), &format!("Some({href:?})")]),
+            "{id} links to {href}"
+        );
+    }
+    drop(mounted);
+
+    // The browser's tab says what the page is, as its <title> does.
+    let finish = include_str!("../../deploy/web/finish.py");
+    assert!(
+        finish.contains(&format!("TITLE = {:?}", dexdrop_app::web::TITLE)),
+        "finish.py's TITLE is the page's: {}",
+        dexdrop_app::web::TITLE
+    );
+
+    // At the end of the page, clear of Send, a press on a link opens it.
+    app.scroll("id:web-choose", px(1000.0)).unwrap();
+    app.press("id:privacy").unwrap();
+    assert!(
+        app.screen().opened_urls().contains(&privacy),
+        "{:?}",
+        app.screen().opened_urls()
+    );
+}

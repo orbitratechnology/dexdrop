@@ -558,6 +558,8 @@ pub fn page() -> impl IntoElement {
                         px(column + insets.left.0 + insets.right.0).into()
                     })
                     .self_center()
+                    // The page's main content (`<main>` on the web).
+                    .web_element(nsh_core::WebElement::Main)
                     .pl_safe_area_plus(px(space::L))
                     .pr_safe_area_plus(px(space::L))
                     .pt_safe_area_plus(px(space::XL))
@@ -576,6 +578,7 @@ pub fn page() -> impl IntoElement {
                             progress(now, all, phase, cancel).into_element()
                         }
                     }))
+                    .child(footer())
                     // Room for the action floating over the bottom.
                     .child(view().h(move || -> Length {
                         let bottom = insets().bottom.0;
@@ -612,7 +615,21 @@ fn step_of(phase: &Phase) -> Phase {
     }
 }
 
-/// The app's icon and name, centered, as the apps' Home heads its page.
+/// The page's title, for the browser's tab and its history while the app
+/// runs (the root window's title titles the document on the web): the
+/// same as `deploy/web/finish.py` writes in the page's `<title>` for
+/// crawlers and link previews (`tests/web.rs` checks they agree).
+pub const TITLE: &str = "DexDrop: send files to your phone or computer from a browser";
+
+/// Where the site is published (`deploy/web`, vercel.json), for the links
+/// that leave the page: the privacy policy beside it.
+pub const SITE: &str = "https://dexdrop.vercel.app/";
+
+/// Where DexDrop's source and its apps are.
+pub const SOURCE: &str = "https://github.com/orbitratechnology/dexdrop";
+
+/// The app's icon and name, centered, as the apps' Home heads its page:
+/// the page's one first-level heading (`<h1>` on the web).
 fn brand() -> impl IntoElement {
     view()
         .test_id("brand")
@@ -621,6 +638,7 @@ fn brand() -> impl IntoElement {
         .justify_center()
         .gap(px(space::S))
         .role(nsh_core::element::AccessibilityRole::Header)
+        .accessibility_level(1u32)
         .label("DexDrop")
         .child(
             image(asset!("brand/icon.png"))
@@ -684,6 +702,7 @@ fn heading(pasted: Memo<Pasted>, phase: Signal<Phase>) -> impl IntoElement {
             })
             .test_id("web-title")
             .role(nsh_core::element::AccessibilityRole::Header)
+            .accessibility_level(2u32)
             .text_center(),
         )
         .child(
@@ -698,10 +717,27 @@ fn heading(pasted: Memo<Pasted>, phase: Signal<Phase>) -> impl IntoElement {
                         .into()
                 }
             })
+            .test_id("web-summary")
+            .web_element(nsh_core::WebElement::P)
             .text_center()
             .w_full()
             .max_w(px(420.0)),
         )
+}
+
+/// The page's footer: its privacy policy and where the apps and the source
+/// are, as links (`<footer>` with `<a href>`s on the web, which crawlers
+/// follow).
+fn footer() -> impl IntoElement {
+    view()
+        .test_id("web-footer")
+        .web_element(nsh_core::WebElement::Footer)
+        .flex_row()
+        .flex_wrap()
+        .justify_center()
+        .gap(px(space::XS))
+        .child(ui::text_link("Privacy", format!("{SITE}privacy.html")).test_id("privacy"))
+        .child(ui::text_link("DexDrop on GitHub", SOURCE).test_id("source"))
 }
 
 /// The device and the files.

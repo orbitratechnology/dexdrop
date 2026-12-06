@@ -878,6 +878,37 @@ build's page sends to them, and they send to it).
   once and loses what is still in flight (a refusal, `Complete`): devices
   keep an internet connection up to 3 s after its session for the other
   side to close it, and the browser closes its endpoint gracefully.
+- **Found and shared as a page (NSH's web docs, "Search engines").** A
+  Rust app has no `Head` (it is `nsh/web`'s, TSX), so the page's `<head>`
+  is finished in the files (`deploy/web/finish.py`): title, description,
+  canonical, Open Graph and Twitter cards with a 1200 × 630 image,
+  favicons (a 192 px one, a multiple of 48 as Google's results want, and
+  `favicon.ico` built from the packaged icons), and one JSON-LD graph:
+  the publisher, the site, the page and the `WebApplication` (its
+  features and screenshots). No ratings or reviews: Google's software
+  rich result asks for them and DexDrop has none to show, so the graph
+  describes and does not claim. The loading screen carries the app's
+  name and what it does (an `<h1>` and a `<p>`, fading in with the
+  spinner), the text a crawler that runs no WebAssembly reads; NSH
+  replaces it when the app draws or shows its error there. The app's own
+  markup reads as a document (headings by `accessibility_level`, `main`,
+  `p` and `footer` by `web_element`, the privacy policy and the source as
+  `Link`s with `href`s), and on the web the root window's title is the
+  page's descriptive title (`web::TITLE`, the same as `finish.py`'s;
+  `tests/web.rs` checks both), since that title replaces the document's
+  once the app runs.
+- **Installed, a full-height app, nothing cached by the page.** The
+  manifest is `standalone`, its colors the page's background (light; a
+  manifest has no dark one), with a maskable icon and narrow and wide
+  screenshots for the browsers' richer install dialog; no service worker
+  and no `launch_handler` (a link opened while a transfer runs must not
+  take over its window). The viewport is `viewport-fit=cover` and the
+  page pads by the safe area (`pl_safe_area_plus`, ...), so it runs from
+  edge to edge. The browser's bars take the page's color: `theme-color`
+  is the background in light and dark, and Safari 26, which ignores
+  `theme-color`, takes the `html` background, which the page sets per
+  scheme. iOS keeps `apple-mobile-web-app-status-bar-style` `default`:
+  `black-translucent` would draw white status text over the light page.
 
 
 ## ADR-013: Following nsh.dev's docs (0.7.2) — what changed and what did not
