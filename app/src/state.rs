@@ -77,7 +77,8 @@ pub mod engine {
     );
     concern!(
         /// Adding one of my devices, on this device (ADR-025).
-        PairingState(Pairing), pairing
+        PairingState(Pairing),
+        pairing
     );
     concern!(
         /// A device asking to be one of mine.
