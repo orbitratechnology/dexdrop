@@ -16,7 +16,7 @@ pub mod engine {
     use dexdrop_core::{
         api::{
             DeviceLink, IncomingRequest, InvitationView, PairRequest, Pairing, PeerInfo,
-            RadioState, Status, TransferSnapshot,
+            RadioState, Status, TransferSnapshot, WebShare,
         },
         store::{Settings, TrustedPeer},
     };
@@ -87,6 +87,11 @@ pub mod engine {
     concern!(
         /// How each of my devices is connected (the connected ones).
         Links(Vec<DeviceLink>), links
+    );
+    concern!(
+        /// Sharing with a browser on the local network (ADR-028).
+        WebShareState(Option<WebShare>),
+        web_share
     );
 }
 

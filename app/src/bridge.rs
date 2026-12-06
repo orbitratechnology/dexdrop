@@ -482,6 +482,7 @@ fn apply(event: Event) {
         Event::Pairing(pairing) => engine::pairing().set(engine::PairingState(pairing)),
         Event::PairRequest(request) => engine::pair_request().set(engine::PairAsk(request)),
         Event::Links(links) => engine::links().set(engine::Links(links)),
+        Event::WebShare(share) => engine::web_share().set(engine::WebShareState(share)),
         Event::PairingUsed { code, by } => {
             if code {
                 engine::code().set(engine::Code(None));

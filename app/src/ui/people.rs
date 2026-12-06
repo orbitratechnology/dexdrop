@@ -120,6 +120,7 @@ pub fn route_label(route: dexdrop_core::api::Route) -> (&'static str, Icon) {
         Route::PeerToPeer => ("Directly over Wi-Fi", Icon::Wifi),
         Route::Direct => ("Over the internet", Icon::Globe),
         Route::Relayed => ("Over the internet, through a relay", Icon::Globe),
+        Route::LocalBrowser => ("A browser on this network", Icon::Globe),
     }
 }
 

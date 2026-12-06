@@ -50,6 +50,7 @@ pub fn status(id: PeerId) -> (String, bool) {
             Route::PeerToPeer => "Connected · directly over Wi\u{2011}Fi",
             Route::Direct => "Connected · over the internet",
             Route::Relayed => "Connected · through a relay",
+            Route::LocalBrowser => "Connected · Wi\u{2011}Fi",
         };
         return (how.to_owned(), true);
     }
