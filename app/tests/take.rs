@@ -100,7 +100,10 @@ fn a_phone_takes_what_another_devices_invitation_offers() {
     let camera = shot::Camera::attach(&mut app);
     app.wait_for("Nearby").unwrap();
     app.press("id:receive").unwrap();
-    app.wait_for_within("id:take-paste", Duration::from_secs(10))
+    app.wait_for_within("id:take-open", Duration::from_secs(10))
+        .unwrap();
+    app.press("id:take-open").unwrap();
+    app.wait_for_within("id:take-paste", Duration::from_secs(5))
         .unwrap();
     assert!(app.shows("Take from their QR"));
     let out = std::env::var_os("DEXDROP_SHOTS")
@@ -116,11 +119,16 @@ fn a_phone_takes_what_another_devices_invitation_offers() {
     };
     app.set_clipboard(Some(theirs.encode()));
     app.press("id:take-paste").unwrap();
+    app.wait_for_gone("id:take-paste", Duration::from_secs(5))
+        .unwrap();
     app.wait_for_within("text:/choose files in Send/", Duration::from_secs(5))
         .unwrap();
 
     // The sender's invitation: pasted, dialed, its offer a request.
     app.set_clipboard(Some(invitation));
+    app.press("id:take-open").unwrap();
+    app.wait_for_within("id:take-paste", Duration::from_secs(5))
+        .unwrap();
     app.press("id:take-paste").unwrap();
     app.wait_for_within("id:accept", Duration::from_secs(20))
         .unwrap();

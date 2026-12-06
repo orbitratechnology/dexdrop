@@ -84,6 +84,64 @@ pub fn sheet(
         .child(content)
 }
 
+/// A panel sheet for a short task (entering a code, choosing how to take
+/// an invitation): a [`sheet`] whose card has a handle, `label` as its
+/// title with a Close button, then `content`. Unlike a question's sheet,
+/// a press on the scrim or a swipe down closes it as Close does; the
+/// software keyboard lifts it, its content ending right above it. On
+/// computers it is a card above the window's bottom edge.
+pub fn panel_sheet(
+    label: &'static str,
+    close_id: &'static str,
+    open: impl Fn() -> bool + 'static,
+    on_dismiss: impl Fn() + Copy + 'static,
+    content: impl IntoElement,
+) -> nsh_base::SheetElement {
+    let phone = mobile();
+    sheet(
+        label,
+        open,
+        on_dismiss,
+        view()
+            .w_full()
+            .max_w(px(520.0))
+            .px(px(space::XL))
+            .pt(px(space::S))
+            .pb_safe_area_plus(px(space::XL))
+            .gap(px(space::L))
+            .rounded_t(px(radius::xxl()))
+            .rounded_b(px(if phone { 0.0 } else { radius::xxl() }))
+            .mb(px(if phone { 0.0 } else { space::XL }))
+            .bg(move || theme().card)
+            .shadow_lg()
+            // The handle: says the card can be swiped down.
+            .child(
+                view()
+                    .accessible(false)
+                    .self_center()
+                    .w(px(36.0))
+                    .h(px(5.0))
+                    .rounded(px(radius::FULL))
+                    .bg(move || theme().muted_foreground.opacity(0.35)),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::M))
+                    .child(title(label).flex_1().number_of_lines(1))
+                    .child(
+                        round_btn(Icon::X, "Close", Variant::Secondary, 32.0)
+                            .test_id(close_id)
+                            .on_press(on_dismiss),
+                    ),
+            )
+            .child(content),
+    )
+    .close_on_backdrop_press(true)
+    .close_on_swipe(true)
+}
+
 /// A dialog (`nsh_base::dialog`): a card centered over the scrim, rising
 /// into place as it opens (`motion::SLOW`, ease-out; at once with reduced
 /// motion), holding the keyboard focus and the screen reader until it

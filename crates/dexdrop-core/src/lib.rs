@@ -20,6 +20,7 @@
 pub mod api;
 pub mod asset;
 pub mod avatar;
+pub mod clipboard;
 pub mod format;
 pub mod fsutil;
 pub mod identity;
@@ -32,6 +33,7 @@ pub mod naming;
 pub mod nfc;
 pub mod pathsafe;
 pub mod protocol;
+pub mod proximity;
 pub mod source;
 pub mod store;
 

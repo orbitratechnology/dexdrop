@@ -38,6 +38,8 @@ mod apple;
 pub use apple::IosLink;
 #[cfg(target_os = "macos")]
 pub use apple::MacLink;
+#[cfg(target_os = "macos")]
+pub(crate) use apple::wifi_device;
 
 /// This platform's direct link, if it has one yet (docs/CONNECTIVITY.md
 /// 4.3, phases): Android's from the app's Java VM on; NetworkManager's on
@@ -87,6 +89,12 @@ pub trait DirectLink: Send + Sync + std::fmt::Debug + 'static {
     fn host_aware(&self) -> Result<Hosted, String> {
         Err("This device has no Wi-Fi Aware.".into())
     }
+    /// Why this device cannot host or join, in words for the diagnostics
+    /// (no Wi-Fi adapter, its service not running), when the platform
+    /// knows.
+    fn unavailable(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A network this device hosts.
@@ -133,6 +141,125 @@ pub trait Joined: Send + Sync {
     fn host(&self, port: u16) -> Option<std::net::SocketAddr> {
         let _ = port;
         None
+    }
+}
+
+/// Which Wi-Fi network this device has joined for transfers: one at a
+/// time, since a phone or a computer is on one network (a second join
+/// would take the first transfer's away). Transfers to devices on the same
+/// network share it; one to another network waits its turn. Wi-Fi Aware
+/// data paths need none: several can be up at once.
+#[derive(Default)]
+pub(crate) struct Turns {
+    /// The network's name and how many transfers hold it.
+    held: Mutex<Option<(String, usize)>>,
+    free: tokio::sync::Notify,
+}
+
+/// A turn on a network, given back when dropped.
+pub(crate) struct Turn {
+    turns: std::sync::Arc<Turns>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut held = self.turns.held.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, n)) = held.as_mut() {
+            *n -= 1;
+            if *n == 0 {
+                *held = None;
+                self.turns.free.notify_waiters();
+            }
+        }
+    }
+}
+
+impl Turns {
+    /// A turn on network `ssid`, waiting up to `wait` for another network's
+    /// transfers to finish; `None` if they did not.
+    pub(crate) async fn take(
+        self: &std::sync::Arc<Self>,
+        ssid: &str,
+        wait: std::time::Duration,
+    ) -> Option<Turn> {
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            let freed = self.free.notified();
+            tokio::pin!(freed);
+            freed.as_mut().enable();
+            let taken = {
+                let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+                match held.as_mut() {
+                    None => {
+                        *held = Some((ssid.to_owned(), 1));
+                        true
+                    }
+                    Some((name, n)) if name == ssid => {
+                        *n += 1;
+                        true
+                    }
+                    Some(_) => false,
+                }
+            };
+            if taken {
+                return Some(Turn {
+                    turns: self.clone(),
+                });
+            }
+            tokio::time::timeout_at(until, freed).await.ok()?;
+        }
+    }
+}
+
+/// A joined network and the turn it holds (given back with it).
+pub(crate) struct TurnJoined {
+    pub joined: Box<dyn Joined>,
+    /// Held, not read: dropped with the network.
+    #[allow(dead_code)]
+    pub turn: Option<Turn>,
+}
+
+impl Joined for TurnJoined {
+    fn prepare(&self, socket: &socket2::Socket) -> io::Result<()> {
+        self.joined.prepare(socket)
+    }
+
+    fn host(&self, port: u16) -> Option<std::net::SocketAddr> {
+        self.joined.host(port)
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::Turns;
+    use std::{sync::Arc, time::Duration};
+
+    /// Transfers to one network share it; another network waits until
+    /// the last of them gives it back, or gives up.
+    #[tokio::test]
+    async fn one_network_at_a_time() {
+        let turns = Arc::new(Turns::default());
+        let a = turns.take("DIRECT-a", Duration::ZERO).await.unwrap();
+        let a2 = turns.take("DIRECT-a", Duration::ZERO).await.unwrap();
+        assert!(
+            turns
+                .take("DIRECT-b", Duration::from_millis(50))
+                .await
+                .is_none()
+        );
+        drop(a);
+        let waiting = tokio::spawn({
+            let turns = turns.clone();
+            async move {
+                turns
+                    .take("DIRECT-b", Duration::from_secs(10))
+                    .await
+                    .is_some()
+            }
+        });
+        tokio::task::yield_now().await;
+        drop(a2);
+        assert!(waiting.await.unwrap());
     }
 }
 
@@ -189,6 +316,14 @@ pub struct Loopback {
     /// It can do Wi-Fi Aware too; `aware_hosts` counts those hosted.
     pub aware: std::sync::atomic::AtomicBool,
     pub aware_hosts: AtomicUsize,
+    /// When set, hosting over Wi-Fi Aware fails with this reason (as when
+    /// a phone's Aware will not publish).
+    pub refuse_aware: Mutex<Option<String>>,
+    /// Hosting takes this long (as a phone waiting on its Wi-Fi panel).
+    pub host_delay: Mutex<Option<std::time::Duration>>,
+    /// The next this many dials over a link it joined fail (as a data path
+    /// just up whose address is still being checked).
+    pub refuse_dials: std::sync::Arc<AtomicUsize>,
 }
 
 impl DirectLink for Loopback {
@@ -208,6 +343,10 @@ impl DirectLink for Loopback {
             .clone()
         {
             return Err(why);
+        }
+        let delay = *self.host_delay.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(delay) = delay {
+            std::thread::sleep(delay);
         }
         self.hosts.fetch_add(1, Ordering::SeqCst);
         let (ssid, passphrase) = new_credentials();
@@ -232,6 +371,14 @@ impl DirectLink for Loopback {
         if !self.can_aware() {
             return Err("This device has no Wi-Fi Aware.".into());
         }
+        if let Some(why) = self
+            .refuse_aware
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Err(why);
+        }
         self.aware_hosts.fetch_add(1, Ordering::SeqCst);
         let (ssid, passphrase) = new_aware_credentials();
         Ok(Hosted {
@@ -248,13 +395,38 @@ impl DirectLink for Loopback {
             return Err("The direct link's credentials are not valid.".into());
         }
         self.joins.fetch_add(1, Ordering::SeqCst);
-        Ok(Box::new(LoopbackJoined))
+        Ok(Box::new(LoopbackJoined {
+            refuse_dials: self.refuse_dials.clone(),
+        }))
     }
 }
 
-struct LoopbackJoined;
+struct LoopbackJoined {
+    refuse_dials: std::sync::Arc<AtomicUsize>,
+}
 
-impl Joined for LoopbackJoined {}
+impl Joined for LoopbackJoined {
+    fn prepare(&self, _socket: &socket2::Socket) -> io::Result<()> {
+        let mut left = self.refuse_dials.load(Ordering::SeqCst);
+        while left > 0 {
+            match self.refuse_dials.compare_exchange(
+                left,
+                left - 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AddrNotAvailable,
+                        "the link's address is not ready",
+                    ));
+                }
+                Err(now) => left = now,
+            }
+        }
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 mod tests {

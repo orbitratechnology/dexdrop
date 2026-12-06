@@ -108,6 +108,33 @@ async fn files_go_over_the_network_the_receiver_hosts() {
     assert_eq!(bob_link.stops.load(Ordering::SeqCst), 1);
 }
 
+/// A link just joined that refuses the first dials (its address still
+/// being checked) is dialed again, not given up and joined from the start:
+/// the files go over it, joined once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_that_refuses_at_first_is_dialed_again() {
+    let (alice_link, bob_link) = (Arc::new(Loopback::default()), Arc::new(Loopback::default()));
+    alice_link.refuse_dials.store(2, Ordering::SeqCst);
+    let mut alice = node("Alice", &alice_link, |_| {}).await;
+    let mut bob = node("Bob", &bob_link, |_| {}).await;
+
+    let inv = host(&mut bob).await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("clip.mov"), 100_000, 3);
+    alice.send(Command::SendFiles {
+        target: Target::Invitation(inv.encode()),
+        paths: vec![src.path().join("clip.mov")],
+    });
+    let request = bob.wait_request().await;
+    bob.send(accept(request.id));
+    let sent = alice
+        .wait_state("sent", |s| *s == TransferState::Completed)
+        .await;
+    assert_eq!(sent.route, Some(Route::PeerToPeer));
+    assert_eq!(alice_link.refuse_dials.load(Ordering::SeqCst), 0);
+    assert_eq!(alice_link.joins.load(Ordering::SeqCst), 1, "joined again");
+}
+
 /// Leaving the Receive page (its invitations closed) while a transfer runs
 /// over the network keeps it up until the transfer ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -168,6 +195,69 @@ async fn a_network_that_cannot_start_says_why() {
         matches!(d, DirectState::Hosting { .. })
     })
     .await;
+}
+
+/// Receive's code and QR code are made anew as they run out, while the
+/// page shows (ADR-020): before, an expired code stayed on screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn receive_renews_its_code_and_invitation() {
+    let mut bob = Node::start_with("Bob", |c| c.invitation_ttl = 2).await;
+    bob.send(Command::CreateCode);
+    bob.send(Command::CreateInvitation);
+    let first = bob
+        .wait("the code", |e| match e {
+            Event::Code { code, .. } => Some(code.clone()),
+            _ => None,
+        })
+        .await;
+    let shown = bob
+        .wait("the invitation", |e| match e {
+            Event::Invitation(view) => Some(view.text.clone()),
+            _ => None,
+        })
+        .await;
+    bob.wait("a new code", |e| match e {
+        Event::Code { code, .. } if *code != first => Some(()),
+        _ => None,
+    })
+    .await;
+    bob.wait("a new invitation", |e| match e {
+        Event::Invitation(view) if view.text != shown => Some(()),
+        _ => None,
+    })
+    .await;
+}
+
+/// Stopped and at once started again (Receive left and opened, Stop then
+/// Start): the start waits for the platform to finish stopping, so the
+/// new network is not torn down by the old one's stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_right_after_a_stop_keeps_the_new_link() {
+    let link = Arc::new(Loopback::default());
+    let mut bob = node("Bob", &link, |_| {}).await;
+    host(&mut bob).await;
+    bob.send(Command::StopDirectLink);
+    bob.send(Command::HostDirectLink);
+    bob.wait("hosting again", |e| match e {
+        Event::Status(s)
+            if matches!(s.direct, DirectState::Hosting { .. })
+                && link.hosts.load(Ordering::SeqCst) == 2 =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    assert_eq!(link.stops.load(Ordering::SeqCst), 1);
+    // Its invitation carries the network.
+    bob.send(Command::CreateInvitation);
+    let text = bob
+        .wait("the invitation", |e| match e {
+            Event::Invitation(view) => Some(view.text.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(Invitation::decode(&text, 0).unwrap().direct.is_some());
 }
 
 /// Without a direct link, nothing changes: the state says it is not

@@ -2,23 +2,13 @@
 //! advertiser and scanner, and a GATT server and client for the card and
 //! the handover. Bytes cross the bridge as hex.
 
-use super::{Card, Radio, RadioEvent};
+use super::{Card, Radio, RadioEvent, unhex};
 use crate::jvm::Bridge;
 
 static BRIDGE: Bridge = Bridge::new("dev.dexdrop.BleBridge");
 
 #[derive(Debug, Default)]
 pub struct AndroidRadio;
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
-        .collect()
-}
 
 impl Radio for AndroidRadio {
     fn start(&self, card: &Card) -> Result<(), String> {
@@ -39,37 +29,37 @@ impl Radio for AndroidRadio {
     }
 
     /// Lines: `seen␁handle␁card`, `lost␁handle`, `req␁id␁handle␁bytes`,
-    /// `on` and `off` (Bluetooth switched).
+    /// `rssi␁handle␁dBm␁at`, `on` and `off` (Bluetooth switched), and last
+    /// `now␁at`: Android's clock (milliseconds since boot) at the poll,
+    /// which places each reading on this process's clock.
     fn poll(&self) -> Vec<RadioEvent> {
         let Ok(text) = BRIDGE.call("poll", &[]) else {
             return Vec::new();
         };
-        text.lines()
-            .filter_map(|line| {
-                let f: Vec<&str> = line.split('\u{1}').collect();
-                match f.as_slice() {
-                    ["seen", handle, card] => Some(RadioEvent::Seen {
-                        handle: (*handle).to_owned(),
-                        card: Card::decode(&unhex(card)?)?,
-                    }),
-                    ["lost", handle] => Some(RadioEvent::Lost {
-                        handle: (*handle).to_owned(),
-                    }),
-                    ["req", id, from, bytes] => Some(RadioEvent::Request {
-                        id: id.parse().ok()?,
-                        from: (*from).to_owned(),
-                        request: unhex(bytes)?,
-                    }),
-                    ["on"] => Some(RadioEvent::Switched { on: true }),
-                    ["off"] => Some(RadioEvent::Switched { on: false }),
-                    _ => None,
-                }
-            })
-            .collect()
+        super::android_lines(&text, |kind, f, here, there| match (kind, f) {
+            ("rssi", [handle, dbm, at]) => Some(RadioEvent::Heard {
+                handle: (*handle).to_owned(),
+                at_ms: super::place(here, there?, at.parse().ok()?),
+                sample: super::Sample::Rssi(dbm.parse().ok()?),
+            }),
+            _ => None,
+        })
+    }
+
+    fn status(&self) -> Option<String> {
+        Some(
+            BRIDGE
+                .call("status", &[])
+                .unwrap_or_else(|e| format!("status unknown ({e})")),
+        )
     }
 
     fn respond(&self, id: u64, answer: &[u8]) {
         let _ = BRIDGE.call("respond", &[&id.to_string(), &dexdrop_core::hex(answer)]);
+    }
+
+    fn seeking(&self, on: bool) {
+        let _ = BRIDGE.call("seeking", &[if on { "1" } else { "0" }]);
     }
 
     /// The answer's hex, or `!` and why there is none.

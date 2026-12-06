@@ -196,7 +196,7 @@ pub fn take_shared() -> std::io::Result<Vec<MediaItem>> {
 }
 
 #[cfg(target_os = "android")]
-mod android {
+pub(crate) mod android {
     use std::{
         fs::File,
         io,
@@ -215,7 +215,7 @@ mod android {
 
     static BRIDGE: Bridge = Bridge::new("dev.dexdrop.AssetsBridge");
 
-    fn call(method: &str, args: &[&str]) -> io::Result<String> {
+    pub(crate) fn call(method: &str, args: &[&str]) -> io::Result<String> {
         BRIDGE.call(method, args).map_err(io::Error::other)
     }
 

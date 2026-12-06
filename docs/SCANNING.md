@@ -1,6 +1,6 @@
 # Scanning QR codes live
 
-*Scan QR* (Send's code page, Receive's *Take from their QR*) opens the
+*Scan QR* (the *Enter a code* sheet, Receive's *Take from their QR* sheet) opens the
 camera full screen and reads every frame until it sees a DexDrop
 invitation, or the web page's link to one (ADR-016). The scanner then
 closes by itself and the invitation goes where a typed or pasted one goes:
@@ -8,7 +8,7 @@ Send sends what was chosen at once, and Receive takes a sender's files.
 Other QR codes (a menu, a Wi-Fi code) are passed over, so the user never
 aims twice and never presses a shutter.
 
-NSH 0.7.2 and 0.8.0 have no camera preview or code scanner: `nsh-extra`'s
+NSH 0.7.2 to 0.8.1 have no camera preview or code scanner: `nsh-extra`'s
 camera takes one photo with the system's camera. So the scanner is
 DexDrop's own (`crates/dexdrop-scan`). Where it is not available
 (computers, simulators, a device without a camera), *Scan QR* takes a photo

@@ -21,7 +21,10 @@ use zbus::{
     zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},
 };
 
-use super::{CARD_UUID, Card, HANDOVER_TIMEOUT, HANDOVER_UUID, Radio, RadioEvent, SERVICE_UUID};
+use super::{
+    CARD_UUID, Card, HANDOVER_TIMEOUT, HANDOVER_UUID, Radio, RadioEvent, SERVICE_UUID, Sample,
+    now_ms,
+};
 
 const BLUEZ: &str = "org.bluez";
 const APP: &str = "/dev/dexdrop/ble";
@@ -33,6 +36,9 @@ const ADVERT: &str = "/dev/dexdrop/ble/advertisement";
 const LOST: Duration = Duration::from_secs(30);
 /// A card that could not be read is tried again after this long.
 const RETRY: Duration = Duration::from_secs(20);
+/// How often discovery is checked: BlueZ ends it by itself when the
+/// adapter is powered off and on, or suspended.
+const CHECK: Duration = Duration::from_secs(10);
 /// How long a connection may take to resolve the device's services.
 const RESOLVE: Duration = Duration::from_secs(10);
 
@@ -214,6 +220,7 @@ struct Running {
     conn: Connection,
     adapter: OwnedObjectPath,
     cards: mpsc::Sender<String>,
+    checked: Instant,
 }
 
 impl std::fmt::Debug for BlueZRadio {
@@ -302,6 +309,30 @@ impl BlueZRadio {
         Ok(())
     }
 
+    /// Starts discovery again when BlueZ has ended it (the adapter is on
+    /// but no longer discovering).
+    fn revive(&self) {
+        let mut running = lock(&self.running);
+        let Some(r) = running.as_mut() else {
+            return;
+        };
+        if r.checked.elapsed() < CHECK {
+            return;
+        }
+        r.checked = Instant::now();
+        let Ok(proxy) = Proxy::new(&r.conn, BLUEZ, r.adapter.as_str(), "org.bluez.Adapter1") else {
+            return;
+        };
+        let powered = proxy.get_property::<bool>("Powered").unwrap_or(false);
+        let discovering = proxy.get_property::<bool>("Discovering").unwrap_or(true);
+        if powered && !discovering {
+            tracing::info!("Bluetooth: discovering again");
+            if let Err(err) = Self::scan(&r.conn, &r.adapter) {
+                tracing::info!("Bluetooth: could not discover again: {}", explain(err));
+            }
+        }
+    }
+
     fn scan(conn: &Connection, adapter: &OwnedObjectPath) -> zbus::Result<()> {
         let proxy = Proxy::new(conn, BLUEZ, adapter.as_str(), "org.bluez.Adapter1")?;
         let filter: HashMap<&str, Value<'_>> = HashMap::from([
@@ -313,8 +344,10 @@ impl BlueZRadio {
         proxy.call::<_, _, ()>("StartDiscovery", &())
     }
 
-    /// Marks devices heard from (their signal strength changes with each
-    /// advertisement), and queues the cards to read.
+    /// Marks devices heard from, with their signal strength (BlueZ updates
+    /// `RSSI` with each advertisement, `DuplicateData` being on), and
+    /// queues the cards to read. Other changes (a connection made to read
+    /// a card) are not advertisements and are left out.
     fn watch(conn: Connection, shared: Arc<Shared>, cards: mpsc::Sender<String>) {
         std::thread::spawn(move || {
             let rule = zbus::MatchRule::builder()
@@ -337,12 +370,34 @@ impl BlueZRadio {
                 if !path.contains("/dev_") {
                     continue;
                 }
-                Self::heard(&conn, &shared, &cards, &path);
+                let body = message.body();
+                let Ok((interface, changed, _)) =
+                    body.deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
+                else {
+                    continue;
+                };
+                if interface != "org.bluez.Device1" {
+                    continue;
+                }
+                let rssi = changed.get("RSSI").and_then(|v| i16::try_from(v).ok());
+                let advertised = rssi.is_some()
+                    || ["UUIDs", "ServiceData", "ManufacturerData", "TxPower"]
+                        .iter()
+                        .any(|k| changed.contains_key(*k));
+                if advertised {
+                    Self::heard(&conn, &shared, &cards, &path, rssi);
+                }
             }
         });
     }
 
-    fn heard(conn: &Connection, shared: &Arc<Shared>, cards: &mpsc::Sender<String>, path: &str) {
+    fn heard(
+        conn: &Connection,
+        shared: &Arc<Shared>,
+        cards: &mpsc::Sender<String>,
+        path: &str,
+        rssi: Option<i16>,
+    ) {
         let offers = Proxy::new(conn, BLUEZ, path, "org.bluez.Device1")
             .and_then(|p| p.get_property::<Vec<String>>("UUIDs"))
             .is_ok_and(|uuids| uuids.iter().any(|u| u.eq_ignore_ascii_case(SERVICE_UUID)));
@@ -351,6 +406,15 @@ impl BlueZRadio {
         }
         let mut state = lock(&shared.state);
         state.last_seen.insert(path.to_owned(), Instant::now());
+        if let Some(rssi) = rssi
+            && state.card_of.contains_key(path)
+        {
+            state.events.push_back(RadioEvent::Heard {
+                handle: path.to_owned(),
+                at_ms: now_ms(),
+                sample: Sample::Rssi(rssi),
+            });
+        }
         let known = state.card_of.contains_key(path) || state.reading.contains(path);
         let recent = state
             .failed_at
@@ -485,7 +549,7 @@ impl Radio for BlueZRadio {
                     .get("org.bluez.Device1")
                     .is_some_and(offers_dexdrop)
                 {
-                    Self::heard(&conn, &self.shared, &cards, path.as_str());
+                    Self::heard(&conn, &self.shared, &cards, path.as_str(), None);
                 }
             }
         }
@@ -494,6 +558,7 @@ impl Radio for BlueZRadio {
             conn,
             adapter,
             cards,
+            checked: Instant::now(),
         });
         Ok(())
     }
@@ -533,6 +598,7 @@ impl Radio for BlueZRadio {
     }
 
     fn poll(&self) -> Vec<RadioEvent> {
+        self.revive();
         let mut state = lock(&self.shared.state);
         let stale: Vec<String> = state
             .last_seen
@@ -614,6 +680,7 @@ mod tests {
             need_direct: true,
             aware: false,
             hosts: false,
+            hosting: false,
             key,
         }
         .encode();

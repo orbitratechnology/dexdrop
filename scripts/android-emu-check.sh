@@ -160,16 +160,21 @@ else
 fi
 note "- Launched: home screen shown ($(($(date +%s) - t0)) s)"
 
-for tab in History Settings; do
-  if tap "$tab" && ad wait text "$tab" 10000 >/dev/null; then
-    step "02-$(echo "$tab" | tr '[:upper:]' '[:lower:]')"
-    note "- $tab tab shown"
+# Each tab by the words on its page, not its own label (the label is on the
+# bar whether the page changed or not: a bar that took no touches passed).
+# Home's pages stay mounted, invisible, which Android's accessibility leaves
+# out.
+for tab in "History:Files you send and receive show up here" "Settings:Visible to nearby devices" "Share:Visible as"; do
+  name=${tab%%:*}
+  words=${tab#*:}
+  if tap_only "$name" && ad wait text "$words" 10000 >/dev/null; then
+    step "02-$(echo "$name" | tr '[:upper:]' '[:lower:]')"
+    note "- $name tab shown (\"$words\")"
   else
-    step "02-$tab-failed"
-    fail "could not open the $tab tab"
+    step "02-$name-failed"
+    fail "pressing the $name tab did not show its page (no \"$words\")"
   fi
 done
-tap Share || fail "could not return to the Share tab"
 
 # Which discovery the app uses: the bridge logs to logcat.
 sleep 3
@@ -213,6 +218,9 @@ open_sheet() {
       step "$1"
       return 0
     fi
+    # Still on a pushed page (it hides the tab bar, so Share was not
+    # there to tap): its header's back.
+    tap_only "Navigate up" >/dev/null 2>&1 || true
   done
   step "$1-failed"
   fail "the Receive page did not open"
@@ -316,6 +324,11 @@ name=$(grep -oE '"This device: Visible as [^"]+"' "$out/01-nearby.txt" | head -1
 dexdrop --state "$dev/s" peers --wait 6 >"$out/cli-peers.log" 2>&1 || true
 if [ -n "$name" ] && grep -q "$name" "$out/cli-peers.log"; then
   note "- Discovery: the CLI sees $name (advertised by NsdManager)"
+  # Android can accept a replaced advertisement (the code opened) and never
+  # publish it; the bridge registers it again (NsdBridge.reassert).
+  if adb -s "$serial" logcat -d -s DexDropNsd:W | grep -q 'registering again'; then
+    note "- Android did not publish an advertisement in time; the app registered it again"
+  fi
   send_with "$code" code "$dev/payload.bin" ||
     fail "sending with the pairing code did not reach the app (cli-send-code.log)"
   note "- 3 MB sent with the pairing code, accepted, $(received_intact "$dev/payload.bin")"

@@ -159,7 +159,10 @@ fn scanning_live_sends_to_the_invitation_it_sees() {
     };
     *fake.next.lock().unwrap() = Some(Next::Codes(vec![sender.encode()]));
     app.press("id:receive").unwrap();
-    app.wait_for_within("id:take-scan", Duration::from_secs(10))
+    app.wait_for_within("id:take-open", Duration::from_secs(10))
+        .unwrap();
+    app.press("id:take-open").unwrap();
+    app.wait_for_within("id:take-scan", Duration::from_secs(5))
         .unwrap();
     app.press("id:take-scan").unwrap();
     app.wait_for_within("text:Connecting to Pixel…", Duration::from_secs(10))

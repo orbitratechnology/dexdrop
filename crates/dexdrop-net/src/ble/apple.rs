@@ -23,14 +23,18 @@ use objc2::{
 };
 use objc2_core_bluetooth::{
     CBATTError, CBATTRequest, CBAdvertisementDataServiceUUIDsKey, CBAttributePermissions,
-    CBCentralManager, CBCentralManagerDelegate, CBCentralManagerScanOptionAllowDuplicatesKey,
-    CBCharacteristic, CBCharacteristicProperties, CBCharacteristicWriteType, CBManagerState,
-    CBMutableCharacteristic, CBMutableService, CBPeripheral, CBPeripheralDelegate,
-    CBPeripheralManager, CBPeripheralManagerDelegate, CBService, CBUUID,
+    CBCentralManager, CBCentralManagerDelegate, CBCentralManagerOptionShowPowerAlertKey,
+    CBCentralManagerScanOptionAllowDuplicatesKey, CBCharacteristic, CBCharacteristicProperties,
+    CBCharacteristicWriteType, CBManagerState, CBMutableCharacteristic, CBMutableService,
+    CBPeripheral, CBPeripheralDelegate, CBPeripheralManager, CBPeripheralManagerDelegate,
+    CBService, CBUUID,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSNumber, NSString};
 
-use super::{CARD_UUID, Card, HANDOVER_TIMEOUT, HANDOVER_UUID, Radio, RadioEvent, SERVICE_UUID};
+use super::{
+    CARD_UUID, Card, HANDOVER_TIMEOUT, HANDOVER_UUID, Radio, RadioEvent, SERVICE_UUID, Sample,
+    now_ms,
+};
 
 /// A device not heard from for this long is gone.
 const LOST: Duration = Duration::from_secs(30);
@@ -221,7 +225,7 @@ define_class!(
             _central: &CBCentralManager,
             peripheral: &CBPeripheral,
             _data: &NSDictionary<NSString, AnyObject>,
-            _rssi: &NSNumber,
+            rssi: &NSNumber,
         ) {
             let shared = self.ivars();
             // SAFETY: on the manager's queue.
@@ -231,6 +235,15 @@ define_class!(
                 .or_insert_with(|| OnQueue(peripheral.retain()));
             let mut state = lock(&shared.state);
             state.last_seen.insert(handle.clone(), Instant::now());
+            // How strongly, for proximity (ADR-019); 127: not available.
+            let dbm = rssi.shortValue();
+            if dbm < 0 && state.card_of.contains_key(&handle) {
+                state.events.push_back(RadioEvent::Heard {
+                    handle: handle.clone(),
+                    at_ms: now_ms(),
+                    sample: Sample::Rssi(dbm),
+                });
+            }
             let known = state.card_of.contains_key(&handle) || state.reading.contains(&handle);
             let recent = state
                 .failed_at
@@ -642,10 +655,18 @@ impl Radio for AppleRadio {
                         Some(&queue),
                     );
                     let object = ProtocolObject::from_ref(&*delegate);
-                    let central = CBCentralManager::initWithDelegate_queue(
+                    // With Bluetooth off, the system's own alert offers to
+                    // turn it on (Settings or Control Center): DexDrop
+                    // shows none of its own (ADR-021).
+                    let options = NSDictionary::from_retained_objects(
+                        &[CBCentralManagerOptionShowPowerAlertKey],
+                        &[any(NSNumber::new_bool(true))],
+                    );
+                    let central = CBCentralManager::initWithDelegate_queue_options(
                         CBCentralManager::alloc(),
                         Some(object),
                         Some(&queue),
+                        Some(&options),
                     );
                     OnQueue((peripheral, central, delegate))
                 }

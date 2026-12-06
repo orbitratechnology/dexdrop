@@ -18,13 +18,16 @@ on:
         default: true
 
 # A newer push to the same branch cancels the run still going for the older
-# commit, so packaging is not repeated for outdated commits.
+# commit, so packaging is not repeated for outdated commits. Manual runs are
+# a group of their own: asking for one platform's package does not cancel
+# the push's checks and packages (it did: the Windows build of 0904890
+# cancelled that commit's Android package).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}
   cancel-in-progress: true
 
 env:
-  NSH_VERSION: v0.8.0
+  NSH_VERSION: v0.8.1
   CARGO_TERM_COLOR: always
 
 jobs:

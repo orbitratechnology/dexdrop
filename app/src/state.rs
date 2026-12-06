@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 /// Only the bridge writes them.
 pub mod engine {
     use dexdrop_core::{
-        api::{IncomingRequest, InvitationView, PeerInfo, Status, TransferSnapshot},
+        api::{IncomingRequest, InvitationView, PeerInfo, RadioState, Status, TransferSnapshot},
         store::{Settings, TrustedPeer},
     };
     use nsh_core::prelude::*;
@@ -68,6 +68,10 @@ pub mod engine {
         /// Why the engine is not running (the web preview, a startup error).
         Offline(Option<String>), offline
     );
+    concern!(
+        /// What Bluetooth (and Wi-Fi Aware) does (none: no radio here).
+        Radio(Option<RadioState>), radio
+    );
 }
 
 /// This device's chosen avatar.
@@ -83,6 +87,15 @@ pub struct HistoryList(pub Vec<HistoryEntry>);
 
 pub fn history() -> Signal<HistoryList> {
     global::<HistoryList>()
+}
+
+/// The past transfer shown beside History's list on a wide window (its
+/// split view, ADR-023), by its hex id.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PastShown(pub Option<String>);
+
+pub fn past_shown() -> Signal<PastShown> {
+    global::<PastShown>()
 }
 
 /// A section of the app (PRD 7.1): the system's tab bar on phones, the
@@ -136,15 +149,31 @@ pub fn tab_untracked() -> Tab {
     global::<CurrentTab>().get_untracked().0
 }
 
-/// Shows `tab`. Choosing the tab already shown goes back to its root, as
-/// the platforms' tab bars do, and rebuilds nothing else.
+/// Shows `tab`. Choosing the tab already shown does what the system's tab
+/// bars do (UIKit's `UITabBarController`, Material's reselection): back to
+/// its root from a page above it, and at the root, scrolled to its top.
+/// It rebuilds nothing else.
 pub fn set_tab(tab: Tab) {
     let current = global::<CurrentTab>();
-    if current.get_untracked().0 == tab {
-        truncate(tab, 1);
-    } else {
+    if current.get_untracked().0 != tab {
         current.set(CurrentTab(tab));
+    } else if global::<Stacks>().with_untracked(|s| s.0[tab.index()].len()) > 1 {
+        truncate(tab, 1);
+    } else if let Some(scroll) = ROOT_SCROLLS.with_borrow(|r| r[tab.index()]) {
+        scroll.scroll_to(nsh_core::geometry::point(px(0.0), px(0.0)), true);
     }
+}
+
+thread_local! {
+    /// Each tab's root page's scroll view (`pages::body`), which pressing
+    /// the tab again scrolls to its top.
+    static ROOT_SCROLLS: std::cell::RefCell<[Option<ElementRef>; 3]> =
+        const { std::cell::RefCell::new([None; 3]) };
+}
+
+/// `scroll` is `tab`'s root page's scroll view.
+pub fn set_root_scroll(tab: Tab, scroll: ElementRef) {
+    ROOT_SCROLLS.with_borrow_mut(|r| r[tab.index()] = Some(scroll));
 }
 
 /// A page of a tab's navigation stack.
@@ -156,8 +185,6 @@ pub enum Route {
     Send,
     /// Choosing who to send it to.
     Devices,
-    /// Sending with a code or an invitation.
-    Code,
     /// Send: text typed or pasted, sent as a `.txt` file (FR-037).
     Text,
     /// Showing this device to others: radar, code and QR.
@@ -435,6 +462,13 @@ pub fn picked_code() -> Signal<PickedCode> {
 /// Whether the window is wide enough for the desktop layout (PRD 7.3).
 pub fn wide() -> bool {
     window().width >= if is_desktop() { px(720.0) } else { px(900.0) }
+}
+
+/// Whether History shows its list and a transfer's details side by side
+/// (a split view, ADR-023): the desktop layout with room for both, as an
+/// iPad's landscape window and a wide computer window have.
+pub fn history_split() -> bool {
+    wide() && window().width >= px(960.0)
 }
 
 /// Whether this platform uses pointer-and-keyboard conventions.

@@ -161,9 +161,16 @@ fn history_filter_is_a_toggle_group_outside_ios() {
     app.wait_for("label:Sent").unwrap();
 }
 
+/// The Mac's pages, right of its sidebar: their left edge and width.
+fn pages(app: &mut Headless) -> (f32, f32) {
+    let p = frame(app, "id:pages");
+    (p.0, p.2)
+}
+
 /// Home's header is the app's icon and name, centered, and so are
-/// "Nearby" and the radar looking for devices: on an iPhone, an Android
-/// phone and a Mac.
+/// "Nearby" and the radar looking for devices: on an iPhone and an
+/// Android phone. A Mac names the app in its sidebar (its logo and name)
+/// and Home has no header: the radar starts near the top of the page.
 #[test]
 fn home_header_and_nearby_are_centered() {
     type Setup = (&'static str, fn(&mut EngineConfig), f32);
@@ -176,13 +183,22 @@ fn home_header_and_nearby_are_centered() {
         let (mut app, _dir) = start(env);
         // The Mac's sidebar takes the left; the page is centered right of it.
         let page = if name == "Mac" {
-            let p = frame(&mut app, "id:brand");
-            (p.0, p.2)
+            pages(&mut app)
         } else {
             (0.0, width)
         };
         let middle = page.0 + page.1 / 2.0;
-        for selector in ["id:brand", "text:Nearby", "id:radar"] {
+        let centered: &[&str] = if name == "Mac" {
+            assert!(app.screen().id("id:brand").is_err(), "Mac: Home's header");
+            let brand = frame(&mut app, "id:sidebar-brand");
+            assert!(brand.0 < page.0, "Mac: the logo is in the sidebar");
+            let nearby = frame(&mut app, "text:Nearby");
+            assert!(nearby.1 < 120.0, "Mac: Nearby starts at {} pt", nearby.1);
+            &["text:Nearby", "id:radar"]
+        } else {
+            &["id:brand", "text:Nearby", "id:radar"]
+        };
+        for selector in centered.iter().copied() {
             let f = frame(&mut app, selector);
             let centre = f.0 + f.2 / 2.0;
             assert!(
@@ -194,31 +210,28 @@ fn home_header_and_nearby_are_centered() {
 }
 
 /// With less motion asked for (CI's Android emulator turns animations off),
-/// the radar keeps still circles around the Wi‑Fi mark instead of none.
+/// the radar keeps its rings and this device in the middle, still: no
+/// sweep. With motion it turns while it looks; no waves go out of the
+/// middle either way.
 #[test]
-fn the_radar_keeps_still_circles_with_less_motion() {
+fn the_radar_keeps_still_with_less_motion() {
     let (mut app, _dir) = start(|c| {
         as_android(c);
         c.environment.reduce_motion = true;
     });
     let radar = frame(&mut app, "id:radar");
-    let centre = (radar.0 + radar.2 / 2.0, radar.1 + radar.3 / 2.0);
-    let circles = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .filter(|n| {
-            let b = n.bounds;
-            let (w, h) = (b.size.width.0, b.size.height.0);
-            let c = (b.origin.x.0 + w / 2.0, b.origin.y.0 + h / 2.0);
-            (w - h).abs() < 0.5
-                && w > 44.0
-                && w < radar.2 - 0.5
-                && (c.0 - centre.0).abs() < 1.0
-                && (c.1 - centre.1).abs() < 1.0
-        })
-        .count();
-    assert!(circles >= 2, "{circles} circles inside the radar");
+    let me = frame(&mut app, "id:me");
+    assert!(
+        ((me.0 + me.2 / 2.0) - (radar.0 + radar.2 / 2.0)).abs() < 1.0,
+        "this device is not in the middle"
+    );
+    assert!(app.screen().id("id:radar-motion").is_err(), "it moves");
+
+    let (app, _dir) = start(as_android);
+    assert!(
+        app.screen().id("id:radar-motion").is_ok(),
+        "it stands still"
+    );
 }
 
 /// On Android the tabs are the system's own (Material 3's bar, which the
@@ -238,6 +251,31 @@ fn android_tabs_are_the_systems() {
     app.press_key("mod+3").unwrap();
     app.wait_for_within("id:save-to", Duration::from_secs(5))
         .unwrap();
+}
+
+/// Android's tabs are the system's bar itself, on the pages along the
+/// bottom edge as NSH's guide shows, the window's width (no wrapper: since
+/// NSH 0.8.1 a touch on its items is the bar's, #4056). Headless lays it
+/// out without height: the system sizes it on the device.
+#[test]
+fn android_tab_bar_is_the_systems_at_the_bottom() {
+    let (app, _dir) = start(as_android);
+    let bar = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.test_id.as_deref() == Some("native-tab-bar"))
+        .expect("the system's tab bar")
+        .bounds;
+    assert_eq!(
+        (bar.origin.x.0, bar.size.width.0),
+        (0.0, 360.0),
+        "not the window's width"
+    );
+    assert!(
+        (bar.origin.y.0 + bar.size.height.0 - 760.0).abs() < 1.0,
+        "not along the bottom edge: {bar:?}"
+    );
 }
 
 /// Home on a phone: "Nearby" takes its row (a word measured narrower than
@@ -294,6 +332,12 @@ fn a_picked_copy_goes_when_taken_out_of_the_selection() {
     app.press("id:pick-files").unwrap();
     app.wait_for_within("label:Remove clip.mp4", Duration::from_secs(5))
         .unwrap();
+    // A video is a tile with its picture and the play mark, as photos are
+    // tiles: pressing it plays it.
+    assert!(
+        app.screen().id("label:Play clip.mp4").is_ok(),
+        "a video tile"
+    );
     // The app moves the picker's copy into its staging folder.
     let staged = find(dir.path(), "clip.mp4").expect("the copy, somewhere");
     app.press("label:Remove clip.mp4").unwrap();
@@ -320,22 +364,33 @@ fn find(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// A Mac window too narrow for History's split view (`tests/split.rs`).
+fn as_mac_900(config: &mut EngineConfig) {
+    as_mac(config);
+    config.viewport = size(px(900.0), px(800.0));
+    config.environment.window = config.viewport;
+}
+
 /// History's and Settings' titles are centered in their headers, bold
-/// (as Home's), on an iPhone, an Android phone and a Mac.
+/// (as Home's), on an iPhone, an Android phone and a Mac (its window
+/// narrower than the width History shows side by side at).
 #[test]
 fn history_and_settings_titles_are_centered() {
     type Setup = (&'static str, fn(&mut EngineConfig), f32);
     let setups: [Setup; 3] = [
         ("iPhone", |_| {}, 390.0),
         ("Android", as_android, 360.0),
-        ("Mac", as_mac, 1100.0),
+        ("Mac", as_mac_900, 900.0),
     ];
     for (name, env, width) in setups {
         let (mut app, _dir) = start(env);
-        // The page's middle: where Home's brand is centered (right of the
-        // Mac's sidebar).
-        let brand = frame(&mut app, "id:brand");
-        let page_middle = brand.0 + brand.2 / 2.0;
+        // The page's middle, right of the Mac's sidebar.
+        let page_middle = if name == "Mac" {
+            let (x, w) = pages(&mut app);
+            x + w / 2.0
+        } else {
+            width / 2.0
+        };
         for (key, title) in [("mod+2", "History"), ("mod+3", "Settings")] {
             app.press_key(key).unwrap();
             app.wait_for_within("id:header-title", Duration::from_secs(5))

@@ -66,19 +66,9 @@ pub fn page() -> impl IntoElement {
                 .child(search(query))
                 .child(dynamic(move || match apps.get() {
                     // Rows in the shape of the list to come, while it
-                    // is read.
-                    Apps::Loading => view()
-                        .gap(px(space::M))
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(space::S))
-                                .child(ui::spinner(16.0))
-                                .child(muted("Finding your apps…")),
-                        )
-                        .child(ui::skeleton_rows(6))
-                        .into_element(),
+                    // is read: no words over them (a screen reader hears
+                    // that it loads).
+                    Apps::Loading => loading().into_element(),
                     Apps::Failed(why) => ui::empty(
                         ui::Art::Apps,
                         crate::errors::plain(&why, "Your apps could not be listed. Try again."),
@@ -126,6 +116,39 @@ fn load(apps: Signal<Apps>) {
     }
     #[cfg(target_arch = "wasm32")]
     apps.set(Apps::Failed("Sending apps works on Android.".into()));
+}
+
+/// While the apps are read: "Your apps" as it will show, its count to
+/// come, and app rows (icon, name, version line, tick) in the list's own
+/// group, edge to edge on phones.
+fn loading() -> impl IntoElement {
+    ui::skeleton_of(
+        "Loading apps",
+        view()
+            .test_id("apps-loading")
+            .gap(px(space::S))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(ui::section("Your apps").flex_1())
+                    .child(ui::bone(Some(48.0), 10.0, 5.0)),
+            )
+            .child(ui::bleed(ui::flat_group()).children(ui::skeleton_rows(
+                ui::RowShape {
+                    picture: 44.0,
+                    picture_radius: 44.0 * 0.24,
+                    min_h: ui::hit() + 16.0,
+                    inset: space::L,
+                    title: ui::size::BODY,
+                    detail: ui::size::CAPTION,
+                    tick: true,
+                },
+                8,
+                Some(72.0),
+            ))),
+    )
 }
 
 /// APK files already on the phone, from the system's files.
@@ -291,7 +314,7 @@ fn add_bar(apps: Signal<Apps>, chosen: Signal<Vec<String>>) -> impl IntoElement 
         .absolute()
         .left_0()
         .right_0()
-        .bottom(move || -> Length { px(ui::above_tab_bar()).into() })
+        .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
         .px(px(space::L))
         .pb(px(space::L))
         .items_center()

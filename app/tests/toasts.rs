@@ -38,7 +38,8 @@ fn start(env: impl FnOnce(&mut EngineConfig)) -> (Headless, tempfile::TempDir) {
 fn a_toast_shows_then_times_out() {
     let (mut app, _dir) = start(|c| c.clock = Clock::manual(SystemTime::now()));
     app.press("id:receive").unwrap();
-    app.wait_for_within("id:copy-invitation", Duration::from_secs(10))
+    // Copy is there at once, pressable once the invitation is.
+    app.wait_for_within("label:QR code invitation", Duration::from_secs(10))
         .unwrap();
     app.press("id:copy-invitation").unwrap();
     app.wait_for("text:Invitation copied.").unwrap();
@@ -59,7 +60,8 @@ fn escape_dismisses_a_toast_before_going_back() {
         c.environment.platform = Some("macos");
     });
     app.press("id:receive").unwrap();
-    app.wait_for_within("id:copy-invitation", Duration::from_secs(10))
+    // Copy is there at once, pressable once the invitation is.
+    app.wait_for_within("label:QR code invitation", Duration::from_secs(10))
         .unwrap();
     app.press("id:copy-invitation").unwrap();
     app.wait_for("text:Invitation copied.").unwrap();

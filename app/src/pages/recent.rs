@@ -124,7 +124,7 @@ pub fn section() -> impl IntoElement {
             let st = state().get();
             // Rows in the shape of what is coming, while it is read.
             if !st.loaded {
-                return ui::skeleton_rows(3).into_element();
+                return loading().into_element();
             }
             if st.items.is_empty() {
                 return muted("Nothing new in Downloads, Pictures or Movies.").into_element();
@@ -132,6 +132,29 @@ pub fn section() -> impl IntoElement {
             rows(st.items).into_element()
         }))
         .into_element()
+}
+
+/// While the newest files are read: rows as they will be (picture, name,
+/// size and when, tick) in the section's group.
+fn loading() -> impl IntoElement {
+    ui::skeleton_of(
+        "Loading recent files",
+        ui::group()
+            .test_id("recent-loading")
+            .children(ui::skeleton_rows(
+                ui::RowShape {
+                    picture: 40.0,
+                    picture_radius: ui::radius::md(),
+                    min_h: ui::hit() + 12.0,
+                    inset: space::L,
+                    title: ui::size::BODY,
+                    detail: ui::size::SMALL,
+                    tick: true,
+                },
+                3,
+                None,
+            )),
+    )
 }
 
 /// One row a file, its picture or kind, name, size and when.

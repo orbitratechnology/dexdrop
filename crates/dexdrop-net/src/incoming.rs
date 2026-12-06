@@ -78,6 +78,27 @@ async fn run(ctx: Arc<Ctx>, link: tls::BoxLink, via: Via) -> Result<(), SessionE
     serve(ctx, stream, peer, via).await
 }
 
+/// Whether a connection from `peer` came over the network this device
+/// hosts: a Wi-Fi Direct group's address range; for a Wi-Fi Aware data
+/// path, whose addresses are link-local as every interface's are, the
+/// interface it came in on (its scope), not `fe80::/10`, which a device on
+/// the Wi-Fi network in common has too.
+fn over_hosted_link(ctx: &Ctx, peer: std::net::SocketAddr) -> bool {
+    let hosted = crate::engine::lock(&ctx.hosted);
+    let Some(h) = hosted.as_ref() else {
+        return false;
+    };
+    match peer {
+        std::net::SocketAddr::V6(v6)
+            if h.band == dexdrop_core::invitation::Band::Aware
+                && v6.ip().is_unicast_link_local() =>
+        {
+            crate::discovery::link_interface_index(v6.scope_id())
+        }
+        _ => h.contains(peer.ip()),
+    }
+}
+
 /// The session after the handshake, the same for every way in: the
 /// sender's Hello and proof, its offer, the user's answer, the files.
 async fn serve<S>(
@@ -92,13 +113,7 @@ where
     let route = match &via {
         // A device that joined the network this one hosts came over the
         // direct link.
-        Via::Nearby(peer)
-            if crate::engine::lock(&ctx.hosted)
-                .as_ref()
-                .is_some_and(|h| h.contains(peer.ip())) =>
-        {
-            Route::PeerToPeer
-        }
+        Via::Nearby(peer) if over_hosted_link(&ctx, *peer) => Route::PeerToPeer,
         Via::Nearby(peer) => crate::link::local_route(*peer),
         Via::Internet(conn) | Via::Web(conn) => crate::remote::route(conn),
     };
@@ -119,7 +134,7 @@ where
         return Ok(());
     }
     let mut ours = ours;
-    let mut via_invitation = false;
+    let mut invited = Invited::No;
     // A code attempt in progress: the code and the SPAKE2 key.
     let mut attempt: Option<(String, [u8; 32])> = None;
     // A browser or device that opened the invitation of a transfer waiting
@@ -145,25 +160,34 @@ where
     }
     match &hello.pairing {
         None => {}
-        Some(Pairing::Token(_)) => {
-            let redeemed =
-                lock(&ctx.invitations).redeem(hello.pairing.as_ref().expect("some"), unix_now());
-            if redeemed.is_err() {
+        Some(Pairing::Token(token)) => {
+            // Bound to the device that first presented it, which may present
+            // it again (a retry after the connection dropped) until the user
+            // answers; another device is refused.
+            let redeemed = lock(&ctx.invitations).redeem(
+                hello.pairing.as_ref().expect("some"),
+                peer.peer_id,
+                unix_now(),
+            );
+            let Ok(first) = redeemed else {
                 wire::send(
                     &mut stream,
                     &Message::Reject(RejectReason::InvitationInvalid),
                 )
                 .await?;
                 return Ok(());
+            };
+            invited = Invited::Token(*token);
+            if first {
+                let _ = ctx.internal.send(Internal::PairingUsed {
+                    code: false,
+                    by: clean_name(&hello.device_name),
+                });
             }
-            via_invitation = true;
-            let _ = ctx.internal.send(Internal::PairingUsed {
-                code: false,
-                by: clean_name(&hello.device_name),
-            });
         }
         Some(Pairing::Pake(their_msg)) => {
-            let Some(code) = lock(&ctx.invitations).begin_code_attempt(unix_now()) else {
+            let Some(code) = lock(&ctx.invitations).begin_code_attempt(peer.peer_id, unix_now())
+            else {
                 wire::send(
                     &mut stream,
                     &Message::Reject(RejectReason::InvitationInvalid),
@@ -173,7 +197,7 @@ where
             };
             let (exchange, our_msg) = pairing::start(&code);
             let Some(key) = exchange.finish(their_msg) else {
-                lock(&ctx.invitations).end_code_attempt(&code, false);
+                lock(&ctx.invitations).end_code_attempt(&code, peer.peer_id, false);
                 wire::send(
                     &mut stream,
                     &Message::Reject(RejectReason::InvitationInvalid),
@@ -206,7 +230,7 @@ where
             wire::read_msg_within(&mut stream, HANDSHAKE).await,
             Ok(Message::PairingConfirm(theirs)) if pairing::matches(&theirs, &expected)
         );
-        lock(&ctx.invitations).end_code_attempt(&code, proven);
+        lock(&ctx.invitations).end_code_attempt(&code, peer.peer_id, proven);
         if !proven {
             let _ = wire::send(
                 &mut stream,
@@ -215,7 +239,7 @@ where
             .await;
             return Ok(());
         }
-        via_invitation = true;
+        invited = Invited::Code;
         let _ = ctx.internal.send(Internal::PairingUsed {
             code: true,
             by: clean_name(&hello.device_name),
@@ -226,25 +250,65 @@ where
         Via::Internet(conn) => Some(conn.clone()),
         _ => None,
     };
-    receive(ctx, stream, peer, hello, route, via_invitation, internet).await
+    // An offer, or a clipboard item from a device (ADR-024), never one that
+    // came through an invitation or a browser: the engine checks the
+    // device is trusted.
+    let first = wire::read_msg_within(&mut stream, Duration::from_secs(30)).await?;
+    if let Message::Clip(header) = first {
+        if invited != Invited::No || matches!(via, Via::Web(_)) {
+            return Err(SessionError::Protocol(
+                "a clipboard item through an invitation".into(),
+            ));
+        }
+        return crate::clip::serve(ctx, stream, peer, hello, header).await;
+    }
+    receive(
+        ctx,
+        stream,
+        peer,
+        hello,
+        route,
+        invited,
+        internet,
+        Some(first),
+    )
+    .await
+}
+
+/// Whether an offer came through one of this device's invitations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Invited {
+    No,
+    /// A token from a QR code, a link or a handover, spent once the user
+    /// answers.
+    Token([u8; 16]),
+    /// A code, proven and used up.
+    Code,
 }
 
 /// Receives from a device that sent `hello` (its offer, the user's answer,
 /// the files), whichever side dialed: a device that dialed a sender's
-/// invitation ([`take`]) receives the same way.
+/// invitation ([`take`]) receives the same way. `first` is the message
+/// already read when the connection was told from a clipboard's.
+#[allow(clippy::too_many_arguments)]
 async fn receive<S>(
     ctx: Arc<Ctx>,
     mut stream: S,
     peer: tls::PeerSession,
     hello: Hello,
     route: Route,
-    via_invitation: bool,
+    invited: Invited,
     internet: Option<iroh::endpoint::Connection>,
+    first: Option<Message>,
 ) -> Result<(), SessionError>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let offer = match session::read_offer(&mut stream).await? {
+    let read = match first {
+        Some(first) => session::read_offer_from(&mut stream, first).await?,
+        None => session::read_offer(&mut stream).await?,
+    };
+    let offer = match read {
         Ok(offer) => offer,
         Err(reason) => {
             wire::send(&mut stream, &Message::Reject(reason)).await?;
@@ -258,7 +322,7 @@ where
         peer_name: clean_name(&hello.device_name),
         peer_platform: hello.platform.clone(),
         sas: peer.sas.clone(),
-        via_invitation,
+        via_invitation: invited != Invited::No,
         offer: offer.clone(),
         decide,
         route,
@@ -290,6 +354,11 @@ where
     // The user may have answered at the very moment the sender left or the
     // wait ran out: an acceptance must still end the transfer it started.
     let decided = decided.or_else(|| decision.try_recv().ok());
+    // An answer spends the invitation that brought the offer: a resume
+    // carries none, and a declined sender may not ask again with it.
+    if let (Some(_), Invited::Token(token)) = (&decided, invited) {
+        lock(&ctx.invitations).spend(&token);
+    }
     match decided {
         None => {
             let _ = ctx.internal.send(Internal::RequestGone(id));
@@ -369,8 +438,9 @@ pub(crate) async fn take(ctx: Arc<Ctx>, text: String) -> Result<(), String> {
         connected.session,
         connected.hello,
         route,
-        false,
+        Invited::No,
         internet.clone(),
+        None,
     )
     .await;
     if let Some(conn) = internet {

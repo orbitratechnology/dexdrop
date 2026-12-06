@@ -52,6 +52,14 @@ fn shortcuts() {
             }
         });
     }
+    // Paste files or an image to send them (ADR-022): anywhere in the
+    // window, not while a text field has the focus (NSH keeps the key for
+    // it) or a sheet is up.
+    on_key("mod+v", |_| {
+        if sheet().with_untracked(|s| *s == Sheet::None) {
+            crate::paste::paste();
+        }
+    });
 }
 
 /// Opens Send and the system's file dialog (PRD 7.3: Cmd/Ctrl+O).
@@ -158,15 +166,24 @@ pub(crate) fn application_menu() {
     set_application_menu(menus);
 }
 
-/// Quitting while files move (Cmd+Q, Ctrl+Q, the menu's Quit): ask first,
-/// as docs/nsh-desktop has an app with a running upload do; with nothing
-/// moving it quits at once. However the app stops, the engine is told to
-/// shut down (a direct link it hosts ends, peers and relays hear goodbye).
+/// Quitting while files move (Cmd+Q, Ctrl+Q, the menu's Quit, and a
+/// logout, restart or shutdown of the computer: ADR-022): ask first, as
+/// docs/nsh-desktop has an app with a running upload do; with nothing
+/// moving it quits at once. Cancel cancels the request, a logout or
+/// shutdown included (unanswered, the system's gives up after 110 s).
+/// However the app stops, the engine is told to shut down (a direct link
+/// it hosts ends, peers and relays hear goodbye).
 pub(crate) fn quit_guard() {
-    use nsh_core::element::desktop::{on_app_quit, on_quit_request, quit};
+    use nsh_core::{
+        desktop::QuitRequestOptions,
+        element::desktop::{
+            cancel_quit_request, on_app_quit, on_quit_request, quit, set_quit_request_options,
+        },
+    };
     if !crate::state::desktop_platform() {
         return;
     }
+    set_quit_request_options(QuitRequestOptions::default().system(true));
     on_quit_request(|| {
         let moving = engine::transfers().with_untracked(|engine::Transfers(t)| {
             t.iter().filter(|t| !t.state.is_finished()).count()
@@ -180,12 +197,29 @@ pub(crate) fn quit_guard() {
         } else {
             format!("{moving} transfers are still running.")
         };
-        ui::confirm(
-            "Quit DexDrop?",
-            format!("{what} Quitting stops it; it can be sent again later."),
-            "Quit",
-            quit,
-        );
+        // The window may be closed (DexDrop in the menu bar): it comes
+        // forward, and the alert is its own.
+        crate::tray::show();
+        ui::in_window(move || {
+            let answer = nsh_base::alert_dialog()
+                .title("Quit DexDrop?")
+                .description(format!(
+                    "{what} Quitting stops it; it can be sent again later."
+                ))
+                .cancel("cancel", "Cancel")
+                .destructive("quit", "Quit")
+                .show();
+            spawn(async move {
+                if answer
+                    .await
+                    .is_ok_and(|a| a.action.as_deref() == Some("quit"))
+                {
+                    quit();
+                } else {
+                    cancel_quit_request();
+                }
+            });
+        });
     });
     on_app_quit(|| {
         bridge::send(Command::Shutdown);
@@ -199,9 +233,16 @@ pub(crate) fn quit_guard() {
 /// "Closing a window destroys only that window and disposes its signals
 /// and effects"), and the menu-bar extra keeps the app running.
 pub fn shell() -> impl IntoElement {
+    // What the app starts for the window (alerts, tasks) belongs to it.
+    ui::set_window_scope();
     shortcuts();
     // Android: a phone held to this one can send to it (docs/NFC.md).
     pages::tap::keep_sharing();
+    // A device held close is sent to (ADR-019).
+    pages::close::watch();
+    // Bluetooth and Wi-Fi asked for when off (ADR-021): the window's, as
+    // its alert is the window's (shown again when it opens again).
+    crate::radios::watch();
     let dragging = crate::state::dragging;
     // Files dropped anywhere in the window go to Send: one target around
     // everything, so whatever is under the pointer leads to it (Windows
@@ -231,9 +272,11 @@ pub fn shell() -> impl IntoElement {
         ))
         .child(pages::transfer::request_overlay())
         .child(pages::tap::overlay())
+        .child(pages::send::code_overlay())
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
         .child(toast_stack())
+        .child(pages::close::banner())
         .child(when(nothing_over_the_page, escape_goes_back))
 }
 
@@ -261,7 +304,10 @@ fn drop_hint() -> impl IntoElement {
 fn nothing_over_the_page() -> bool {
     engine::requests().with(|engine::Requests(requests)| requests.is_empty())
         && sheet().with(|s| *s == Sheet::None)
+        && !pages::send::code_showing()
+        && !pages::receive::take_sheet().get().0
         && crate::state::toasts_showing().get().0 == 0
+        && !pages::close::showing()
 }
 
 /// Escape and ← go back, → goes forward again, while nothing is over the
@@ -379,18 +425,78 @@ fn tab_stacks() -> impl IntoElement {
     }))
 }
 
+/// One tab's pages. History on a wide window: its list and a transfer's
+/// details side by side, NSH's split view (a `UISplitViewController` on
+/// iPadOS, resizable columns elsewhere; ADR-023).
+fn tab_stack(t: Tab) -> AnyElement {
+    if t == Tab::History {
+        return when(crate::state::history_split, history_split)
+            .otherwise(move || tab_pages(t))
+            .into_element();
+    }
+    tab_pages(t).into_element()
+}
+
+/// History's list beside the details of the transfer chosen in it (or a
+/// line saying to choose one).
+fn history_split() -> impl IntoElement {
+    let shown = move || crate::state::past_shown().with(|s| s.0.clone());
+    nsh_base::split_view()
+        .flex_1()
+        .test_id("history-split")
+        .sidebar(tab_pages(Tab::History))
+        .detail(nav_stack().flex_1().child(each(
+            move || vec![shown()],
+            |id: &Option<String>| format!("{id:?}"),
+            move |id, _| {
+                let fixed: pages::Title = std::rc::Rc::new(|| "Details".into());
+                let content = match id.get_untracked() {
+                    Some(id) => pages::history::past_page(id).into_element(),
+                    None => view()
+                        .test_id("history-choose")
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .p(px(space::XL))
+                        .child(ui::empty(
+                            ui::Art::History,
+                            "Choose a transfer to see its details.",
+                        ))
+                        .into_element(),
+                };
+                page(fixed, true, false, content)
+            },
+        )))
+}
+
 /// One tab's native navigation stack.
-fn tab_stack(t: Tab) -> impl IntoElement {
+fn tab_pages(t: Tab) -> impl IntoElement {
     nav_stack().flex_1().child(each(
         move || stack(t),
         |route: &Route| format!("{route:?}"),
         move |route, index| {
             let route = route.get_untracked();
             let root = route == Route::Root;
-            let (title, content) = pages::page(t, route);
-            page(title, root, t == Tab::Share && root, content)
+            let (title, content) = pages::page(t, route.clone());
+            let screen = page(title, root, t == Tab::Share && root, content);
+            // iOS: the page's actions as UIKit's own bar buttons (ADR-023).
+            let screen = if nsh_core::element::os() == nsh_core::platform::Os::Ios {
+                screen.header_right_items(move || pages::header_items(t, &route))
+            } else {
+                screen
+            };
+            let screen = screen
                 // The user went back natively (swipe, back button).
-                .on_dismiss(move || truncate(t, index.get_untracked()))
+                .on_dismiss(move || truncate(t, index.get_untracked()));
+            // A page pushed on a phone has the whole height: the system's
+            // tab bar leaves with the push and comes back with the pop
+            // (UIKit's `hidesBottomBarWhenPushed`, NSH's on Android; the
+            // tab roots keep it). Desktops keep their own bar.
+            if root || !ui::mobile() {
+                screen
+            } else {
+                screen.hides_bottom_bar_when_pushed(true)
+            }
         },
     ))
 }
@@ -465,6 +571,20 @@ fn centered_title(title: pages::Title, home: bool) -> impl IntoElement {
 /// The header desktops and the web draw: a back button and the title (a
 /// tab's root: its title centered and bold, Home's the app's icon and name).
 fn desktop_header(title: pages::Title, root: bool, home: bool) -> AnyElement {
+    // A wide window names the app in its sidebar: Home has no header, so
+    // the radar and the devices have the height.
+    if home && !ui::mobile() {
+        return when(wide, || view().h(px(space::M)))
+            .otherwise(move || {
+                view()
+                    .bg(move || theme().background)
+                    .px(px(space::XL))
+                    .pt(px(space::XL))
+                    .pb(px(space::S))
+                    .child(centered_title(title.clone(), true))
+            })
+            .into_element();
+    }
     if root && !ui::mobile() {
         return view()
             .bg(move || theme().background)
@@ -611,7 +731,9 @@ fn drawn_tab_bar() -> impl IntoElement {
 /// 26), Material 3's navigation bar on Android, painted there in the app's
 /// background (NSH sets only its tint, and Material's surface color took the
 /// wallpaper's; `dexdrop_net::system_bars`), again when light and dark
-/// change.
+/// change. It sits on the pages as NSH's guide shows: since NSH 0.8.1 a
+/// touch on its items is the bar's on Android too (#4056; 0.8.0 gave it to
+/// the page under it, and DexDrop wrapped the bar in a view of its own).
 fn native_tab_bar() -> impl IntoElement {
     #[cfg(not(target_arch = "wasm32"))]
     if os() == nsh_core::platform::Os::Android {
@@ -640,6 +762,7 @@ fn native_tab_bar() -> impl IntoElement {
                 set_tab(*t);
             }
         })
+        .test_id("native-tab-bar")
         .absolute()
         .left_0()
         .right_0()
@@ -665,6 +788,7 @@ fn tab_icon(t: Tab) -> &'static str {
 fn desktop() -> impl IntoElement {
     view().flex_1().flex_row().child(sidebar()).child(
         view()
+            .test_id("pages")
             .flex_1()
             // The window's own title bar over the pages (Windows' and
             // GTK's controls sit at its right).
@@ -675,6 +799,7 @@ fn desktop() -> impl IntoElement {
 
 fn sidebar() -> impl IntoElement {
     view()
+        .test_id("sidebar")
         .w(px(220.0))
         .bg(move || theme().sidebar)
         // The window's own title bar runs over the sidebar too (macOS's
@@ -701,7 +826,9 @@ fn sidebar_content() -> impl IntoElement {
                 .gap(px(space::S))
                 .px(px(space::S))
                 .pb(px(space::L))
-                .child(ui::glyph(Icon::Paperplane, 30.0))
+                .role(AccessibilityRole::Header)
+                .label("DexDrop")
+                .child(image(asset!("brand/icon.png")).size(px(30.0)))
                 .child(
                     text("DexDrop")
                         .text_size(px(ui::size::SECTION))
@@ -1015,7 +1142,7 @@ pub(crate) fn toast_stack() -> impl IntoElement {
     };
     let edge = move || {
         if phone {
-            px(ui::above_tab_bar().max(nsh_core::element::safe_area().bottom.0) + space::S)
+            px(ui::floating_bottom() + space::S)
         } else {
             px(space::XL)
         }

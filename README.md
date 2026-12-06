@@ -6,7 +6,7 @@ are verified with BLAKE3, and resume where they left off if the connection
 drops.
 
 Built as a Rust-only [Native Shell (NSH)](https://nsh.dev) app (pinned to NSH
-`v0.8.0`) on top of a UI-independent Rust transfer engine.
+`v0.8.1`) on top of a UI-independent Rust transfer engine.
 
 ## Platforms
 
@@ -49,6 +49,10 @@ the transport decision.
   devices") and invitation links work from any network, on a direct path
   when hole punching succeeds and through a relay otherwise; the app always
   says which. Local transfers stay on the local network.
+- Universal Clipboard (opt-in): copy on one trusted device, paste on
+  another. Computers send their copies by themselves, Android while
+  DexDrop is open, iPhones with one tap; over the network in common,
+  Bluetooth for short text, or the internet; nothing kept.
 - On-device settings, trusted devices, history and anonymized diagnostics.
 
 On loopback the full pipeline (TLS + hashing + disk) runs at roughly
@@ -66,7 +70,8 @@ carries. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#measured-performance).
 | Choose device | `↑` `↓` move, `Return` send to it, `A` send to all nearby |
 | A request | `Return` accept, `Esc` decline |
 | A transfer | `Space` pause or resume, `O` open what came in |
-| Anywhere | `⌘/Ctrl+1` `2` `3` Share, History, Settings; `Esc` or `←` back, `→` forward again (also `⌘[` / `⌘]` on a Mac, `Alt+←` / `Alt+→` on Windows and Linux); a focused text field keeps its own arrows |
+| Any app (computers) | `⌥⇧⌘D` (Ctrl+Alt+Shift+D on Windows and Linux) opens DexDrop at Send; change it or turn it off in Settings › This computer |
+| Anywhere | `⌘/Ctrl+V` paste copied files or a screenshot to send them; `⌘/Ctrl+1` `2` `3` Share, History, Settings; `Esc` or `←` back, `→` forward again (also `⌘[` / `⌘]` on a Mac, `Alt+←` / `Alt+→` on Windows and Linux); a focused text field keeps its own arrows |
 
 Hold (or right-click) a past transfer to remove it from History, or a
 device under *Your devices* to forget it; both ask first.
@@ -85,17 +90,17 @@ docs/                   architecture, protocol and status
 
 ## Building
 
-Requirements: Rust (stable, 1.97+, which NSH 0.8.x needs) and, for the app, NSH `v0.8.0`:
+Requirements: Rust (stable, 1.97+, which NSH 0.8.x needs) and, for the app, NSH `v0.8.1`:
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.8.0 sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.8.1 sh
 ```
 
 On Windows: Git, Rust from https://rustup.rs (it offers Visual Studio's C++
 build tools, which Rust needs there), then NSH in PowerShell:
 
 ```powershell
-$env:NSH_VERSION = "v0.8.0"; irm https://nsh.dev/install.ps1 | iex
+$env:NSH_VERSION = "v0.8.1"; irm https://nsh.dev/install.ps1 | iex
 ```
 
 Linux additionally needs GTK 4.14+ and clang to build and test; packaging

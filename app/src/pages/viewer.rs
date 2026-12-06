@@ -1,6 +1,7 @@
-//! Playing a video, or showing a photo, in the app: what was sent,
-//! received or picked, with the platform's own playback controls
-//! (AVPlayer, MediaPlayer, GStreamer, Media Foundation), its length,
+//! Playing a video or a song, or showing a photo, in the app: what was
+//! sent, received or picked, with the platform's own playback controls
+//! for videos (AVPlayer, MediaPlayer, GStreamer, Media Foundation), NSH's
+//! audio player for songs (play, pause, a position to drag), its length,
 //! size and resolution, and the ways to take it elsewhere.
 
 use std::path::{Path, PathBuf};
@@ -36,6 +37,7 @@ pub fn page(path: PathBuf) -> impl IntoElement {
     let name = title(&path).to_string();
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let is_video = files::is_video(&name);
+    let is_audio = files::is_audio(&name);
     let loaded = signal(None::<Loaded>);
     let failed = signal(None::<String>);
     let stage = if is_video && !can_play_videos() {
@@ -46,6 +48,8 @@ pub fn page(path: PathBuf) -> impl IntoElement {
         view().into_element()
     } else if is_video {
         player(&path, loaded, failed).into_element()
+    } else if is_audio {
+        song(&path, loaded, failed).into_element()
     } else {
         image(path.to_string_lossy().into_owned())
             .size_full()
@@ -73,7 +77,7 @@ pub fn page(path: PathBuf) -> impl IntoElement {
         // The tab bar floats over the bottom of the page (phones, narrow
         // windows).
         .pb(move || -> Length {
-            px(ui::above_tab_bar() + if ui::mobile() { 8.0 } else { space::XL }).into()
+            px(ui::page_bottom(false) + if ui::mobile() { 8.0 } else { space::XL }).into()
         })
         .gap(px(space::L))
         .child(
@@ -162,6 +166,177 @@ fn player(path: &Path, loaded: Signal<Option<Loaded>>, failed: Signal<Option<Str
         .on_error(move |message: &str| failed.set(Some(message.to_owned())))
 }
 
+/// Where a song is: playing, how far, how long.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Playback {
+    playing: bool,
+    ended: bool,
+    position: f64,
+    duration: f64,
+}
+
+/// A song or a recording: its kind large on the media backdrop, play and
+/// pause, and its position to drag (ADR-023). NSH's audio player streams
+/// it from the file; it pauses while its tab is away and closes with the
+/// page.
+fn song(
+    path: &Path,
+    loaded: Signal<Option<Loaded>>,
+    failed: Signal<Option<String>>,
+) -> impl IntoElement {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use nsh_core::audio::{AudioEvent, PlayerSettings};
+
+    let player = Rc::new(RefCell::new(audio_player(
+        &files::file_url(path),
+        PlayerSettings::default(),
+    )));
+    let state = signal(Playback::default());
+    // While the thumb is dragged, the player's progress does not move it.
+    let dragging = signal(None::<f64>);
+    {
+        let player = player.clone();
+        spawn(async move {
+            loop {
+                let next = std::future::poll_fn(|cx| player.borrow_mut().poll_next(cx)).await;
+                let Some(event) = next else { break };
+                match event {
+                    AudioEvent::Load { duration } => {
+                        let seconds = duration.map_or(0.0, |d| d.as_secs_f64());
+                        state.update(|s| s.duration = seconds);
+                        loaded.set(Some(Loaded {
+                            seconds: seconds as f32,
+                            width: 0,
+                            height: 0,
+                        }));
+                    }
+                    AudioEvent::Playing => state.update(|s| {
+                        s.playing = true;
+                        s.ended = false;
+                    }),
+                    AudioEvent::Paused => state.update(|s| s.playing = false),
+                    AudioEvent::Progress { position, duration } => state.update(|s| {
+                        s.position = position.as_secs_f64();
+                        if let Some(d) = duration {
+                            s.duration = d.as_secs_f64();
+                        }
+                    }),
+                    AudioEvent::Ended => state.update(|s| {
+                        s.playing = false;
+                        s.ended = true;
+                        s.position = s.duration;
+                    }),
+                    AudioEvent::Failed { message, .. } => {
+                        state.update(|s| s.playing = false);
+                        failed.set(Some(message));
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+    {
+        // Tabs stay mounted while another shows: it pauses while its tab is
+        // away.
+        let player = player.clone();
+        let mine = crate::state::tab_untracked();
+        effect(move || {
+            if crate::state::tab() != mine && state.with_untracked(|s| s.playing) {
+                player.borrow().pause();
+            }
+        });
+    }
+    {
+        let player = player.clone();
+        cleanup(move || player.borrow().close());
+    }
+    let toggle = {
+        let player = player.clone();
+        move || {
+            let s = state.get_untracked();
+            let player = player.borrow();
+            if s.playing {
+                player.pause();
+            } else {
+                if s.ended {
+                    player.seek(Duration::ZERO);
+                }
+                player.play();
+            }
+        }
+    };
+    let seek = {
+        let player = player.clone();
+        move |to: f64| {
+            dragging.set(None);
+            state.update(|s| {
+                s.position = to;
+                s.ended = false;
+            });
+            player.borrow().seek(Duration::from_secs_f64(to.max(0.0)));
+        }
+    };
+    let shown = move || dragging.get().unwrap_or_else(|| state.get().position);
+    view()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap(px(space::XL))
+        .p(px(space::XL))
+        .child(
+            view()
+                .size(px(132.0))
+                .rounded(px(ui::radius::xl()))
+                .items_center()
+                .justify_center()
+                .bg(ui::media_chip)
+                .child(ui::icon(Icon::Music, 64.0, ui::on_media)),
+        )
+        .child(
+            view()
+                .w_full()
+                .max_w(px(420.0))
+                .gap(px(space::XS))
+                .child(view().test_id("audio-seek").child(ui::seek_bar(
+                    "Position",
+                    shown,
+                    move || state.get().duration,
+                    move |to| dragging.set(Some(to)),
+                    seek,
+                )))
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_between()
+                        .child(
+                            text(move || length(shown() as f32))
+                                .test_id("audio-position")
+                                .text_size(px(ui::size::CAPTION))
+                                .text_color(ui::on_media_muted),
+                        )
+                        .child(
+                            text(move || length(state.get().duration as f32))
+                                .text_size(px(ui::size::CAPTION))
+                                .text_color(ui::on_media_muted),
+                        ),
+                ),
+        )
+        // Play and Pause take each other's place.
+        .child(dynamic(move || {
+            let playing = state.with(|s| s.playing);
+            let toggle = toggle.clone();
+            ui::round_btn(
+                if playing { Icon::Pause } else { Icon::Play },
+                if playing { "Pause" } else { "Play" },
+                Variant::Primary,
+                64.0,
+            )
+            .test_id("audio-play")
+            .on_press(toggle)
+        }))
+}
+
 /// When the platform cannot play it: say so, and offer another app.
 fn cannot_play(failed: Signal<Option<String>>) -> impl IntoElement {
     view()
@@ -174,7 +349,7 @@ fn cannot_play(failed: Signal<Option<String>>) -> impl IntoElement {
         .bg(move || ui::media_backdrop().opacity(0.9))
         .child(ui::icon(Icon::Video, 44.0, ui::on_media))
         .child(
-            text("This video can't be played in DexDrop.")
+            text("This can't be played in DexDrop.")
                 .text_color(ui::on_media)
                 .font_weight(FontWeight::SEMIBOLD),
         )

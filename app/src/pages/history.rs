@@ -117,21 +117,12 @@ pub fn page() -> impl IntoElement {
                                 .items_center()
                                 .justify_between()
                                 .child(ui::section("Earlier").flex_1())
-                                .child(
+                                // iOS has it in the navigation bar's More.
+                                .children((os() != nsh_core::platform::Os::Ios).then(|| {
                                     ui::icon_btn(Icon::Trash, "Clear", Variant::Plain)
                                         .test_id("clear-history")
-                                        .on_press(|| {
-                                            ui::confirm(
-                                                "Clear History?",
-                                                "Every past transfer leaves the list. The files stay where they are.",
-                                                "Clear",
-                                                || {
-                                                    bridge::send(Command::ClearHistory);
-                                                    bridge::send(Command::ClearFinished);
-                                                },
-                                            )
-                                        }),
-                                ),
+                                        .on_press(ask_clear)
+                                })),
                         )
                         .child(
                             ui::bleed(ui::group()).test_id("history-list").child(
@@ -231,6 +222,55 @@ fn session_row(t: impl Fn() -> Option<TransferSnapshot> + Copy + 'static) -> imp
         }))
 }
 
+/// iOS: History's actions in the navigation bar, UIKit's own (ADR-023):
+/// More with Clear History, while there is something to clear (the
+/// page's own Clear button is for the other platforms).
+pub fn header_items() -> Vec<nsh_core::element::header::HeaderItem> {
+    use nsh_core::element::{desktop::MenuItem, header::HeaderItem};
+    if crate::state::history().with(|h| h.0.is_empty()) {
+        return Vec::new();
+    }
+    vec![
+        HeaderItem::symbol("ellipsis.circle")
+            .label("More")
+            .key("history-more")
+            .menu([MenuItem::new("Clear History")
+                .destructive(true)
+                .on_select(ask_clear)]),
+    ]
+}
+
+/// Asks, then clears the history (the files stay).
+fn ask_clear() {
+    ui::confirm(
+        "Clear History?",
+        "Every past transfer leaves the list. The files stay where they are.",
+        "Clear",
+        || {
+            bridge::send(Command::ClearHistory);
+            bridge::send(Command::ClearFinished);
+        },
+    )
+}
+
+/// iOS: a past transfer's actions in the navigation bar: More with Remove
+/// from History.
+pub fn past_header_items(id: String) -> Vec<nsh_core::element::header::HeaderItem> {
+    use nsh_core::element::{desktop::MenuItem, header::HeaderItem};
+    let entry = crate::state::history().with(|h| h.0.iter().find(|e| e.transfer_id == id).cloned());
+    if entry.is_none() {
+        return Vec::new();
+    }
+    vec![
+        HeaderItem::symbol("ellipsis.circle")
+            .label("More")
+            .key("past-more")
+            .menu([MenuItem::new("Remove from History")
+                .destructive(true)
+                .on_select(move || ask_remove(entry.clone()))]),
+    ]
+}
+
 /// A past transfer: a tap shows its details. Reads `entry` in every
 /// binding, so a recycled list cell shows its new row.
 /// Asks, then removes a past transfer from the history (its files stay).
@@ -268,6 +308,16 @@ pub fn row(entry: impl Fn() -> Option<HistoryEntry> + Copy + 'static) -> impl In
     // Its context menu (a right click, a held finger, Shift+F10 or the
     // Menu key) offers Remove.
     let remove = ui::Action::new("Remove from History", move || ask_remove(entry())).destructive();
+    // Shown beside the list (a wide window's split view, ADR-023).
+    let shown_beside = move || {
+        crate::state::history_split()
+            && shown.with(|e| {
+                e.as_ref().is_some_and(|e| {
+                    crate::state::past_shown()
+                        .with(|s| s.0.as_deref() == Some(e.transfer_id.as_str()))
+                })
+            })
+    };
     let row = view()
         .role(nsh_core::element::AccessibilityRole::Button)
         .focusable(true)
@@ -289,8 +339,21 @@ pub fn row(entry: impl Fn() -> Option<HistoryEntry> + Copy + 'static) -> impl In
         })
         .on_press(move || {
             if let Some(e) = entry() {
-                push(Route::Past(e.transfer_id));
+                // A wide window shows it beside the list (ADR-023).
+                if crate::state::history_split() {
+                    crate::state::past_shown().set(crate::state::PastShown(Some(e.transfer_id)));
+                } else {
+                    push(Route::Past(e.transfer_id));
+                }
             }
+        })
+        // The one shown beside the list.
+        .accessibility_state(move || nsh_core::element::AccessibilityState {
+            selected: shown_beside(),
+            ..Default::default()
+        })
+        .style_when(shown_beside, |s| {
+            s.bg(move || theme().primary.opacity(0.12))
         })
         .hover(move |s| s.bg(move || theme().muted.opacity(0.5)))
         .active(move |s| s.bg(move || theme().muted))
@@ -305,6 +368,10 @@ pub fn row(entry: impl Fn() -> Option<HistoryEntry> + Copy + 'static) -> impl In
                 .child(
                     view()
                         .flex_1()
+                        // Its lines end in "…" in a narrow column (the
+                        // split view's list) rather than run under the
+                        // marks after them.
+                        .min_w(px(0.0))
                         .gap(px(2.0))
                         .child(ui::body(field(|e| e.label.clone())).number_of_lines(1))
                         .child(

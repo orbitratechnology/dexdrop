@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Point;
+import android.media.ThumbnailUtils;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -296,6 +297,37 @@ public final class AssetsBridge {
                         : MediaStore.Images.Thumbnails.getThumbnail(resolver, id,
                                 MediaStore.Images.Thumbnails.MINI_KIND, null);
             }
+            if (bitmap == null) {
+                return "";
+            }
+            try (FileOutputStream stream = new FileOutputStream(file)) {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, stream);
+            }
+            bitmap.recycle();
+            return to;
+        } catch (Exception e) {
+            file.delete();
+            return "";
+        }
+    }
+
+    /**
+     * A frame of the video file at {@code path}, at most {@code px} on its
+     * longer side, written to {@code to} as a JPEG: {@code to}, or empty
+     * when the system cannot read the video (crates/dexdrop-net/src/poster.rs).
+     */
+    @SuppressWarnings("deprecation")
+    public String videoFrame(String path, String px, String to) {
+        File file = new File(to);
+        if (file.length() > 0) {
+            return to;
+        }
+        file.getParentFile().mkdirs();
+        int side = Integer.parseInt(px);
+        try {
+            Bitmap bitmap = Build.VERSION.SDK_INT >= 29
+                    ? ThumbnailUtils.createVideoThumbnail(new File(path), new Size(side, side), null)
+                    : ThumbnailUtils.createVideoThumbnail(path, MediaStore.Video.Thumbnails.MINI_KIND);
             if (bitmap == null) {
                 return "";
             }

@@ -34,7 +34,7 @@ Until now:
 | The kept engine | `dexdrop_net::keep` | One engine per state directory for the life of the process (Android; `DEXDROP_KEEP_ENGINE` elsewhere, for tests). The app's `bridge` starts it, or finds it running when the screen is made again |
 | The event hub | `dexdrop_net::hub` | Drains the engine's events on a thread of its own, keeps the present (status, settings, devices, transfers, requests, the invitation and code showing, trusted devices, history) and replays it to each new listener |
 | The background driver | `dexdrop_net::background` (the model, tested on every host) and `android_service` (Android) | Listens to the hub from the engine's start, whatever the screen does: shows the service's notification, a request's, a finished transfer's; turns buttons into commands |
-| The service | `TransferService.java` (`android/nsd.dex`) | A foreground service of type `connectedDevice` (reachable) and, while files move, `dataSync` too, with Wi-Fi locks; its notification and buttons; the request and finished notifications on channels of their own |
+| The service | `TransferService.java` (`android/nsd.dex`) | A foreground service of type `connectedDevice` (reachable) and, while a transfer connects or moves files, `dataSync` too, with Wi-Fi locks; its notification and buttons; the request and finished notifications on channels of their own |
 | The buttons | `TransferActions.java` | A broadcast receiver, not exported, queueing each press for `TransferService.nextAction`, which the driver reads |
 
 - **The service starts with the engine.** Android starts a foreground
@@ -51,8 +51,9 @@ Until now:
 - **Service types.** `connectedDevice` has no daily limit.
   - Its prerequisites, `CHANGE_NETWORK_STATE` and `CHANGE_WIFI_STATE`, are
     declared already, with `FOREGROUND_SERVICE_CONNECTED_DEVICE`.
-  - `dataSync` is added only while files move. Android 15 caps it at six
-    hours a day: past that the service stops (`onTimeout`), and transfers
+  - `dataSync` and the Wi-Fi locks are added only while a transfer
+    connects or moves files, not while it waits for a device or a retry.
+    Android 15 caps `dataSync` at six hours a day: past that the service stops (`onTimeout`), and transfers
     go on while the app is in front.
 - **One source of notifications.** On Android the app's screen posts no
   request or finished notifications of its own; the driver posts them,

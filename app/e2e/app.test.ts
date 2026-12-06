@@ -101,6 +101,25 @@ describe("DexDrop's look on this platform", () => {
     PICTURE_TIMEOUT,
   );
 
+  // A page pushed in a tab has the whole height: the system's tab bar
+  // leaves with the push (`hidesBottomBarWhenPushed`). Only a picture shows
+  // it: the bar is the platform's.
+  test(
+    "pictures of Send and Receive, pushed, without the tab bar",
+    async () => {
+      const app = await home({ colorScheme: "light" });
+      await app.press("id:send");
+      await app.waitFor("id:pick-files");
+      await picture(app, "send-pushed");
+      await app.back();
+      await app.waitFor("id:receive");
+      await app.press("id:receive");
+      await app.waitFor("text:Ready to receive");
+      await picture(app, "receive-pushed");
+    },
+    PICTURE_TIMEOUT,
+  );
+
   test(
     "a picture of Home in dark",
     async () => {

@@ -122,6 +122,22 @@ pub fn route_label(route: dexdrop_core::api::Route) -> (&'static str, Icon) {
     }
 }
 
+/// How a nearby device was found, in words: the network first (it is how
+/// the files go when there is one), then the radios (ADR-018, ADR-019).
+/// `None` for a device reached over the internet.
+pub fn via_label(via: dexdrop_core::api::Via) -> Option<&'static str> {
+    match (via.network, via.bluetooth, via.aware) {
+        (true, ..) => Some("On this network"),
+        (false, true, true) => Some("Bluetooth, Wi-Fi Aware"),
+        (false, true, false) => Some("Bluetooth"),
+        (false, false, true) => Some("Wi-Fi Aware"),
+        (false, false, false) => None,
+    }
+}
+
+/// A device held close (ADR-019): the words that mark it.
+pub const CLOSE_BY: &str = "Close by";
+
 /// An avatar with a globe: a device reached over the internet.
 pub fn far_avatar(
     name: impl Fn() -> String + Copy + 'static,
@@ -168,5 +184,31 @@ mod tests {
         for (i, w) in words.iter().enumerate() {
             assert!(!words[i + 1..].contains(w), "{w} is said twice");
         }
+    }
+
+    /// The network is named first when there is one; the radios otherwise;
+    /// nothing for the internet.
+    #[test]
+    fn every_way_a_device_was_found_is_said() {
+        use dexdrop_core::api::Via;
+        let via = |network, bluetooth, aware| Via {
+            network,
+            bluetooth,
+            aware,
+        };
+        assert_eq!(
+            super::via_label(via(true, true, false)),
+            Some("On this network")
+        );
+        assert_eq!(super::via_label(via(false, true, false)), Some("Bluetooth"));
+        assert_eq!(
+            super::via_label(via(false, false, true)),
+            Some("Wi-Fi Aware")
+        );
+        assert_eq!(
+            super::via_label(via(false, true, true)),
+            Some("Bluetooth, Wi-Fi Aware")
+        );
+        assert_eq!(super::via_label(Via::default()), None);
     }
 }

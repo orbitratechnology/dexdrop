@@ -352,7 +352,7 @@ section).
        its relay once known (a browser needs it), and the network it hosts
        when the user starts a direct link on that page.
      - The receiving device takes it on Receive (scanned, pasted or read
-       from a picture; on Send's code page too; `dexdrop receive --from`):
+       from a picture; on the *Enter a code* sheet too; `dexdrop receive --from`):
        `Command::Take` dials it as a sender would (`outgoing::connect`:
        the network in common, then joining the network it carries, then
        the internet) with the invitation's token in its Hello, verifying
@@ -398,6 +398,16 @@ BLE does what the survey assigns it, and nothing more.
   (CoreBluetooth, `objc2`), Windows (WinRT), Linux (BlueZ over D-Bus with
   `zbus`, rather than `bluer`, so as not to add a second D-Bus stack).
 
+**Closeness** (ADR-019). Every radio also reports each advertisement's
+signal strength. The engine smooths it and marks a device *Close* (about
+−50 dBm or stronger, held 400 ms) or *Closest* (close, and 10 dB ahead of
+every other device). Close devices are listed first and marked. With
+files chosen, the closest one is sent to after 3 s that the user can
+cancel: a computer gets the tap that NFC gives two phones. Nothing
+leaves the list: devices on the network, in Bluetooth range and over
+Wi-Fi Aware all stay, each row saying how it was found. Thresholds are
+to be tuned on real radios.
+
 ### 4.4a Wi-Fi Aware between two Android phones
 
 **Status:** built on Android (ADR-018), the engine tested with the
@@ -406,10 +416,18 @@ loopback link; not yet run between two real phones.
 Two phones that both have Wi-Fi Aware hand over to it instead of a Wi-Fi
 Direct group: the sender's Bluetooth request says it can join one
 (`ble::Request::aware`), the receiver publishes a service for the
-transfer (`DexDrop-xy`, a passphrase of its own), the sender finds it,
-says so, and both open a data path secured with the passphrase; the
-sender connects to the receiver's link-local address on it
-(`Joined::host`). Compared with joining a Wi-Fi Direct group:
+transfer (`DexDrop-xy`, a passphrase of its own), the sender finds it
+and says "join"; the receiver asks for its side of the data path and
+answers "ready", and only then does the sender ask for its side, both
+secured with the passphrase. Android turns down a data path the sender
+asks for before the receiver's side exists, which is what kept the first
+build "Reconnecting" for ever on real phones: it asked at once, and every
+retry lost the same race. "join" is said up to 4 times, 2 s apart (a
+message can be lost); with no "ready" (a receiver from before it) the
+sender asks anyway. The sender connects to the receiver's link-local
+address on it (`Joined::host`), dialing again for up to 8 s while the
+new link settles rather than giving it up. Compared with joining a Wi-Fi
+Direct group:
 
 - no system dialog on the sender (`WifiNetworkSpecifier` shows one);
 - both phones stay on their Wi-Fi network (a group's client usually
@@ -421,6 +439,46 @@ never carry it (versions before it could not read them), and a sender
 without Aware gets the Wi-Fi Direct group. iPhones are not included:
 iOS 26's WiFiAware framework is Swift-only and needs a managed
 entitlement, which a Rust app built by NSH cannot use yet.
+
+### 4.4b Wi-Fi Aware finds devices too
+
+**Status:** built on Android (ADR-019), the engine and app tested with
+loopback radios; not yet run between two real phones.
+
+Two Android phones with Wi-Fi Aware find each other over it, even with
+Bluetooth off. Each publishes and subscribes to the fixed service
+`dexdrop`, its service-specific info the device's card (at most 255
+bytes: no avatar, the name shortened if needed). A device found this way
+is listed as "Wi-Fi Aware"; one found over both radios appears once. The
+handover goes as Aware messages carrying the same sealed request and
+answer as Bluetooth, and the files then go over an Aware data path
+(4.4a). Where fine location is granted (before Android 13), Aware's
+ranging gives a distance, and 30 cm or less counts as close. Discovery
+runs whenever the device is visible to others, as Bluetooth does, and
+needs only the "Nearby devices" permission already asked for.
+
+### 4.4c The order of the ways in, and conflicts between them
+
+**Status:** built (ADR-020), tested with loopback radios and links.
+
+A sender tries, in order: the network in common (a device listed there),
+then a handover over Bluetooth or Wi-Fi Aware when the device is in range
+(its link, its addresses, its internet address), then the internet. A
+device listed on the network that does not answer there is still asked
+over the radio before the internet. After a handover, the addresses its
+answer brought for a network this device was not seen on are dialed after
+the direct link, not before it. What a handover gave is forgotten
+when it fails, so a retry asks again. Two phones sending to each other
+share one Wi-Fi Direct group (one hosts, the other joins and is offered
+to there), and a link slow to start is answered without after 60 s, in
+time for the asker. Sending to several devices that each host a link,
+this device joins one network at a time: the others wait their turn (a
+minute at most) or use their other routes. ADR-020 lists each rule.
+
+Before any of these, the radios are checked: one the device lacks is
+never asked for, one that is off is asked for the system's way when the
+app comes to the front, when Receive opens, or from Home's *Turn on …*
+(ADR-021).
 
 ### 4.5 An adaptive link manager, and upgrades in the middle of a transfer
 

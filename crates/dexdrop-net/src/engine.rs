@@ -6,7 +6,7 @@
 //! sent, so the UI sees at most ~4 updates per second per transfer (PRD 7.4).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -78,6 +78,21 @@ pub struct EngineConfig {
     /// handing over what connects them (ADR-018); `None` where the
     /// platform has none yet.
     pub radio: Option<Arc<dyn crate::ble::Radio>>,
+    /// How long invitations and codes stay open, in seconds (tests shorten
+    /// it to see Receive's renewed).
+    pub invitation_ttl: u64,
+    /// How long a handover or an offer waits for the direct link to start
+    /// before it is answered without it (addresses and the internet): the
+    /// asker waits 75 s for its answer, so the default 60 s leaves the
+    /// housekeeping tick (5 s) and the radio time (ADR-020).
+    pub hosting_budget: Duration,
+    /// The free space the download folder is taken to have (tests).
+    #[doc(hidden)]
+    pub free_space: Option<u64>,
+    /// What discovery is taken to have said when the engine starts (tests:
+    /// a device listed and not answering there, discovery stopping).
+    #[doc(hidden)]
+    pub discovered: Vec<DiscoveryEvent>,
 }
 
 impl EngineConfig {
@@ -102,6 +117,10 @@ impl EngineConfig {
             key_storage: dexdrop_core::keystore::KeyStorage::platform_default(),
             direct_link: None,
             radio: None,
+            invitation_ttl: DEFAULT_TTL_SECS,
+            hosting_budget: Duration::from_secs(60),
+            free_space: None,
+            discovered: Vec::new(),
         }
     }
 }
@@ -251,6 +270,7 @@ pub async fn spawn(
     let (internal_tx, internal_rx) = mpsc::unbounded_channel();
     let (done_tx, done_rx) = oneshot::channel();
 
+    let me = identity.peer_id();
     let ctx = Arc::new(Ctx {
         identity,
         tls,
@@ -268,7 +288,13 @@ pub async fn spawn(
         direct: config.direct_link.clone(),
         radio: config.radio.clone(),
         ble_peers: Mutex::new(HashMap::new()),
+        reached: Mutex::new(HashMap::new()),
+        asking: Mutex::new(HashSet::new()),
+        hosting_for: Mutex::new(HashSet::new()),
+        joining: Mutex::new(HashMap::new()),
+        network_turns: Default::default(),
         hosted: Mutex::new(None),
+        direct_failure: Mutex::new(std::collections::VecDeque::new()),
         browsers: Default::default(),
     });
 
@@ -372,6 +398,7 @@ pub async fn spawn(
         }
     });
 
+    let own_platform = ctx.platform.clone();
     let mut actor = Actor {
         config,
         ctx,
@@ -394,17 +421,32 @@ pub async fn spawn(
         direct_stop: false,
         invitation_lacks_relay: false,
         waiting_for_relay: false,
-        showing_invitation: false,
+        shown_invitation: None,
+        shown_code: None,
+        link_owner: None,
+        link_stopping: false,
+        start_after_stop: None,
         discovery_retry: None,
         fading: HashMap::new(),
+        radio_fading: HashMap::new(),
         radio_card: None,
         radio_failed: None,
         radio_polling: false,
+        radio_state: None,
+        proximity: dexdrop_core::proximity::Estimator::new(&own_platform),
+        seeking: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         pending_handovers: Vec::new(),
         ble_offers: Vec::new(),
         bluetooth_waits: std::collections::HashSet::new(),
         awaiting_offers: HashMap::new(),
+        clip: dexdrop_core::clipboard::ClipState::new(me),
+        clip_epoch: Instant::now(),
+        clip_channels: HashMap::new(),
+        clip_latest: None,
+        clip_nudged: HashMap::new(),
+        clip_tickets: HashMap::new(),
         handover_hosted: None,
+        hosting_aware: false,
     };
     if actor.ctx.direct.as_ref().is_some_and(|d| d.can_host()) {
         actor.direct_state = DirectState::Off;
@@ -547,6 +589,13 @@ pub(crate) struct Ctx {
     pub direct: Option<Arc<dyn crate::direct::DirectLink>>,
     /// The network this device hosts now, if any.
     pub hosted: Mutex<Option<crate::direct::Hosted>>,
+    /// Why the direct link was last not used (hosting, joining or reaching
+    /// it failed, or the device answered without one) and when, Unix
+    /// seconds: the diagnostics say it, as a transfer that went over the
+    /// internet instead does not.
+    /// Why the direct link was last not used, newest first: the last few,
+    /// so a later failure (a join) does not hide an earlier one (hosting).
+    pub direct_failure: Mutex<std::collections::VecDeque<(u64, String)>>,
     /// Transfers waiting for a browser to open their invitation.
     pub browsers: crate::browser::Waiting,
     /// The platform's Bluetooth, if it has one.
@@ -554,7 +603,29 @@ pub(crate) struct Ctx {
     /// Devices in Bluetooth range, by peer ID: their cards and how to
     /// reach them.
     pub ble_peers: Mutex<HashMap<PeerId, crate::ble::InRange>>,
+    /// The network address each device was last reached at, for this run:
+    /// Universal Clipboard tries it when discovery does not list the device
+    /// (multicast blocked on the network, an announcement not yet heard).
+    pub reached: Mutex<HashMap<PeerId, std::net::SocketAddr>>,
+    /// Devices this one is asking over Bluetooth right now (a handover
+    /// waiting for its answer): one that asks back meanwhile is tie-broken
+    /// (ADR-020).
+    pub asking: Mutex<HashSet<PeerId>>,
+    /// Devices whose handover this one hosts a Wi-Fi Direct group for:
+    /// asking one of them, it says so, and is offered to there rather than
+    /// asked to host a second group. Cleared when the group stops.
+    pub hosting_for: Mutex<HashSet<PeerId>>,
+    /// Devices that handed this one a Wi-Fi Direct group they host, and
+    /// when: asked by one of them meanwhile, this device joins that group
+    /// rather than host a second ([`JOINING_FOR`]).
+    pub joining: Mutex<HashMap<PeerId, Instant>>,
+    /// The Wi-Fi network joined for transfers: one at a time.
+    pub network_turns: Arc<crate::direct::Turns>,
 }
+
+/// How long a group handed over is taken to be up for its host's own
+/// requests: a stale one costs only an offer where a handover would do.
+pub(crate) const JOINING_FOR: Duration = Duration::from_secs(120);
 
 impl Ctx {
     pub fn device_name(&self) -> String {
@@ -563,6 +634,15 @@ impl Ctx {
 
     pub(crate) fn avatar(&self) -> Option<String> {
         lock(&self.settings).avatar.clone()
+    }
+
+    /// Notes why the direct link was not used (the diagnostics say it).
+    pub(crate) fn direct_failed(&self, why: impl Into<String>) {
+        let why = why.into();
+        tracing::info!("direct link: {why}");
+        let mut failures = lock(&self.direct_failure);
+        failures.push_front((unix_now(), why));
+        failures.truncate(DIRECT_FAILURES_KEPT);
     }
 }
 
@@ -679,6 +759,14 @@ pub(crate) enum Internal {
         token: [u8; 16],
         why: String,
     },
+    /// A clipboard item came in from a device (ADR-024).
+    ClipArrived(Box<crate::clip::ClipArrived>),
+    /// A device answered for a clipboard item sent to it.
+    ClipDelivered {
+        peer: PeerId,
+        item_id: [u8; 16],
+        outcome: dexdrop_core::clipboard::ClipOutcome,
+    },
 }
 
 /// An invitation to write to a device over Bluetooth once this device
@@ -689,10 +777,15 @@ struct PendingOffer {
     key: [u8; 32],
     token: [u8; 16],
     expires: u64,
+    /// When it came: past the hosting budget it goes without the link.
+    since: Instant,
 }
 
 /// How long a device that asked to be hosted for waits for the offer.
 const OFFER_WAIT: Duration = Duration::from_secs(120);
+
+/// How many reasons the direct link was not used the diagnostics keep.
+const DIRECT_FAILURES_KEPT: usize = 5;
 
 struct Transfer {
     snap: TransferSnapshot,
@@ -783,6 +876,21 @@ impl RateMeter {
 }
 
 struct Actor {
+    /// Universal Clipboard (ADR-024): what the clipboard holds, as the
+    /// rules that keep the devices agreeing see it; their clock's start.
+    clip: dexdrop_core::clipboard::ClipState,
+    clip_epoch: Instant,
+    /// Each device's channel (its kept connection), by device.
+    clip_channels: HashMap<PeerId, mpsc::UnboundedSender<crate::clip::ClipItem>>,
+    /// The latest item copied here, and the devices that have it: one that
+    /// comes back in sight gets it while it is fresh.
+    clip_latest: Option<(crate::clip::ClipItem, std::collections::HashSet<PeerId>)>,
+    /// When each device was last given the latest item on coming in sight
+    /// (a radio reports a device often: at most every few seconds).
+    clip_nudged: HashMap<PeerId, Instant>,
+    /// The single-use key each device asking over Bluetooth was given for
+    /// its item, and when.
+    clip_tickets: HashMap<PeerId, ([u8; 32], Instant)>,
     config: EngineConfig,
     ctx: Arc<Ctx>,
     events: mpsc::UnboundedSender<Event>,
@@ -813,9 +921,21 @@ struct Actor {
     invitation_lacks_relay: bool,
     /// Waiting for the home relay (one wait at a time).
     waiting_for_relay: bool,
-    /// An invitation is on screen (made, not closed): a network change
-    /// makes it anew, with the addresses this device has now.
-    showing_invitation: bool,
+    /// An invitation is shown (Receive's QR code, the one NFC shares; made,
+    /// not closed), and when it expires: a network change makes it anew
+    /// with the addresses this device has now, and it is made anew before
+    /// it expires.
+    shown_invitation: Option<u64>,
+    /// Receive's code shows, and when it expires: a new one follows it.
+    shown_code: Option<u64>,
+    /// What started the direct link up or starting (ADR-020): only the
+    /// user's own stops when Receive closes, the others when idle.
+    link_owner: Option<LinkOwner>,
+    /// The platform is stopping the link (`Internal::DirectStopped`
+    /// follows): a start waits for it.
+    link_stopping: bool,
+    /// A start asked for while the link stopped (whether Wi-Fi Aware).
+    start_after_stop: Option<bool>,
     /// Discovery stopped with an error (an iPhone back from the
     /// background, mDNSResponder restarting): when to start it again, and
     /// how many times it failed in a row (the wait doubles, to a minute).
@@ -824,6 +944,10 @@ struct Actor {
     /// seconds, so one lost announcement (a phone's Wi-Fi napping, a busy
     /// network dropping multicast) does not make them blink out and back.
     fading: HashMap<PeerId, Instant>,
+    /// Devices whose last radio handle was lost, and when they go from the
+    /// list: the same fade as the network's, so one that drops out of a
+    /// scan for a moment does not blink out of Nearby.
+    radio_fading: HashMap<PeerId, Instant>,
     /// The card the radio serves now (`None`: off).
     radio_card: Option<crate::ble::Card>,
     /// When the radio last could not start (Bluetooth off, not allowed):
@@ -831,9 +955,16 @@ struct Actor {
     radio_failed: Option<Instant>,
     /// Whether the radio's events are being read.
     radio_polling: bool,
+    /// What the app was last told of the radio (Settings shows it).
+    radio_state: Option<dexdrop_core::api::RadioState>,
+    /// How close each device in radio range is (ADR-019).
+    proximity: dexdrop_core::proximity::Estimator,
+    /// The app has files to send and is in front: the radios are read more
+    /// often, so a device brought close is noticed at once.
+    seeking: Arc<std::sync::atomic::AtomicBool>,
     /// Handover requests waiting for the direct link this device starts
     /// for them.
-    pending_handovers: Vec<(u64, crate::ble::Request)>,
+    pending_handovers: Vec<(u64, crate::ble::Request, Instant)>,
     /// Invitations to write over Bluetooth once hosting is up.
     ble_offers: Vec<PendingOffer>,
     /// Sends waiting for a device that asked over Bluetooth: no browser
@@ -844,7 +975,27 @@ struct Actor {
     awaiting_offers: HashMap<PeerId, (ring::agreement::EphemeralPrivateKey, [u8; 32], Instant)>,
     /// When a handover last started the direct link: stopped once idle.
     handover_hosted: Option<Instant>,
+    /// The network starting is a Wi-Fi Aware service (not a Wi-Fi Direct
+    /// group).
+    hosting_aware: bool,
 }
+
+/// What started the direct link (ADR-020).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkOwner {
+    /// The user, on Receive (or Send's invitation): it stays up while that
+    /// page shows, and its failure shows there.
+    User,
+    /// A device asked over Bluetooth or Wi-Fi Aware: it stops once idle,
+    /// and a failure goes to the diagnostics and the device's answer.
+    Handover,
+    /// A send to a device that asked this one to host for it.
+    Offer,
+}
+
+/// How long before it expires a shown invitation is made anew (the old one
+/// stays good until then).
+const RENEW_BEFORE_SECS: u64 = 30;
 
 /// How long a device discovery lost stays listed, unless it is seen again.
 const FADE: Duration = Duration::from_secs(8);
@@ -854,6 +1005,11 @@ const HANDOVER_HOSTING: Duration = Duration::from_secs(180);
 
 /// How long a radio that could not start waits to be tried again.
 const RADIO_RETRY: Duration = Duration::from_secs(30);
+
+/// How often the radios are read: usually, and while the app looks for a
+/// device brought close (ADR-019).
+const RADIO_POLL: Duration = Duration::from_millis(500);
+const RADIO_POLL_SEEKING: Duration = Duration::from_millis(150);
 
 /// How long an invitation waits for its home relay before it stays as it
 /// is (devices on the same network or with a direct path still use it).
@@ -871,6 +1027,14 @@ const STALE_JOURNAL_SECS: u64 = 7 * 24 * 3600;
 impl Actor {
     fn emit(&self, event: Event) {
         let _ = self.events.send(event);
+    }
+
+    /// Tells the app what the radio does, when that changed.
+    fn radio_is(&mut self, state: dexdrop_core::api::RadioState) {
+        if self.radio_state.as_ref() != Some(&state) {
+            self.radio_state = Some(state.clone());
+            self.emit(Event::Radio(state));
+        }
     }
 
     fn notice(&self, kind: NoticeKind, text: impl Into<String>) {
@@ -1115,6 +1279,9 @@ impl Actor {
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut slow_tick = tokio::time::interval(Duration::from_secs(5));
+        for event in std::mem::take(&mut self.config.discovered) {
+            self.discovery_event(event);
+        }
         loop {
             tokio::select! {
                 command = commands.recv() => match command {
@@ -1206,19 +1373,25 @@ impl Actor {
                 }
             }
             Command::CreateInvitation => self.create_invitation(),
-            Command::CreateCode => {
-                let (code, expires) = lock(&self.ctx.invitations).create_code(DEFAULT_TTL_SECS);
-                self.readvertise();
-                self.emit(Event::Code { code, expires });
-            }
+            Command::CreateCode => self.new_code(),
             Command::CloseInvitations => {
-                lock(&self.ctx.invitations).clear();
+                // What was shown closes; a token handed over Bluetooth
+                // stays until used or expired (ADR-020).
+                lock(&self.ctx.invitations).close_shown();
                 self.invitation_lacks_relay = false;
-                self.showing_invitation = false;
+                self.shown_invitation = None;
+                self.shown_code = None;
                 self.readvertise();
                 self.emit(Event::InvitationsClosed);
-                // No one else can join without an invitation.
-                self.stop_hosting_when_idle();
+                // The user's own link: no one else can join without an
+                // invitation (once nothing waits on it). A link a handover
+                // or an offer started stops when idle.
+                if self.link_owner == Some(LinkOwner::User) {
+                    self.stop_hosting_when_idle();
+                } else if matches!(self.direct_state, DirectState::Failed(_)) {
+                    self.direct_state = DirectState::Off;
+                    self.emit_status();
+                }
             }
             Command::HostDirectLink => self.host_direct_link(),
             Command::Take(text) => {
@@ -1230,7 +1403,16 @@ impl Actor {
                     }
                 });
             }
-            Command::StopDirectLink => self.stop_hosting_when_idle(),
+            // Receive's Stop, or the page that showed Send's invitation
+            // closing: the user's own link only.
+            Command::StopDirectLink => match self.link_owner {
+                Some(LinkOwner::User) => self.stop_hosting_when_idle(),
+                _ if matches!(self.direct_state, DirectState::Failed(_)) => {
+                    self.direct_state = DirectState::Off;
+                    self.emit_status();
+                }
+                _ => {}
+            },
             Command::SetDeviceName(name) => {
                 let name: String = name.trim().chars().take(48).collect();
                 if name.is_empty() {
@@ -1256,6 +1438,15 @@ impl Actor {
             Command::SetAutoAcceptTrusted(on) => {
                 self.update_settings(|s| s.auto_accept_trusted = on)
             }
+            Command::SetCloseSend(on) => self.update_settings(|s| s.close_send = on),
+            Command::Seeking(on) => {
+                let was = self.seeking.swap(on, std::sync::atomic::Ordering::Relaxed);
+                if was != on
+                    && let Some(radio) = self.ctx.radio.clone()
+                {
+                    tokio::task::spawn_blocking(move || radio.seeking(on));
+                }
+            }
             Command::SetKeepHistory(on) => {
                 self.update_settings(|s| s.keep_history = on);
                 if !on {
@@ -1264,6 +1455,19 @@ impl Actor {
             }
             Command::SetAllowMetered(on) => self.update_settings(|s| s.allow_metered = on),
             Command::SetMenuBar(on) => self.update_settings(|s| s.menu_bar = on),
+            Command::SetShortcut(keys) => self.update_settings(|s| s.shortcut = keys),
+            Command::SetSounds(on) => self.update_settings(|s| s.sounds = on),
+            Command::SetClipboard(clipboard) => {
+                let off = !clipboard.enabled;
+                self.update_settings(|s| s.clipboard = clipboard);
+                if off {
+                    // Off: nothing more goes out, the connections go.
+                    self.clip_channels.clear();
+                    self.clip_latest = None;
+                }
+            }
+            Command::SetPeerClipboard { peer_id, on } => self.set_peer_clipboard(peer_id, on),
+            Command::ShareClipboard(content) => self.share_clipboard(content),
             Command::SetBackground(on) => self.update_settings(|s| s.background = on),
             Command::SetPeerAutoAccept {
                 peer_id,
@@ -1327,10 +1531,234 @@ impl Actor {
             }
             Command::ExportDiagnostics => {
                 let report = self.diagnostics();
-                self.emit(Event::Diagnostics(report));
+                // The radio's own account comes from its platform (a call
+                // into Java on Android): read off the engine's thread.
+                let radio = self.ctx.radio.clone();
+                let state = self.radio_state.clone();
+                let events = self.events.clone();
+                tokio::task::spawn_blocking(move || {
+                    let status = radio.as_ref().and_then(|r| r.status());
+                    let report = with_radio(&report, state.as_ref(), status.as_deref());
+                    let _ = events.send(Event::Diagnostics(report));
+                });
             }
             Command::Shutdown => {}
         }
+    }
+
+    // ------------------------------------------------ Universal Clipboard
+
+    /// This device's milliseconds for the clipboard's rules.
+    fn clip_now(&self) -> u64 {
+        self.clip_epoch.elapsed().as_millis() as u64
+    }
+
+    /// The trusted devices Universal Clipboard is on for.
+    fn clip_peers(&self) -> Vec<PeerId> {
+        let me = self.ctx.identity.peer_id();
+        self.trust
+            .peers
+            .iter()
+            .filter(|t| t.clipboard && t.peer_id != me)
+            .map(|t| t.peer_id)
+            .collect()
+    }
+
+    /// This device's clipboard changed: a new copy goes to every device
+    /// Universal Clipboard is on for; what this device just put there, or
+    /// what it held already, does not.
+    fn share_clipboard(&mut self, content: dexdrop_core::clipboard::ClipContent) {
+        let settings = lock(&self.ctx.settings).clipboard.clone();
+        if !settings.allows(&content) {
+            return;
+        }
+        let now = self.clip_now();
+        if !self.clip.local(content.hash(), now) {
+            return;
+        }
+        let item = crate::clip::ClipItem {
+            id: dexdrop_core::random_bytes(),
+            copied: Instant::now(),
+            content: Arc::new(content),
+        };
+        self.clip_latest = Some((item.clone(), std::collections::HashSet::new()));
+        for peer in self.clip_peers() {
+            self.clip_send(peer, item.clone());
+        }
+    }
+
+    /// Hands `item` to `peer`'s channel, starting it (again) when needed.
+    fn clip_send(&mut self, peer: PeerId, item: crate::clip::ClipItem) {
+        if let Some(tx) = self.clip_channels.get(&peer)
+            && tx.send(item.clone()).is_ok()
+        {
+            return;
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        let _ = tx.send(item);
+        tokio::spawn(crate::clip::channel(self.ctx.clone(), peer, rx));
+        self.clip_channels.insert(peer, tx);
+    }
+
+    /// `peer` is in sight again: it gets the latest item if it has not and
+    /// the item is fresh.
+    fn clip_nudge(&mut self, peer: PeerId) {
+        let settings = lock(&self.ctx.settings).clipboard.clone();
+        let Some((item, sent)) = self.clip_latest.clone() else {
+            return;
+        };
+        if !settings.enabled
+            || sent.contains(&peer)
+            || item.copied.elapsed() > Duration::from_secs(settings.expire_secs)
+            || !self.clip_peers().contains(&peer)
+            || self
+                .clip_nudged
+                .get(&peer)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        self.clip_nudged.insert(peer, Instant::now());
+        self.clip_send(peer, item);
+    }
+
+    /// A trusted device in Bluetooth range asks to send a short text: it
+    /// gets a single-use key, sealed to its fresh one and signed by this
+    /// device (as a handover's invitation).
+    fn clip_ble_ask(&mut self, id: u64, from: PeerId, key: [u8; 32]) {
+        let enabled = lock(&self.ctx.settings).clipboard.enabled;
+        if !enabled || !self.trust.get(&from).is_some_and(|t| t.clipboard) {
+            self.respond_ble(id, crate::ble::refusal("Universal Clipboard is off."));
+            return;
+        }
+        self.clip_tickets
+            .retain(|_, (_, at)| at.elapsed() < crate::ble::HANDOVER_TIMEOUT);
+        let ticket: [u8; 32] = dexdrop_core::random_bytes();
+        self.clip_tickets.insert(from, (ticket, Instant::now()));
+        let request = crate::ble::Request {
+            from,
+            need_direct: false,
+            aware: false,
+            hosts: false,
+            hosting: false,
+            key,
+        };
+        let sealed = crate::ble::seal_answer(
+            &self.ctx.identity,
+            &request,
+            &Ok(dexdrop_core::hex(&ticket)),
+        );
+        self.respond_ble(id, sealed);
+    }
+
+    /// The item a device asked for a key for: opened with that key, checked
+    /// as one that came over the network, answered.
+    fn clip_ble_item(&mut self, id: u64, from: PeerId, sealed: &[u8]) {
+        let opened = self
+            .clip_tickets
+            .remove(&from)
+            .filter(|(_, at)| at.elapsed() < crate::ble::HANDOVER_TIMEOUT)
+            .and_then(|(key, _)| crate::clip::open_ble(&key, &from, sealed));
+        let Some((header, content)) = opened else {
+            self.respond_ble(id, crate::ble::refusal("An unreadable item."));
+            return;
+        };
+        let (answer, mut outcome) = tokio::sync::oneshot::channel();
+        let name = lock(&self.ctx.ble_peers)
+            .get(&from)
+            .map(|r| r.card.name.clone())
+            .unwrap_or_default();
+        self.clip_arrived(crate::clip::ClipArrived {
+            peer_id: from,
+            peer_name: name,
+            header,
+            content,
+            answer,
+        });
+        let outcome = outcome
+            .try_recv()
+            .unwrap_or(dexdrop_core::clipboard::ClipOutcome::Refused);
+        self.respond_ble(id, crate::ble::clip_taken(outcome));
+    }
+
+    fn clip_delivered(
+        &mut self,
+        peer: PeerId,
+        item_id: [u8; 16],
+        outcome: dexdrop_core::clipboard::ClipOutcome,
+    ) {
+        tracing::debug!(
+            "clipboard: {:?} at {}",
+            outcome,
+            dexdrop_core::hex(&peer.0[..4])
+        );
+        self.emit(Event::ClipboardSent {
+            peer_id: peer,
+            outcome,
+        });
+        if let Some((item, sent)) = &mut self.clip_latest
+            && item.id == item_id
+        {
+            sent.insert(peer);
+        }
+    }
+
+    /// An item copied on a device came in: for this device's clipboard
+    /// when the device is trusted and turned on, its kind and size allowed,
+    /// it is fresh, and nothing newer is on the clipboard.
+    fn clip_arrived(&mut self, arrived: crate::clip::ClipArrived) {
+        use dexdrop_core::clipboard::{Arrival, ClipOutcome};
+        let settings = lock(&self.ctx.settings).clipboard.clone();
+        let turned_on = self
+            .trust
+            .get(&arrived.peer_id)
+            .is_some_and(|t| t.clipboard);
+        let fresh = arrived.header.age_ms <= settings.expire_secs.saturating_mul(1000);
+        let outcome = if !turned_on || !fresh || !settings.allows(&arrived.content) {
+            ClipOutcome::Refused
+        } else {
+            let now = self.clip_now();
+            match self.clip.arrived(
+                arrived.peer_id,
+                arrived.content.hash(),
+                arrived.header.age_ms,
+                now,
+            ) {
+                Arrival::Apply => {
+                    let name = self
+                        .trust
+                        .get(&arrived.peer_id)
+                        .map(|t| t.name.clone())
+                        .unwrap_or(arrived.peer_name);
+                    self.emit(Event::Clipboard(dexdrop_core::api::ClipArrival {
+                        item_id: arrived.header.item_id,
+                        from: arrived.peer_id,
+                        from_name: name,
+                        content: arrived.content,
+                        received_ms: std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0),
+                    }));
+                    ClipOutcome::Applied
+                }
+                Arrival::Duplicate | Arrival::Stale => ClipOutcome::Ignored,
+            }
+        };
+        let _ = arrived.answer.send(outcome);
+    }
+
+    /// Universal Clipboard with one trusted device, or not.
+    fn set_peer_clipboard(&mut self, peer_id: PeerId, on: bool) {
+        let Some(peer) = self.trust.peers.iter_mut().find(|t| t.peer_id == peer_id) else {
+            return;
+        };
+        peer.clipboard = on;
+        let _ = self.trust.save(&self.ctx.state.trusted());
+        if !on {
+            self.clip_channels.remove(&peer_id);
+        }
+        self.emit(Event::Trusted(self.trust.peers.clone()));
     }
 
     fn update_settings(&mut self, f: impl FnOnce(&mut Settings)) {
@@ -1415,6 +1843,10 @@ impl Actor {
                     // Known from before, now over the internet.
                     snap.peer_name = known.name.clone();
                     snap.peer_platform = known.platform.clone();
+                } else if let Some(in_range) = lock(&self.ctx.ble_peers).get(peer_id) {
+                    // Found over Bluetooth or Wi-Fi Aware only: its card.
+                    snap.peer_name = in_range.card.name.clone();
+                    snap.peer_platform = in_range.card.platform.clone();
                 }
             }
             Target::Invitation(text) => match invitation::Invitation::decode(text, unix_now()) {
@@ -1572,10 +2004,14 @@ impl Actor {
             self.record_history(&snap);
             return;
         }
-        if request
-            .free_space
-            .is_some_and(|free| free < request.total_bytes)
-        {
+        // Measured again now (the request may have waited), less what the
+        // transfers accepted before still have to write: two accepted at
+        // once must not both count on the same free space.
+        let free = self
+            .free_space(&request.destination)
+            .or(request.free_space)
+            .map(|free| free.saturating_sub(self.reserved_bytes(id)));
+        if free.is_some_and(|free| free < request.total_bytes) {
             let _ = decide.send(Decision::Reject(RejectReason::NotEnoughSpace));
             let t = self.transfers.get_mut(&id).expect("present");
             t.snap.state = TransferState::Failed("Not enough free space.".into());
@@ -1596,6 +2032,9 @@ impl Actor {
                 auto_accept: true,
                 added: unix_now(),
                 avatar: request.peer_avatar.clone(),
+                // Universal Clipboard with it unless it was turned off for
+                // it before (ADR-024).
+                clipboard: self.trust.get(&request.peer_id).is_none_or(|t| t.clipboard),
             });
             let _ = self.trust.save(&self.ctx.state.trusted());
             self.emit(Event::Trusted(self.trust.peers.clone()));
@@ -1603,6 +2042,29 @@ impl Actor {
         }
         let journal = new_journal(&request, &offer, conflict);
         self.start_incoming(id, journal, decide);
+    }
+
+    /// Free space where `dir` is.
+    fn free_space(&self, dir: &std::path::Path) -> Option<u64> {
+        self.config
+            .free_space
+            .or_else(|| dexdrop_core::fsutil::available_space(dir))
+    }
+
+    /// What the accepted incoming transfers other than `except` still have
+    /// to write: free space already spoken for (an interrupted one resumes
+    /// into it).
+    fn reserved_bytes(&self, except: TransferId) -> u64 {
+        self.transfers
+            .iter()
+            .filter(|(id, t)| {
+                **id != except
+                    && t.snap.direction == Direction::Incoming
+                    && t.snap.state != TransferState::Requested
+                    && !t.snap.state.is_finished()
+            })
+            .map(|(_, t)| t.snap.total_bytes.saturating_sub(t.snap.bytes_done))
+            .sum()
     }
 
     fn start_incoming(
@@ -1636,6 +2098,14 @@ impl Actor {
         let _ = self.events.send(Event::Transfer(t.snap.clone()));
     }
 
+    /// A new code for Receive, in place of the one before.
+    fn new_code(&mut self) {
+        let (code, expires) = lock(&self.ctx.invitations).create_code(self.config.invitation_ttl);
+        self.shown_code = Some(expires);
+        self.readvertise();
+        self.emit(Event::Code { code, expires });
+    }
+
     fn create_invitation(&mut self) {
         let addrs: Vec<SocketAddr> = self
             .addrs
@@ -1663,10 +2133,10 @@ impl Actor {
             &name,
             addrs,
             remote,
-            DEFAULT_TTL_SECS,
+            self.config.invitation_ttl,
         );
         inv.direct = direct;
-        self.showing_invitation = true;
+        self.shown_invitation = Some(inv.expires);
         self.invitation_lacks_relay = inv.remote.as_ref().is_some_and(|r| r.relay.is_none());
         if self.invitation_lacks_relay {
             self.wait_for_relay();
@@ -1801,6 +2271,9 @@ impl Actor {
             platform: self.ctx.platform.clone(),
             avatar: settings.avatar.clone(),
         });
+        if wanted.is_none() {
+            self.radio_is(dexdrop_core::api::RadioState::Hidden);
+        }
         if wanted == self.radio_card {
             return;
         }
@@ -1824,16 +2297,24 @@ impl Actor {
         if !self.radio_polling {
             self.radio_polling = true;
             let internal = self.ctx.internal.clone();
+            let seeking = self.seeking.clone();
             tokio::spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_millis(500));
                 loop {
-                    tick.tick().await;
+                    // Faster while the app looks for a device brought close.
+                    let pace = if seeking.load(std::sync::atomic::Ordering::Relaxed) {
+                        RADIO_POLL_SEEKING
+                    } else {
+                        RADIO_POLL
+                    };
+                    tokio::time::sleep(pace).await;
                     let polling = radio.clone();
                     let Ok(events) = tokio::task::spawn_blocking(move || polling.poll()).await
                     else {
                         return;
                     };
-                    if !events.is_empty() && internal.send(Internal::Ble(events)).is_err() {
+                    // Sent even when empty: a device no longer heard stops
+                    // being close.
+                    if internal.send(Internal::Ble(events)).is_err() {
                         return;
                     }
                 }
@@ -1853,15 +2334,65 @@ impl Actor {
                         continue;
                     }
                     found.push(card.peer_id);
-                    lock(&self.ctx.ble_peers)
-                        .insert(card.peer_id, crate::ble::InRange { handle, card });
+                    self.radio_fading.remove(&card.peer_id);
+                    let mut peers = lock(&self.ctx.ble_peers);
+                    // A handle is one device's: one that now says it is
+                    // another (a new identity) leaves the old entry.
+                    for p in peers.values_mut() {
+                        if p.card.peer_id != card.peer_id {
+                            p.handles.retain(|h| *h != handle);
+                        }
+                    }
+                    peers.retain(|_, p| !p.handles.is_empty());
+                    let entry = peers
+                        .entry(card.peer_id)
+                        .or_insert_with(|| crate::ble::InRange {
+                            handles: Vec::new(),
+                            card: card.clone(),
+                        });
+                    entry.card = card;
+                    // The newest last: a device seen again under a new
+                    // handle (an Aware subscription made anew) is reached
+                    // by it, not the old one (`InRange::handle`).
+                    entry.handles.retain(|h| *h != handle);
+                    entry.handles.push(handle);
                     changed = true;
                 }
                 RadioEvent::Lost { handle } => {
                     let mut peers = lock(&self.ctx.ble_peers);
-                    let before = peers.len();
-                    peers.retain(|_, p| p.handle != handle);
-                    changed |= peers.len() != before;
+                    for (id, p) in peers.iter_mut() {
+                        if !p.handles.contains(&handle) {
+                            continue;
+                        }
+                        // Its last way: kept (as it was) while it fades.
+                        if p.handles.len() == 1 {
+                            self.radio_fading
+                                .entry(*id)
+                                .or_insert_with(|| Instant::now() + FADE);
+                        } else {
+                            p.handles.retain(|h| *h != handle);
+                            changed = true;
+                        }
+                    }
+                }
+                RadioEvent::Heard {
+                    handle,
+                    at_ms,
+                    sample,
+                } => {
+                    let peers = lock(&self.ctx.ble_peers);
+                    if let Some(p) = peers.values().find(|p| p.handles.contains(&handle)) {
+                        let reading = match sample {
+                            crate::ble::Sample::Rssi(dbm) => {
+                                dexdrop_core::proximity::Reading::Rssi(dbm)
+                            }
+                            crate::ble::Sample::DistanceMm(mm) => {
+                                dexdrop_core::proximity::Reading::DistanceMm(mm)
+                            }
+                        };
+                        self.proximity
+                            .hear(p.card.peer_id, &p.card.platform, at_ms, reading);
+                    }
                 }
                 // On: started again now, not at the next retry; off: what it
                 // found is gone (the radio said so), and it starts once on.
@@ -1870,17 +2401,26 @@ impl Actor {
                     self.radio_failed = (!on).then(Instant::now);
                     if on {
                         self.sync_radio();
+                    } else {
+                        self.radio_is(dexdrop_core::api::RadioState::Unavailable(
+                            "Bluetooth is off.".into(),
+                        ));
                     }
                 }
                 RadioEvent::Request { id, request, .. } => {
                     if crate::ble::read_offer(&request).is_some() {
                         self.take_offer(id, &request);
+                    } else if let Some((from, key)) = crate::ble::read_clip_ask(&request) {
+                        self.clip_ble_ask(id, from, key);
+                    } else if let Some((from, sealed)) = crate::ble::read_clip_item(&request) {
+                        self.clip_ble_item(id, from, sealed);
                     } else {
                         self.handover(id, &request);
                     }
                 }
             }
         }
+        changed |= self.proximity.tick(crate::ble::now_ms());
         if changed {
             self.emit_peers();
         }
@@ -1888,6 +2428,8 @@ impl Actor {
         // starts again.
         for peer in found {
             self.nudge(Some(peer));
+            // And the latest clipboard item, while it is fresh.
+            self.clip_nudge(peer);
         }
     }
 
@@ -1911,8 +2453,22 @@ impl Actor {
         // requester can host: it is asked to, and to write its invitation
         // back sealed to a fresh key; this device then takes the files.
         let can_join = self.ctx.direct.as_ref().is_some_and(|d| d.can_join());
+        // Two phones asking each other at once would each host a Wi-Fi
+        // Direct group, and a phone has one: the one already hosting for
+        // the other (it says so, or handed it its group), else the lower
+        // peer ID, hosts; the other joins it and has its files offered
+        // there, as a device that cannot host does (ADR-020).
+        let joining = lock(&self.ctx.joining)
+            .get(&request.from)
+            .is_some_and(|at| at.elapsed() < JOINING_FOR);
+        let crossing = request.hosts
+            && !aware
+            && (request.hosting
+                || joining
+                || (lock(&self.ctx.asking).contains(&request.from)
+                    && self.ctx.identity.peer_id() > request.from));
         if request.hosts
-            && !can_host
+            && (!can_host || crossing)
             && !aware
             && can_join
             && let Some((secret, key)) = crate::ble::fresh_key()
@@ -1924,12 +2480,34 @@ impl Actor {
             self.answer_handover(id, &request, Ok(crate::ble::host_for_me(&key)));
             return;
         }
+        // A device without Wi-Fi Aware while this one hosts an Aware link
+        // (no Wi-Fi Direct group beside it): a group in its place when
+        // nothing uses the Aware link, else answered without a link.
+        let aware_up = lock(&self.ctx.hosted)
+            .as_ref()
+            .is_some_and(|h| h.band == dexdrop_core::invitation::Band::Aware);
+        if request.need_direct && !aware && can_host && aware_up {
+            if self.link_in_use() {
+                self.ctx.direct_failed(
+                    "a device without Wi-Fi Aware asked while an Aware link was in use",
+                );
+                let answer = self.handover_invitation(false);
+                self.answer_handover(id, &request, answer);
+                return;
+            }
+            lock(&self.ctx.hosted).take();
+            self.link_owner = None;
+            self.stop_link();
+        }
+        if request.need_direct && !aware && can_host {
+            lock(&self.ctx.hosting_for).insert(request.from);
+        }
         if request.need_direct && (can_host || aware) && lock(&self.ctx.hosted).is_none() {
             let starting = self.direct_state == DirectState::Starting;
-            self.pending_handovers.push((id, request));
+            self.pending_handovers.push((id, request, Instant::now()));
             self.handover_hosted = Some(Instant::now());
             if !starting {
-                self.start_hosting(aware);
+                self.start_hosting(aware, LinkOwner::Handover);
             }
             return;
         }
@@ -1995,7 +2573,7 @@ impl Actor {
         if can_host && lock(&self.ctx.hosted).is_none() {
             self.handover_hosted = Some(Instant::now());
             if self.direct_state != DirectState::Starting {
-                self.start_hosting(false);
+                self.start_hosting(false, LinkOwner::Offer);
             }
             return;
         }
@@ -2009,6 +2587,10 @@ impl Actor {
     /// internet address, sealed to the device's key) over Bluetooth.
     fn send_offers(&mut self) {
         let offers = std::mem::take(&mut self.ble_offers);
+        self.send_these_offers(offers);
+    }
+
+    fn send_these_offers(&mut self, offers: Vec<PendingOffer>) {
         let Some(radio) = self.ctx.radio.clone() else {
             return;
         };
@@ -2019,6 +2601,7 @@ impl Actor {
                 need_direct: false,
                 aware: false,
                 hosts: false,
+                hosting: false,
                 key: o.key,
             };
             let sealed = crate::ble::seal_answer(&self.ctx.identity, &request, &Ok(text));
@@ -2090,12 +2673,13 @@ impl Actor {
         if addrs.is_empty() && remote.is_none() && direct.is_none() {
             return Err("The device is on no network and cannot host one.".into());
         }
-        let mut inv = lock(&self.ctx.invitations).create(
+        let mut inv = lock(&self.ctx.invitations).create_for(
+            invitation::Purpose::Handover,
             self.ctx.identity.peer_id(),
             &self.ctx.device_name(),
             addrs,
             remote,
-            DEFAULT_TTL_SECS,
+            self.config.invitation_ttl,
         );
         inv.direct = direct;
         Ok(crate::ble::fit(inv))
@@ -2106,33 +2690,56 @@ impl Actor {
     /// Starts hosting a network for one transfer (off the engine's thread:
     /// the platform's call blocks); a new invitation carries it once up.
     fn host_direct_link(&mut self) {
-        self.start_hosting(false);
+        self.start_hosting(false, LinkOwner::User);
     }
 
-    /// Hosts a network (`aware`: a Wi-Fi Aware service) for one transfer.
-    fn start_hosting(&mut self, aware: bool) {
-        let Some(link) = self
+    /// Hosts a network (`aware`: a Wi-Fi Aware service) for one transfer,
+    /// started by `owner`. The user's start takes over a link already up
+    /// (it then stays while Receive shows).
+    fn start_hosting(&mut self, aware: bool, owner: LinkOwner) {
+        if !self
             .ctx
             .direct
-            .clone()
-            .filter(|d| if aware { d.can_aware() } else { d.can_host() })
-        else {
+            .as_ref()
+            .is_some_and(|d| if aware { d.can_aware() } else { d.can_host() })
+        {
             self.notice(NoticeKind::Error, "This device cannot host a direct link.");
             return;
-        };
+        }
+        if owner == LinkOwner::User || self.link_owner.is_none() {
+            self.link_owner = Some(owner);
+        }
         self.direct_stop = false;
         match self.direct_state {
             DirectState::Starting => return,
             // Up (not on its way down): new invitations are all it takes.
             DirectState::Hosting { .. } if lock(&self.ctx.hosted).is_some() => {
-                self.create_invitation();
+                if self.carries_link() {
+                    self.create_invitation();
+                }
                 self.refresh_waiting();
                 return;
             }
             _ => {}
         }
         self.direct_state = DirectState::Starting;
+        self.hosting_aware = aware;
         self.emit_status();
+        // Never at the same time as the platform stops the last one: it
+        // would tear the new network down (`Internal::DirectStopped`
+        // starts it).
+        if self.link_stopping {
+            self.start_after_stop = Some(aware);
+            return;
+        }
+        self.spawn_host(aware);
+    }
+
+    /// Asks the platform for the network, off the engine's thread.
+    fn spawn_host(&mut self, aware: bool) {
+        let Some(link) = self.ctx.direct.clone() else {
+            return;
+        };
         let internal = self.ctx.internal.clone();
         tokio::task::spawn_blocking(move || {
             let hosted = if aware {
@@ -2145,10 +2752,32 @@ impl Actor {
     }
 
     fn direct_hosted(&mut self, result: Result<crate::direct::Hosted, String>) {
+        if let Err(why) = &result {
+            let what = if self.hosting_aware {
+                "Wi-Fi Aware"
+            } else {
+                "Wi-Fi Direct"
+            };
+            self.ctx
+                .direct_failed(format!("hosting over {what} failed: {why}"));
+            // Wi-Fi Aware could not host for a handover: a Wi-Fi Direct
+            // group still keeps the files off the internet.
+            let can_host = self.ctx.direct.as_ref().is_some_and(|d| d.can_host());
+            if self.hosting_aware
+                && can_host
+                && !self.direct_stop
+                && self.direct_state == DirectState::Starting
+                && !self.pending_handovers.is_empty()
+            {
+                self.direct_state = DirectState::Failed(why.clone());
+                self.start_hosting(false, LinkOwner::Handover);
+                return;
+            }
+        }
         self.direct_hosted_inner(result);
         // Handovers that waited for the network: answered with it, or
         // without it when it could not start (the internet may still do).
-        for (id, request) in std::mem::take(&mut self.pending_handovers) {
+        for (id, request, _) in std::mem::take(&mut self.pending_handovers) {
             let answer = self.handover_invitation(request.aware);
             self.answer_handover(id, &request, answer);
         }
@@ -2158,11 +2787,19 @@ impl Actor {
     }
 
     fn direct_hosted_inner(&mut self, result: Result<crate::direct::Hosted, String>) {
+        // Stopped while it started, unless something waits on it now (a
+        // handover that came meanwhile): that then keeps it, until idle.
+        if result.is_ok() && self.direct_stop && self.link_in_use() {
+            self.direct_stop = false;
+            self.link_owner = Some(LinkOwner::Handover);
+            self.handover_hosted = Some(Instant::now());
+        }
         match result {
             // Stopped while it started: it ends at once.
             Ok(_) if self.direct_stop || self.direct_state != DirectState::Starting => {
                 self.stop_link();
                 self.direct_stop = false;
+                self.link_owner = None;
                 self.direct_state = DirectState::Off;
             }
             Ok(hosted) => {
@@ -2173,13 +2810,45 @@ impl Actor {
                 *lock(&self.ctx.hosted) = Some(hosted);
                 // Said before the new invitations that carry it.
                 self.emit_status();
-                self.create_invitation();
+                if self.carries_link() {
+                    self.create_invitation();
+                }
                 self.refresh_waiting();
                 return;
             }
-            Err(why) => self.direct_state = DirectState::Failed(why),
+            // The user's own start says why on Receive; one a handover or
+            // an offer started says it in the diagnostics and to the
+            // device that asked (ADR-020), and Receive shows the link off.
+            Err(why) => {
+                self.direct_state = if self.link_owner == Some(LinkOwner::User) {
+                    DirectState::Failed(why)
+                } else {
+                    DirectState::Off
+                };
+                self.link_owner = None;
+                lock(&self.ctx.hosting_for).clear();
+            }
         }
         self.emit_status();
+    }
+
+    /// Whether a new invitation shows the link once up: the user started
+    /// it (Receive's button, Send's invitation), or an invitation shows.
+    /// A link a handover started answers that device alone.
+    fn carries_link(&self) -> bool {
+        self.link_owner == Some(LinkOwner::User) || self.shown_invitation.is_some()
+    }
+
+    /// Whether something waits on the hosted network: a handover or an
+    /// offer to answer with it, a request not yet answered (its sender may
+    /// have come over it), or a transfer running over it.
+    fn link_in_use(&self) -> bool {
+        !self.pending_handovers.is_empty()
+            || !self.ble_offers.is_empty()
+            || self.transfers.values().any(|t| {
+                t.snap.state == TransferState::Requested
+                    || (t.running && t.snap.route == Some(Route::PeerToPeer))
+            })
     }
 
     /// Stops hosting once no incoming transfer runs over the network (a
@@ -2193,34 +2862,38 @@ impl Actor {
             DirectState::Hosting { .. } => {}
             DirectState::Failed(_) => {
                 self.direct_state = DirectState::Off;
+                self.link_owner = None;
                 self.emit_status();
                 return;
             }
             DirectState::Off | DirectState::Unavailable => return,
         }
         // Received, or sent to a device that joined it to take a waiting
-        // transfer (phase 5).
-        let in_use = self
-            .transfers
-            .values()
-            .any(|t| t.running && t.snap.route == Some(Route::PeerToPeer));
-        if in_use {
+        // transfer (phase 5), or a device still to come over it.
+        if self.link_in_use() {
             self.direct_stop = true;
             return;
         }
         self.direct_stop = false;
+        self.link_owner = None;
+        self.handover_hosted = None;
         // No new invitation carries it from now on; the state says Off once
         // the platform has stopped it (`Internal::DirectStopped`).
         lock(&self.ctx.hosted).take();
+        if self.shown_invitation.is_some() {
+            self.create_invitation();
+        }
         self.refresh_waiting();
         self.stop_link();
     }
 
     /// Stops the platform's network off the engine's thread, then says so.
-    fn stop_link(&self) {
+    fn stop_link(&mut self) {
+        lock(&self.ctx.hosting_for).clear();
         let Some(link) = self.ctx.direct.clone() else {
             return;
         };
+        self.link_stopping = true;
         let internal = self.ctx.internal.clone();
         tokio::task::spawn_blocking(move || {
             link.stop();
@@ -2232,9 +2905,18 @@ impl Actor {
 
     fn internal(&mut self, message: Internal) {
         match message {
+            Internal::ClipArrived(arrived) => self.clip_arrived(*arrived),
+            Internal::ClipDelivered {
+                peer,
+                item_id,
+                outcome,
+            } => self.clip_delivered(peer, item_id, outcome),
             Internal::Discovery(event) => self.discovery_event(event),
             Internal::Offer(arrived) => self.offer_arrived(*arrived),
             Internal::PairingUsed { code, by } => {
+                // Used up: Receive offers a new one (no new one follows
+                // it on its own).
+                self.shown_code = None;
                 // The code's flag leaves the advertisement at once.
                 self.readvertise();
                 self.emit(Event::PairingUsed { code, by });
@@ -2251,6 +2933,9 @@ impl Actor {
                     self.emit(Event::RequestClosed(id));
                     self.emit(Event::TransferRemoved(id));
                 }
+                if self.direct_stop {
+                    self.stop_hosting_when_idle();
+                }
             }
             Internal::IncomingEnded {
                 id,
@@ -2265,11 +2950,19 @@ impl Actor {
             Internal::DirectHosted(result) => self.direct_hosted(result),
             Internal::Ble(events) => self.ble_events(events),
             Internal::RadioStarted(result) => match result {
-                Ok(()) => self.radio_failed = None,
+                Ok(()) => {
+                    self.radio_failed = None;
+                    // Started for a card no longer wanted (hidden meanwhile):
+                    // that state stands.
+                    if self.radio_card.is_some() {
+                        self.radio_is(dexdrop_core::api::RadioState::Looking);
+                    }
+                }
                 Err(why) => {
                     tracing::info!("Bluetooth: {why}");
                     self.radio_card = None;
                     self.radio_failed = Some(Instant::now());
+                    self.radio_is(dexdrop_core::api::RadioState::Unavailable(why));
                 }
             },
             Internal::RelayKnown => {
@@ -2285,11 +2978,18 @@ impl Actor {
                 self.refresh_waiting();
             }
             Internal::DirectStopped => {
+                self.link_stopping = false;
                 if lock(&self.ctx.hosted).is_none()
                     && matches!(self.direct_state, DirectState::Hosting { .. })
                 {
                     self.direct_state = DirectState::Off;
                     self.emit_status();
+                }
+                // Asked for while it stopped: started now.
+                if let Some(aware) = self.start_after_stop.take()
+                    && self.direct_state == DirectState::Starting
+                {
+                    self.spawn_host(aware);
                 }
             }
             Internal::ManifestReady {
@@ -2379,6 +3079,7 @@ impl Actor {
                     key,
                     token,
                     expires: unix_now() + DEFAULT_TTL_SECS,
+                    since: Instant::now(),
                 };
                 self.ble_offer(offer, id);
             }
@@ -2480,17 +3181,9 @@ impl Actor {
     fn discovery_event(&mut self, event: DiscoveryEvent) {
         match event {
             DiscoveryEvent::Found(mut found) => {
-                // Addresses are added to, not replaced: an announcement
-                // claiming a device's ID with another address cannot make
-                // the real one unreachable (the TLS identity is checked at
-                // each address anyway).
                 let mut peers = lock(&self.ctx.peers);
                 if let Some(known) = peers.get(&found.peer_id) {
-                    for addr in &known.addrs {
-                        if !found.addrs.contains(addr) && found.addrs.len() < 8 {
-                            found.addrs.push(*addr);
-                        }
-                    }
+                    merge_addrs(&mut found.addrs, &known.addrs);
                 }
                 let peer = found.peer_id;
                 peers.insert(peer, found);
@@ -2501,6 +3194,8 @@ impl Actor {
                 // Back in sight: a send to it that stopped for want of a
                 // link starts again now, not when someone taps Retry.
                 self.nudge(Some(peer));
+                // And the latest clipboard item, while it is fresh.
+                self.clip_nudge(peer);
             }
             DiscoveryEvent::Lost(id) => {
                 if lock(&self.ctx.peers).contains_key(&id) {
@@ -2508,6 +3203,12 @@ impl Actor {
                 }
             }
             DiscoveryEvent::Unavailable(reason) => {
+                // What it found fades as if lost: kept for ever, a device
+                // gone meanwhile stayed listed until discovery came back.
+                let fade_at = Instant::now() + FADE;
+                for id in lock(&self.ctx.peers).keys() {
+                    self.fading.entry(*id).or_insert(fade_at);
+                }
                 self.discovery_status = DiscoveryStatus::Unavailable(reason);
                 self.emit_status();
                 // Not for good: it starts again after a while (doubling, to
@@ -2655,7 +3356,7 @@ impl Actor {
             trusted: trusted.is_some(),
             via_invitation,
             destination,
-            free_space: dexdrop_core::fsutil::available_space(
+            free_space: self.free_space(
                 settings
                     .download_dir
                     .as_deref()
@@ -2820,6 +3521,28 @@ impl Actor {
     }
 
     fn housekeeping(&mut self) {
+        // A direct link still starting past the hosting budget: what waits
+        // for it is answered without it, in time for the asker (which
+        // would otherwise give up with nothing). The link may still come up
+        // and serve the asker's next try.
+        let budget = self.config.hosting_budget;
+        let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_handovers)
+            .into_iter()
+            .partition(|(_, _, at)| at.elapsed() >= budget);
+        self.pending_handovers = waiting;
+        let (late_offers, offers): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ble_offers)
+            .into_iter()
+            .partition(|o| o.since.elapsed() >= budget);
+        self.ble_offers = offers;
+        if !late.is_empty() || !late_offers.is_empty() {
+            self.ctx
+                .direct_failed("the direct link did not start in time; answered without it");
+        }
+        for (id, request, _) in late {
+            let answer = self.handover_invitation(request.aware);
+            self.answer_handover(id, &request, answer);
+        }
+        self.send_these_offers(late_offers);
         // A direct link a handover started, unused for a while: stopped
         // (a transfer over it keeps it until it ends).
         if self
@@ -2827,9 +3550,23 @@ impl Actor {
             .is_some_and(|at| at.elapsed() > HANDOVER_HOSTING)
         {
             self.handover_hosted = None;
-            if !self.showing_invitation {
+            // The user's own link stays while Receive shows.
+            if self.link_owner != Some(LinkOwner::User) {
                 self.stop_hosting_when_idle();
             }
+        }
+        // Receive's code and QR code are made anew as they run out, while
+        // the page shows (ADR-020).
+        let now = unix_now();
+        if self.shown_code.is_some_and(|expires| now >= expires) {
+            self.new_code();
+        }
+        let before = RENEW_BEFORE_SECS.min(self.config.invitation_ttl / 4);
+        if self
+            .shown_invitation
+            .is_some_and(|expires| now + before >= expires)
+        {
+            self.create_invitation();
         }
         // Devices lost a while ago and not seen since go from the list.
         let now = Instant::now();
@@ -2844,6 +3581,22 @@ impl Actor {
             for id in &gone {
                 self.fading.remove(id);
                 peers.remove(id);
+            }
+            drop(peers);
+            self.emit_peers();
+        }
+        let gone: Vec<PeerId> = self
+            .radio_fading
+            .iter()
+            .filter(|(_, at)| now >= **at)
+            .map(|(id, _)| *id)
+            .collect();
+        if !gone.is_empty() {
+            let mut peers = lock(&self.ctx.ble_peers);
+            for id in &gone {
+                self.radio_fading.remove(id);
+                peers.remove(id);
+                self.proximity.forget(id);
             }
             drop(peers);
             self.emit_peers();
@@ -2882,7 +3635,7 @@ impl Actor {
             tokio::spawn(async move { endpoint.network_change().await });
         }
         if changed {
-            if self.showing_invitation {
+            if self.shown_invitation.is_some() {
                 self.create_invitation();
             }
             self.refresh_waiting();
@@ -3011,23 +3764,41 @@ impl Actor {
     }
 
     fn emit_peers(&self) {
+        let radio = lock(&self.ctx.ble_peers);
+        let via_radio = |id: &PeerId| {
+            radio
+                .get(id)
+                .map(|p| (p.bluetooth(), p.aware()))
+                .unwrap_or_default()
+        };
         let mut peers: Vec<PeerInfo> = lock(&self.ctx.peers)
             .values()
-            .map(|d| PeerInfo {
-                peer_id: d.peer_id,
-                name: d.name.clone(),
-                platform: d.platform.clone(),
-                fingerprint: d.peer_id.fingerprint(),
-                trusted: self.trust.get(&d.peer_id).is_some(),
-                code_open: d.code_open,
-                last_rate: self.last_rate(&d.peer_id),
-                nearby: true,
-                avatar: d.avatar.clone(),
+            .map(|d| {
+                let (bluetooth, aware) = via_radio(&d.peer_id);
+                PeerInfo {
+                    peer_id: d.peer_id,
+                    name: d.name.clone(),
+                    platform: d.platform.clone(),
+                    fingerprint: d.peer_id.fingerprint(),
+                    trusted: self.trust.get(&d.peer_id).is_some(),
+                    code_open: d.code_open,
+                    last_rate: self.last_rate(&d.peer_id),
+                    nearby: true,
+                    avatar: d.avatar.clone(),
+                    via: Via {
+                        network: true,
+                        bluetooth,
+                        aware,
+                    },
+                    proximity: self.proximity.proximity(&d.peer_id),
+                    reach: self.proximity.reach(&d.peer_id),
+                }
             })
             .collect();
-        // Devices in Bluetooth range only: nearby too, reached through a
-        // handover.
-        for (id, in_range) in lock(&self.ctx.ble_peers).iter() {
+        // Devices in radio range only (Bluetooth, Wi-Fi Aware): nearby too,
+        // reached through a handover. One also on the network is listed
+        // once, above, with both ways.
+        for (id, in_range) in radio.iter() {
             if peers.iter().any(|p| p.peer_id == *id) {
                 continue;
             }
@@ -3042,8 +3813,16 @@ impl Actor {
                 last_rate: self.last_rate(id),
                 nearby: true,
                 avatar: card.avatar.clone(),
+                via: Via {
+                    network: false,
+                    bluetooth: in_range.bluetooth(),
+                    aware: in_range.aware(),
+                },
+                proximity: self.proximity.proximity(id),
+                reach: self.proximity.reach(id),
             });
         }
+        drop(radio);
         // Known devices not on this network: over the internet.
         if self.ctx.remote.is_some() {
             for k in &lock(&self.ctx.known).peers {
@@ -3060,12 +3839,17 @@ impl Actor {
                     last_rate: self.last_rate(&k.peer_id),
                     nearby: false,
                     avatar: k.avatar.clone(),
+                    via: Via::default(),
+                    proximity: Proximity::Far,
+                    reach: dexdrop_core::api::Reach::Unknown,
                 });
             }
         }
+        // Held close first (ADR-019), then trusted, then by name.
         peers.sort_by(|a, b| {
-            b.trusted
-                .cmp(&a.trusted)
+            b.proximity
+                .cmp(&a.proximity)
+                .then_with(|| b.trusted.cmp(&a.trusted))
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         self.emit(Event::Peers(peers));
@@ -3141,9 +3925,18 @@ impl Actor {
                     Outcome::Cancelled => "cancelled",
                     Outcome::Failed(_) => "failed",
                 };
+                // How it went: a send to a device in radio range that went
+                // over the internet says so here (ADR-019).
+                let route = match e.route {
+                    None => "unknown",
+                    Some(Route::Nearby) => "network",
+                    Some(Route::PeerToPeer) => "direct_link",
+                    Some(Route::Direct) => "internet",
+                    Some(Route::Relayed) => "internet_relayed",
+                };
                 format!(
-                    "{{\"direction\":\"{:?}\",\"peer_platform\":\"{}\",\"files\":{},\"bytes\":{},\"outcome\":\"{}\"}}",
-                    e.direction, e.peer_platform, e.files, e.bytes, outcome
+                    "{{\"direction\":\"{:?}\",\"peer_platform\":\"{}\",\"files\":{},\"bytes\":{},\"outcome\":\"{}\",\"route\":\"{}\"}}",
+                    e.direction, e.peer_platform, e.files, e.bytes, outcome, route
                 )
             })
             .collect();
@@ -3153,7 +3946,7 @@ impl Actor {
             DiscoveryStatus::Unavailable(_) => "unavailable",
         };
         format!(
-            "{{\n  \"app_version\": \"{}\",\n  \"protocol\": {},\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"platform\": \"{}\",\n  \"transport\": \"tcp+tls1.3\",\n  \"identity_key\": \"{}\",\n  \"discovery\": \"{}\",\n  \"interfaces\": {},\n  \"nearby_devices\": {},\n  \"transfers_by_state\": {:?},\n  \"recent\": [{}]\n}}\n",
+            "{{\n  \"app_version\": \"{}\",\n  \"protocol\": {},\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"platform\": \"{}\",\n  \"transport\": \"tcp+tls1.3\",\n  \"identity_key\": \"{}\",\n  \"discovery\": \"{}\",\n  \"interfaces\": {},\n  \"nearby_devices\": {},\n  \"transfers_by_state\": {:?},\n  \"recent\": [{}],\n  \"direct_link\": {}\n}}\n",
             env!("CARGO_PKG_VERSION"),
             dexdrop_core::protocol::PROTOCOL_VERSION,
             std::env::consts::OS,
@@ -3165,7 +3958,73 @@ impl Actor {
             lock(&self.ctx.peers).len(),
             by_state,
             outcomes.join(","),
+            self.direct_report(),
         )
+    }
+
+    /// The direct link's part of the diagnostics: what it does now and why
+    /// it was last not used.
+    fn direct_report(&self) -> String {
+        let state = match &self.direct_state {
+            DirectState::Unavailable => "unavailable".to_owned(),
+            DirectState::Off => "off".to_owned(),
+            DirectState::Starting => "starting".to_owned(),
+            DirectState::Hosting { band, .. } => format!("hosting ({band:?})"),
+            DirectState::Failed(why) => format!("failed: {why}"),
+        };
+        let failures: Vec<String> = lock(&self.ctx.direct_failure)
+            .iter()
+            .map(|(at, why)| format!("{why} ({} s ago)", unix_now().saturating_sub(*at)))
+            .collect();
+        let last = failures.first().cloned();
+        let (host, join, aware, why) = match &self.ctx.direct {
+            Some(d) => (d.can_host(), d.can_join(), d.can_aware(), d.unavailable()),
+            None => (
+                false,
+                false,
+                false,
+                Some("No direct link on this platform.".into()),
+            ),
+        };
+        format!(
+            "{{\"state\": {}, \"can_host\": {host}, \"can_join\": {join}, \"can_aware\": {aware}, \"unavailable\": {}, \"last_failure\": {}, \"failures\": {}}}",
+            serde_json::Value::String(state),
+            why.map_or(serde_json::Value::Null, serde_json::Value::String),
+            last.map_or(serde_json::Value::Null, serde_json::Value::String),
+            serde_json::Value::from(failures),
+        )
+    }
+}
+
+/// The diagnostics report with the radio's part (ADR-018): what the app
+/// was told (`state`) and the platform's own line (`status`: advertising,
+/// scanning, devices heard, cards read, the last failure). `report` is the
+/// engine's JSON object; the radio's is added as its last field.
+fn with_radio(
+    report: &str,
+    state: Option<&dexdrop_core::api::RadioState>,
+    status: Option<&str>,
+) -> String {
+    use dexdrop_core::api::RadioState;
+    let state = match state {
+        None => "none".to_owned(),
+        Some(RadioState::Looking) => "looking".to_owned(),
+        Some(RadioState::Hidden) => "hidden".to_owned(),
+        Some(RadioState::Unavailable(why)) => format!("unavailable: {why}"),
+    };
+    let field = format!(
+        "  \"bluetooth\": {{\"state\": {}, \"radio\": {}}}\n",
+        serde_json::Value::String(state),
+        status.map_or(serde_json::Value::Null, |s| serde_json::Value::String(
+            s.to_owned()
+        )),
+    );
+    match report.rfind('}') {
+        Some(end) => {
+            let body = report[..end].trim_end();
+            format!("{body},\n{field}}}\n")
+        }
+        None => report.to_owned(),
     }
 }
 
@@ -3393,6 +4252,52 @@ mod listener_tests {
     async fn the_listener_binds() {
         let listener = bind_listener(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0).unwrap();
         assert_ne!(listener.local_addr().unwrap().port(), 0);
+    }
+}
+
+/// A device's addresses from its newest resolution (`found`), first. Of
+/// the earlier ones (`known`), only those of a family it did not bring stay
+/// (Android resolves one address at a time): a device that moved to another
+/// network leaves no stale IPv4 behind to dial, and an announcement claiming
+/// its ID cannot take the place of both its families (the TLS identity is
+/// checked at each address anyway). Eight at most.
+fn merge_addrs(found: &mut Vec<SocketAddr>, known: &[SocketAddr]) {
+    let has_v4 = found.iter().any(SocketAddr::is_ipv4);
+    let has_v6 = found.iter().any(SocketAddr::is_ipv6);
+    for addr in known {
+        let covered = if addr.is_ipv4() { has_v4 } else { has_v6 };
+        if !covered && !found.contains(addr) && found.len() < 8 {
+            found.push(*addr);
+        }
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::merge_addrs;
+    use std::net::SocketAddr;
+
+    fn a(s: &str) -> SocketAddr {
+        s.parse().unwrap()
+    }
+
+    /// A device that moved to another network is dialed at its new
+    /// address only; one resolved a family at a time keeps the other.
+    #[test]
+    fn the_newest_resolution_replaces_its_family() {
+        let mut found = vec![a("192.168.2.7:4000")];
+        merge_addrs(
+            &mut found,
+            &[a("192.168.1.7:4000"), a("[2001:db8::7]:4000")],
+        );
+        assert_eq!(found, vec![a("192.168.2.7:4000"), a("[2001:db8::7]:4000")]);
+
+        let mut found = vec![a("[2001:db8::8]:4000")];
+        merge_addrs(
+            &mut found,
+            &[a("192.168.1.7:4000"), a("[2001:db8::7]:4000")],
+        );
+        assert_eq!(found, vec![a("[2001:db8::8]:4000"), a("192.168.1.7:4000")]);
     }
 }
 

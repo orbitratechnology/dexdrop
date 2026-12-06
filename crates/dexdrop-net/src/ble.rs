@@ -16,7 +16,9 @@
 //!
 //! The sender then dials that invitation as it dials a scanned one: the
 //! network in common, the direct link, the internet. Bluetooth carries a
-//! few hundred bytes, never the files.
+//! few hundred bytes, never the files: besides handovers, only a short
+//! text copied on a trusted device with no network in common (Universal
+//! Clipboard, ADR-024), sealed and signed on the same characteristic.
 //!
 //! The platform's radio implements [`Radio`]; [`Loopback`] stands in for
 //! it in tests, connecting the radios of one process.
@@ -34,6 +36,10 @@ use dexdrop_core::PeerId;
 mod android;
 #[cfg(target_os = "android")]
 pub use android::AndroidRadio;
+#[cfg(target_os = "android")]
+mod aware;
+#[cfg(target_os = "android")]
+pub use aware::AwareRadio;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -78,6 +84,43 @@ pub enum RadioEvent {
     /// Bluetooth was turned on or off (where the system says so): the
     /// radio is started again at once, or stopped until it is back.
     Switched { on: bool },
+    /// A device whose card was read was heard again: how strongly, or how
+    /// far (ADR-019). `at_ms` is the radio's clock in milliseconds (any
+    /// origin, only differences count), so readings batched between polls
+    /// keep their timing.
+    Heard {
+        handle: String,
+        at_ms: u64,
+        sample: Sample,
+    },
+}
+
+/// One reading of how close a device is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sample {
+    /// Received signal strength, in dBm (Bluetooth).
+    Rssi(i16),
+    /// A measured distance, in millimetres (Wi-Fi Aware ranging).
+    DistanceMm(u32),
+}
+
+/// The prefix of a Wi-Fi Aware radio's handles: what tells its devices
+/// from Bluetooth's in [`Multi`] and in the device list.
+pub const AWARE_PREFIX: &str = "aware:";
+
+/// Whether `handle` reaches its device over Wi-Fi Aware.
+pub fn is_aware(handle: &str) -> bool {
+    handle.starts_with(AWARE_PREFIX)
+}
+
+/// Milliseconds on a monotonic clock shared by the radios of this
+/// process (for [`RadioEvent::Heard`]).
+pub fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// A platform's Bluetooth: advertising, scanning, and the GATT exchanges.
@@ -95,13 +138,27 @@ pub trait Radio: Send + Sync + fmt::Debug + 'static {
     /// Writes `request` to the device `handle` reaches and returns its
     /// answer; blocks until then or [`HANDOVER_TIMEOUT`].
     fn exchange(&self, handle: &str, request: &[u8]) -> Result<Vec<u8>, String>;
+    /// The app has files to send and is in front: scan (and advertise) as
+    /// often as the platform allows, so a device brought close is heard
+    /// within a fraction of a second (ADR-019); otherwise the radio's
+    /// usual, gentler pace.
+    fn seeking(&self, _on: bool) {}
+    /// One line on what runs and what failed, for diagnostics (Settings ›
+    /// Export diagnostics); `None` where the radio has nothing to say.
+    fn status(&self) -> Option<String> {
+        None
+    }
 }
 
-/// This platform's radio: Android, iPhones, Macs, Linux and Windows.
+/// This platform's radio: Android (Bluetooth and Wi-Fi Aware, as one:
+/// [`Multi`]), iPhones, Macs, Linux and Windows.
 pub fn platform() -> Option<Arc<dyn Radio>> {
     #[cfg(target_os = "android")]
     if crate::jvm::has_context() {
-        return Some(Arc::new(AndroidRadio));
+        return Some(Arc::new(Multi::new(vec![
+            Arc::new(AndroidRadio),
+            Arc::new(AwareRadio),
+        ])));
     }
     #[cfg(target_vendor = "apple")]
     return Some(Arc::new(AppleRadio::default()));
@@ -158,11 +215,307 @@ impl Card {
     }
 }
 
-/// A device in Bluetooth range: its card, and the radio's way to it.
+/// The most a Wi-Fi Aware service's information carries (Android's usual
+/// limit): the card that goes there is cut to fit ([`fit_card`]).
+pub const AWARE_CARD: usize = 255;
+
+/// `card`'s bytes in at most `max`: without its avatar, then with a shorter
+/// name, if need be (the peer ID always whole).
+pub fn fit_card(card: &Card, max: usize) -> Vec<u8> {
+    let bytes = card.encode();
+    if bytes.len() <= max {
+        return bytes;
+    }
+    let mut card = Card {
+        avatar: None,
+        ..card.clone()
+    };
+    loop {
+        let bytes = card.encode();
+        if bytes.len() <= max || card.name.is_empty() {
+            return bytes;
+        }
+        card.name.pop();
+    }
+}
+
+/// Hex's bytes (the Android bridges' way to carry them).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// A reading Android took at `at` (its clock), placed on this process's
+/// ([`now_ms`]): `here` is this process's time and `there` Android's at
+/// the poll that brought it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn place(here: u64, there: u64, at: u64) -> u64 {
+    here.saturating_sub(there.saturating_sub(at))
+}
+
+/// The events of an Android bridge's poll: lines of fields separated by
+/// U+0001: `seen␁handle␁card`, `lost␁handle`, `req␁id␁handle␁bytes`, `on`,
+/// `off`, and last `now␁at` (Android's clock at the poll); other kinds go
+/// to `extra` (the kind, its fields, this process's time, Android's).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn android_lines(
+    text: &str,
+    extra: impl Fn(&str, &[&str], u64, Option<u64>) -> Option<RadioEvent>,
+) -> Vec<RadioEvent> {
+    let here = now_ms();
+    let there: Option<u64> = text.lines().rev().find_map(|line| {
+        line.strip_prefix("now\u{1}")
+            .and_then(|at| at.trim().parse().ok())
+    });
+    text.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split(SEP).collect();
+            match f.as_slice() {
+                ["seen", handle, card] => Some(RadioEvent::Seen {
+                    handle: (*handle).to_owned(),
+                    card: Card::decode(&unhex(card)?)?,
+                }),
+                ["lost", handle] => Some(RadioEvent::Lost {
+                    handle: (*handle).to_owned(),
+                }),
+                ["req", id, from, bytes] => Some(RadioEvent::Request {
+                    id: id.parse().ok()?,
+                    from: (*from).to_owned(),
+                    request: unhex(bytes)?,
+                }),
+                ["on"] => Some(RadioEvent::Switched { on: true }),
+                ["off"] => Some(RadioEvent::Switched { on: false }),
+                ["now", _] => None,
+                [kind, rest @ ..] => extra(kind, rest, here, there),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// A device in range of a radio: its card, and each radio's way to it
+/// (Bluetooth's, Wi-Fi Aware's: [`is_aware`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InRange {
-    pub handle: String,
+    pub handles: Vec<String>,
     pub card: Card,
+}
+
+impl InRange {
+    /// Over Bluetooth.
+    pub fn bluetooth(&self) -> bool {
+        self.handles.iter().any(|h| !is_aware(h))
+    }
+
+    /// Over Wi-Fi Aware.
+    pub fn aware(&self) -> bool {
+        self.handles.iter().any(|h| is_aware(h))
+    }
+
+    /// The way to ask it for a handover: Wi-Fi Aware's when this device can
+    /// use Aware (its answer then carries an Aware data path), else
+    /// Bluetooth's; of each, the one it was seen by last (`handles` keeps
+    /// the newest last: an earlier one may be a session since closed).
+    pub fn handle(&self, can_aware: bool) -> Option<&str> {
+        let aware = self.handles.iter().rfind(|h| is_aware(h));
+        let bluetooth = self.handles.iter().rfind(|h| !is_aware(h));
+        if can_aware {
+            aware.or(bluetooth)
+        } else {
+            bluetooth.or(aware)
+        }
+        .map(String::as_str)
+    }
+}
+
+// ------------------------------------------------------------------ multi
+
+/// Several radios as one (Bluetooth and Wi-Fi Aware): each started with
+/// the card and polled in turn, a handover going to the radio whose
+/// handle it is. One that cannot start (off, absent) does not stop the
+/// others; it is tried again on its own, every [`MULTI_RETRY`] and when
+/// it says it is back.
+#[derive(Debug)]
+pub struct Multi {
+    radios: Vec<Arc<dyn Radio>>,
+    state: Mutex<MultiState>,
+}
+
+#[derive(Debug, Default)]
+struct MultiState {
+    card: Option<Card>,
+    /// Per radio: started, or when it last failed.
+    started: Vec<Option<bool>>,
+    failed_at: Vec<Option<std::time::Instant>>,
+    /// Whether any radio runs, as the engine last heard (`start`'s answer,
+    /// then [`RadioEvent::Switched`]); `None` while stopped.
+    told: Option<bool>,
+}
+
+/// How long a radio of [`Multi`] that could not start waits to be tried
+/// again.
+pub const MULTI_RETRY: Duration = Duration::from_secs(30);
+
+impl Multi {
+    /// `radios`: Bluetooth first, then Wi-Fi Aware (whose handles start
+    /// with [`AWARE_PREFIX`]).
+    pub fn new(radios: Vec<Arc<dyn Radio>>) -> Self {
+        let n = radios.len();
+        Multi {
+            radios,
+            state: Mutex::new(MultiState {
+                card: None,
+                started: vec![None; n],
+                failed_at: vec![None; n],
+                told: None,
+            }),
+        }
+    }
+
+    fn radio_for(&self, handle: &str) -> Option<&Arc<dyn Radio>> {
+        // Bluetooth's handles never start with the Aware prefix; the last
+        // radio is Aware's when there are two.
+        if is_aware(handle) {
+            self.radios.last()
+        } else {
+            self.radios.first()
+        }
+    }
+
+    fn start_one(&self, i: usize, card: &Card) -> Result<(), String> {
+        let result = self.radios[i].start(card);
+        let mut state = lock(&self.state);
+        state.started[i] = Some(result.is_ok());
+        state.failed_at[i] = result.is_err().then(std::time::Instant::now);
+        result
+    }
+}
+
+impl Radio for Multi {
+    fn start(&self, card: &Card) -> Result<(), String> {
+        lock(&self.state).card = Some(card.clone());
+        let mut why = Vec::new();
+        let mut any = false;
+        for i in 0..self.radios.len() {
+            match self.start_one(i, card) {
+                Ok(()) => any = true,
+                Err(e) => why.push(e),
+            }
+        }
+        lock(&self.state).told = Some(any);
+        if any || self.radios.is_empty() {
+            Ok(())
+        } else {
+            Err(why.join(" "))
+        }
+    }
+
+    fn stop(&self) {
+        {
+            let mut state = lock(&self.state);
+            state.card = None;
+            state.told = None;
+            state.started.iter_mut().for_each(|s| *s = None);
+        }
+        for radio in &self.radios {
+            radio.stop();
+        }
+    }
+
+    fn poll(&self) -> Vec<RadioEvent> {
+        let mut events = Vec::new();
+        let card = lock(&self.state).card.clone();
+        for (i, radio) in self.radios.iter().enumerate() {
+            // One that could not start is tried again on its own.
+            let retry = card.is_some() && {
+                let state = lock(&self.state);
+                state.started[i] != Some(true)
+                    && state.failed_at[i].is_none_or(|at| at.elapsed() >= MULTI_RETRY)
+            };
+            if retry && let Some(card) = &card {
+                let _ = self.start_one(i, card);
+            }
+            for event in radio.poll() {
+                match event {
+                    // Each radio's own switch: it alone starts again (on),
+                    // or waits (off; it said what it lost).
+                    RadioEvent::Switched { on } => {
+                        if on && let Some(card) = &card {
+                            let _ = self.start_one(i, card);
+                        } else if !on {
+                            let mut state = lock(&self.state);
+                            state.started[i] = Some(false);
+                            state.failed_at[i] = Some(std::time::Instant::now());
+                        }
+                    }
+                    // Ids are each radio's own: numbered so the answer
+                    // goes back to the radio that was asked.
+                    RadioEvent::Request { id, from, request } => events.push(RadioEvent::Request {
+                        id: id * self.radios.len() as u64 + i as u64,
+                        from,
+                        request,
+                    }),
+                    other => events.push(other),
+                }
+            }
+        }
+        // Each radio's switch stays here; the engine hears when all are
+        // off (the last one turned off: nothing looks any more) and when
+        // one runs again. Without it, Settings said "looking" with both
+        // off (seen on a phone).
+        let mut state = lock(&self.state);
+        let any = state.started.contains(&Some(true));
+        if let Some(told) = state.told
+            && told != any
+        {
+            state.told = Some(any);
+            events.push(RadioEvent::Switched { on: any });
+        }
+        events
+    }
+
+    fn status(&self) -> Option<String> {
+        let state = lock(&self.state);
+        let lines: Vec<String> = self
+            .radios
+            .iter()
+            .enumerate()
+            .filter_map(|(i, radio)| {
+                let started = match state.started.get(i).copied().flatten() {
+                    Some(true) => "started",
+                    Some(false) => "not started",
+                    None => "stopped",
+                };
+                radio.status().map(|line| format!("{line} [{started}]"))
+            })
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("; "))
+    }
+
+    fn respond(&self, id: u64, answer: &[u8]) {
+        let n = self.radios.len().max(1) as u64;
+        if let Some(radio) = self.radios.get((id % n) as usize) {
+            radio.respond(id / n, answer);
+        }
+    }
+
+    fn exchange(&self, handle: &str, request: &[u8]) -> Result<Vec<u8>, String> {
+        self.radio_for(handle)
+            .ok_or("No radio reaches the device.")?
+            .exchange(handle, request)
+    }
+
+    fn seeking(&self, on: bool) {
+        for radio in &self.radios {
+            radio.seeking(on);
+        }
+    }
 }
 
 /// A handover request: who asks (a claim; TLS checks it when connecting),
@@ -180,6 +533,11 @@ pub struct Request {
     /// The requester can host a network: a device that cannot (an iPhone,
     /// a Mac) answers with [`host_for_me`] rather than an invitation.
     pub hosts: bool,
+    /// The requester already hosts a network for the device asked (it
+    /// answered that device's own handover): the device joins it and has
+    /// the files offered there ([`host_for_me`]) rather than host a second
+    /// (ADR-020). Set only then: versions before it refuse the bit.
+    pub hosting: bool,
     pub key: [u8; 32],
 }
 
@@ -194,14 +552,17 @@ impl Request {
         out.extend_from_slice(REQUEST);
         out.extend_from_slice(&self.from.0);
         out.push(
-            u8::from(self.need_direct) | (u8::from(self.aware) << 1) | (u8::from(self.hosts) << 2),
+            u8::from(self.need_direct)
+                | (u8::from(self.aware) << 1)
+                | (u8::from(self.hosts) << 2)
+                | (u8::from(self.hosting) << 3),
         );
         out.extend_from_slice(&self.key);
         out
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Request> {
-        if bytes.len() != 69 || &bytes[..4] != REQUEST || bytes[36] > 7 {
+        if bytes.len() != 69 || &bytes[..4] != REQUEST || bytes[36] > 15 {
             return None;
         }
         Some(Request {
@@ -209,6 +570,7 @@ impl Request {
             need_direct: bytes[36] & 1 == 1,
             aware: bytes[36] & 2 == 2,
             hosts: bytes[36] & 4 == 4,
+            hosting: bytes[36] & 8 == 8,
             key: bytes[37..69].try_into().ok()?,
         })
     }
@@ -356,10 +718,81 @@ pub fn read_offer(bytes: &[u8]) -> Option<([u8; 8], &[u8])> {
     (sealed.len() == len).then_some((from, sealed))
 }
 
-/// Whether what a device wrote so far is a whole message (a request, or an
-/// offer with all its bytes): a radio's server hands it to the engine then.
+/// Whether what a device wrote so far is a whole message (a request, an
+/// offer or a clipboard item with all its bytes): a radio's server hands it
+/// to the engine then.
 pub fn is_whole(bytes: &[u8]) -> bool {
-    Request::decode(bytes).is_some() || read_offer(bytes).is_some()
+    Request::decode(bytes).is_some()
+        || read_offer(bytes).is_some()
+        || read_clip_ask(bytes).is_some()
+        || read_clip_item(bytes).is_some()
+}
+
+// ------------------------------------------------- Universal Clipboard
+
+// A short text copied on a trusted device in Bluetooth range and on no
+// network in common goes over Bluetooth itself (ADR-024): no network to
+// bring up for a few hundred bytes. Two exchanges on the handover
+// characteristic: the sender asks with a fresh key, and the device answers
+// a single-use key sealed to it and signed ([`seal_answer`], as a
+// handover's invitation); the sender then writes the item sealed with that
+// key and signed with its identity (`clip::seal_ble`).
+
+const CLIP_ASK: &[u8; 4] = b"DXC1";
+const CLIP_ITEM: &[u8; 4] = b"DXC2";
+const CLIP_TAKEN: &[u8; 4] = b"DXC3";
+
+/// A clipboard item's ask: `DXC1`, the sender's peer ID (32), its fresh
+/// key (32).
+pub fn clip_ask(from: &PeerId, key: &[u8; 32]) -> Vec<u8> {
+    [CLIP_ASK.as_slice(), &from.0, key].concat()
+}
+
+/// A [`clip_ask`]'s sender and key.
+pub fn read_clip_ask(bytes: &[u8]) -> Option<(PeerId, [u8; 32])> {
+    let rest = bytes.strip_prefix(CLIP_ASK).filter(|r| r.len() == 64)?;
+    Some((
+        PeerId(rest[..32].try_into().ok()?),
+        rest[32..].try_into().ok()?,
+    ))
+}
+
+/// The item itself: `DXC2`, the sender's peer ID (32), the length (2,
+/// big-endian), the sealed item.
+pub fn clip_item(from: &PeerId, sealed: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(sealed.len()).unwrap_or(u16::MAX);
+    [CLIP_ITEM.as_slice(), &from.0, &len.to_be_bytes(), sealed].concat()
+}
+
+/// A [`clip_item`]'s sender and sealed item, once all of it came.
+pub fn read_clip_item(bytes: &[u8]) -> Option<(PeerId, &[u8])> {
+    let rest = bytes.strip_prefix(CLIP_ITEM)?;
+    let from = PeerId(rest.get(..32)?.try_into().ok()?);
+    let len = u16::from_be_bytes(rest.get(32..34)?.try_into().ok()?) as usize;
+    let sealed = rest.get(34..)?;
+    (sealed.len() == len).then_some((from, sealed))
+}
+
+/// What a device answers an item: `DXC3` and what it made of it.
+pub fn clip_taken(outcome: dexdrop_core::clipboard::ClipOutcome) -> Vec<u8> {
+    use dexdrop_core::clipboard::ClipOutcome;
+    let byte = match outcome {
+        ClipOutcome::Applied => 0,
+        ClipOutcome::Ignored => 1,
+        ClipOutcome::Refused => 2,
+    };
+    [CLIP_TAKEN.as_slice(), &[byte]].concat()
+}
+
+/// What a [`clip_taken`] answer says.
+pub fn read_clip_taken(bytes: &[u8]) -> Option<dexdrop_core::clipboard::ClipOutcome> {
+    use dexdrop_core::clipboard::ClipOutcome;
+    match bytes.strip_prefix(CLIP_TAKEN)? {
+        [0] => Some(ClipOutcome::Applied),
+        [1] => Some(ClipOutcome::Ignored),
+        [2] => Some(ClipOutcome::Refused),
+        _ => None,
+    }
 }
 
 /// Why a device refused an offer, from its answer.
@@ -462,6 +895,12 @@ pub struct Loopback(Arc<Shared>);
 
 struct Shared {
     handle: String,
+    /// Its signal as the others hear it (`None`: not heard).
+    signal: Mutex<Option<Sample>>,
+    /// Why it does not start, as a radio that is off or not allowed.
+    refusal: Mutex<Option<String>>,
+    /// Offers still to be lost on the way (as one written out of range).
+    lose_offers: std::sync::atomic::AtomicUsize,
     /// Radios see only those of their room (tests run side by side in one
     /// process).
     room: String,
@@ -493,10 +932,53 @@ impl Default for Loopback {
 impl Loopback {
     /// A radio that sees only the others of `room`.
     pub fn in_room(room: &str) -> Self {
+        Loopback::make(room.to_owned(), "")
+    }
+
+    /// A Wi-Fi Aware radio that sees only the other Aware radios of
+    /// `room` (its handles start with [`AWARE_PREFIX`]).
+    pub fn aware(room: &str) -> Self {
+        Loopback::make(format!("aware{SEP}{room}"), AWARE_PREFIX)
+    }
+
+    /// From now on it does not start, saying `why` (as "Bluetooth is
+    /// off."); `None`: it starts again.
+    pub fn refuse_to_start(&self, why: Option<&str>) {
+        *lock(&self.0.refusal) = why.map(str::to_owned);
+    }
+
+    /// The next `n` offers this radio writes do not arrive (as written to
+    /// a device that just went out of range).
+    pub fn lose_offers(&self, n: usize) {
+        self.0
+            .lose_offers
+            .store(n, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The others hear this radio at `rssi` dBm from now on (ADR-019).
+    pub fn set_rssi(&self, rssi: i16) {
+        *lock(&self.0.signal) = Some(Sample::Rssi(rssi));
+    }
+
+    /// The others measure this radio `mm` away from now on.
+    pub fn set_distance_mm(&self, mm: u32) {
+        *lock(&self.0.signal) = Some(Sample::DistanceMm(mm));
+    }
+
+    /// The others no longer hear how strongly (as an advertiser whose
+    /// readings stopped).
+    pub fn clear_signal(&self) {
+        *lock(&self.0.signal) = None;
+    }
+
+    fn make(room: String, prefix: &str) -> Self {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let shared = Arc::new(Shared {
-            handle: format!("loopback-{n}"),
-            room: room.to_owned(),
+            handle: format!("{prefix}loopback-{n}"),
+            signal: Mutex::new(None),
+            refusal: Mutex::new(None),
+            lose_offers: std::sync::atomic::AtomicUsize::new(0),
+            room,
             state: Mutex::new(State::default()),
             answered: Condvar::new(),
         });
@@ -525,8 +1007,24 @@ impl Loopback {
 
 impl Radio for Loopback {
     fn start(&self, card: &Card) -> Result<(), String> {
+        if let Some(why) = lock(&self.0.refusal).clone() {
+            return Err(why);
+        }
         lock(&self.0.state).card = Some(card.clone());
         Ok(())
+    }
+
+    fn status(&self) -> Option<String> {
+        // Its own state let go before the others' are read.
+        let started = lock(&self.0.state).card.is_some();
+        Some(format!(
+            "loopback={} seen={}",
+            if started { "started" } else { "stopped" },
+            self.others()
+                .iter()
+                .filter(|s| lock(&s.state).card.is_some())
+                .count()
+        ))
     }
 
     fn stop(&self) {
@@ -535,10 +1033,22 @@ impl Radio for Loopback {
 
     fn poll(&self) -> Vec<RadioEvent> {
         let mut events = Vec::new();
-        let now: HashMap<String, Card> = self
-            .others()
+        let others = self.others();
+        let now: HashMap<String, Card> = others
             .iter()
             .filter_map(|s| Some((s.handle.clone(), lock(&s.state).card.clone()?)))
+            .collect();
+        let at_ms = now_ms();
+        let heard: Vec<RadioEvent> = others
+            .iter()
+            .filter(|s| now.contains_key(&s.handle))
+            .filter_map(|s| {
+                Some(RadioEvent::Heard {
+                    handle: s.handle.clone(),
+                    at_ms,
+                    sample: (*lock(&s.signal))?,
+                })
+            })
             .collect();
         let mut state = lock(&self.0.state);
         if state.card.is_none() {
@@ -563,6 +1073,7 @@ impl Radio for Loopback {
             }
         }
         state.seen = now;
+        events.extend(heard);
         events.extend(state.requests.drain(..));
         events
     }
@@ -580,11 +1091,18 @@ impl Radio for Loopback {
     }
 
     fn exchange(&self, handle: &str, request: &[u8]) -> Result<Vec<u8>, String> {
+        if request.starts_with(OFFER) && take_one(&self.0.lose_offers) {
+            return Err("The device went out of range.".into());
+        }
         let target = self
             .others()
             .into_iter()
             .find(|s| s.handle == handle && lock(&s.state).card.is_some())
-            .ok_or("The device is out of Bluetooth range.")?;
+            .ok_or(if is_aware(handle) {
+                "The device is out of Wi-Fi Aware range."
+            } else {
+                "The device is out of Bluetooth range."
+            })?;
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // An empty answer: not yet.
         lock(&self.0.state).answers.insert(id, Vec::new());
@@ -608,9 +1126,37 @@ impl Radio for Loopback {
     }
 }
 
+/// Takes one from `count` if any is left (a compare-and-swap loop, which
+/// every toolchain has under the same name).
+fn take_one(count: &std::sync::atomic::AtomicUsize) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut now = count.load(SeqCst);
+    while now > 0 {
+        match count.compare_exchange(now, now - 1, SeqCst, SeqCst) {
+            Ok(_) => return true,
+            Err(seen) => now = seen,
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_is_reached_by_the_handle_it_was_seen_by_last() {
+        let in_range = InRange {
+            handles: vec![
+                format!("{AWARE_PREFIX}old"),
+                "bt".into(),
+                format!("{AWARE_PREFIX}new"),
+            ],
+            card: card(1, "Bob"),
+        };
+        assert_eq!(in_range.handle(true), Some(&*format!("{AWARE_PREFIX}new")));
+        assert_eq!(in_range.handle(false), Some("bt"));
+    }
 
     fn card(n: u8, name: &str) -> Card {
         Card {
@@ -631,17 +1177,19 @@ mod tests {
         assert_eq!(Card::decode(b"something else"), None);
 
         let (_, key) = fresh_key().unwrap();
-        for (need_direct, aware, hosts) in [
-            (false, false, false),
-            (true, false, true),
-            (true, true, false),
-            (true, true, true),
+        for (need_direct, aware, hosts, hosting) in [
+            (false, false, false, false),
+            (true, false, true, false),
+            (true, true, false, false),
+            (true, true, true, false),
+            (true, false, true, true),
         ] {
             let r = Request {
                 from: PeerId([3; 32]),
                 need_direct,
                 aware,
                 hosts,
+                hosting,
                 key,
             };
             assert_eq!(r.encode().len(), 69);
@@ -693,6 +1241,7 @@ mod tests {
             need_direct: false,
             aware: false,
             hosts: false,
+            hosting: false,
             key,
         };
         let sealed = seal_answer(&sender, &request, &Ok(invitation.clone()));
@@ -724,6 +1273,7 @@ mod tests {
                 need_direct: false,
                 aware: false,
                 hosts: false,
+                hosting: false,
                 key,
             };
             let answer = seal_answer(identity, &request, &Ok(invitation.clone()));
@@ -760,6 +1310,7 @@ mod tests {
             need_direct: false,
             aware: false,
             hosts: false,
+            hosting: false,
             key,
         };
         let refused = seal_answer(&device, &request, &Err("The device is hidden.".into()));
@@ -824,5 +1375,196 @@ mod tests {
                 .any(|e| matches!(e, RadioEvent::Lost { handle: h } if *h == handle))
         );
         assert!(a.exchange(&handle, b"hello").is_err());
+    }
+
+    #[test]
+    fn android_lines_read_every_kind_and_place_readings_in_time() {
+        let card = card(7, "Pixel");
+        let text = format!(
+            "seen\u{1}AA:BB\u{1}{}\nlost\u{1}CC:DD\nreq\u{1}3\u{1}AA:BB\u{1}0a0b\n\
+             rssi\u{1}AA:BB\u{1}-42\u{1}9900\non\nbogus\nnow\u{1}10000\n",
+            dexdrop_core::hex(&card.encode())
+        );
+        let events = android_lines(&text, |kind, f, here, there| match (kind, f) {
+            ("rssi", [handle, dbm, at]) => Some(RadioEvent::Heard {
+                handle: (*handle).to_owned(),
+                at_ms: place(here, there?, at.parse().ok()?),
+                sample: Sample::Rssi(dbm.parse().ok()?),
+            }),
+            _ => None,
+        });
+        assert_eq!(events.len(), 5, "{events:?}");
+        assert_eq!(
+            events[0],
+            RadioEvent::Seen {
+                handle: "AA:BB".into(),
+                card
+            }
+        );
+        assert_eq!(
+            events[2],
+            RadioEvent::Request {
+                id: 3,
+                from: "AA:BB".into(),
+                request: vec![10, 11]
+            }
+        );
+        assert!(matches!(
+            events[3],
+            RadioEvent::Heard {
+                sample: Sample::Rssi(-42),
+                ..
+            }
+        ));
+        assert_eq!(events[4], RadioEvent::Switched { on: true });
+        // Taken 100 ms before the poll: 100 ms before now here.
+        assert_eq!(place(5_000, 10_000, 9_900), 4_900);
+    }
+
+    #[test]
+    fn cards_fit_wifi_aware_without_losing_the_peer_id() {
+        let long = Card {
+            peer_id: PeerId([9; 32]),
+            name: "Ü".repeat(64),
+            platform: "android".into(),
+            avatar: Some("2:🦊".into()),
+        };
+        let bytes = fit_card(&long, AWARE_CARD);
+        assert!(bytes.len() <= AWARE_CARD, "{}", bytes.len());
+        let read = Card::decode(&bytes).unwrap();
+        assert_eq!(read.peer_id, long.peer_id);
+        assert!(read.name.starts_with("ÜÜÜ"));
+        let short = card(1, "Pixel");
+        assert_eq!(fit_card(&short, AWARE_CARD), short.encode());
+    }
+
+    /// Bluetooth that cannot start beside Aware that can: the two still
+    /// start as one, and the status line says which of them runs.
+    #[test]
+    fn multi_says_which_radio_runs() {
+        let room = "multi_says_which_radio_runs";
+        let bluetooth = Loopback::in_room(room);
+        bluetooth.refuse_to_start(Some("Bluetooth is off."));
+        let multi = Multi::new(vec![
+            Arc::new(bluetooth.clone()),
+            Arc::new(Loopback::aware(room)),
+        ]);
+        assert_eq!(
+            multi.status(),
+            Some("loopback=stopped seen=0 [stopped]; loopback=stopped seen=0 [stopped]".into())
+        );
+        multi.start(&card(1, "Pixel")).unwrap();
+        assert_eq!(
+            multi.status(),
+            Some("loopback=stopped seen=0 [not started]; loopback=started seen=0 [started]".into())
+        );
+        assert_eq!(Multi::new(Vec::new()).status(), None);
+    }
+
+    /// A radio the test switches on and off, as the user does in the
+    /// system's settings.
+    #[derive(Debug, Default)]
+    struct Switchable {
+        off: std::sync::atomic::AtomicBool,
+        said: Mutex<Vec<RadioEvent>>,
+    }
+
+    impl Switchable {
+        fn switch(&self, on: bool) {
+            self.off.store(!on, std::sync::atomic::Ordering::SeqCst);
+            lock(&self.said).push(RadioEvent::Switched { on });
+        }
+    }
+
+    impl Radio for Switchable {
+        fn start(&self, _: &Card) -> Result<(), String> {
+            if self.off.load(std::sync::atomic::Ordering::SeqCst) {
+                Err("Off.".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn stop(&self) {}
+        fn poll(&self) -> Vec<RadioEvent> {
+            std::mem::take(&mut *lock(&self.said))
+        }
+        fn respond(&self, _: u64, _: &[u8]) {}
+        fn exchange(&self, _: &str, _: &[u8]) -> Result<Vec<u8>, String> {
+            Err("Off.".into())
+        }
+    }
+
+    /// Each radio's own switch stays inside; the engine hears when the
+    /// last one turns off and when one is on again (a phone with both
+    /// off said "looking").
+    #[test]
+    fn multi_says_when_all_its_radios_are_off() {
+        let bluetooth = Arc::new(Switchable::default());
+        let aware = Arc::new(Switchable::default());
+        let multi = Multi::new(vec![bluetooth.clone(), aware.clone()]);
+        multi.start(&card(1, "Pixel")).unwrap();
+        assert_eq!(multi.poll(), Vec::new());
+
+        bluetooth.switch(false);
+        assert_eq!(multi.poll(), Vec::new(), "Wi-Fi Aware still looks");
+        aware.switch(false);
+        assert_eq!(multi.poll(), vec![RadioEvent::Switched { on: false }]);
+        assert_eq!(multi.poll(), Vec::new(), "said once");
+
+        bluetooth.switch(true);
+        assert_eq!(multi.poll(), vec![RadioEvent::Switched { on: true }]);
+
+        // Stopped (hidden): nothing to say until started again.
+        multi.stop();
+        bluetooth.switch(false);
+        assert_eq!(multi.poll(), Vec::new());
+    }
+
+    /// Bluetooth and Wi-Fi Aware as one radio: each device is seen on
+    /// each, a handover goes over the radio whose handle it is, and the
+    /// answer to a request goes back over the radio it came on.
+    #[test]
+    fn multi_radios_route_handovers_and_answers() {
+        let room = "multi_radios_route_handovers_and_answers";
+        let mine = Multi::new(vec![
+            Arc::new(Loopback::in_room(room)),
+            Arc::new(Loopback::aware(room)),
+        ]);
+        let theirs = Multi::new(vec![
+            Arc::new(Loopback::in_room(room)),
+            Arc::new(Loopback::aware(room)),
+        ]);
+        mine.start(&card(1, "A")).unwrap();
+        theirs.start(&card(2, "B")).unwrap();
+        let seen: Vec<String> = mine
+            .poll()
+            .into_iter()
+            .filter_map(|e| match e {
+                RadioEvent::Seen { handle, card } if card.name == "B" => Some(handle),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        let aware = seen.iter().find(|h| is_aware(h)).unwrap().clone();
+        let range = InRange {
+            handles: seen.clone(),
+            card: card(2, "B"),
+        };
+        assert!(range.bluetooth() && range.aware());
+        assert_eq!(range.handle(true), Some(aware.as_str()));
+        assert!(!is_aware(range.handle(false).unwrap()));
+        let asking = std::thread::spawn(move || mine.exchange(&aware, b"hello"));
+        let id = loop {
+            if let Some(id) = theirs.poll().into_iter().find_map(|e| match e {
+                RadioEvent::Request { id, request, .. } if request == b"hello" => Some(id),
+                _ => None,
+            }) {
+                break id;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(id % 2, 1, "numbered as the Aware radio's");
+        theirs.respond(id, b"hi");
+        assert_eq!(asking.join().unwrap().unwrap(), b"hi");
     }
 }

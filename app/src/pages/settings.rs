@@ -2,7 +2,7 @@
 //! FR-075), in grouped rows with the platform's own switches.
 
 use dexdrop_core::{
-    api::{Command, NoticeKind},
+    api::{Command, NoticeKind, RadioState},
     store::TrustedPeer,
 };
 use nsh_base::theme;
@@ -38,6 +38,7 @@ pub fn page() -> impl IntoElement {
             .child(device())
             .child(receiving())
             .child(internet())
+            .child(universal_clipboard())
             .child(trust())
             .child(when(desktop_platform, menu_bar))
             .child(when(|| os() == nsh_core::platform::Os::Android, background))
@@ -200,6 +201,33 @@ fn pretty_path(dir: &std::path::Path) -> String {
     }
 }
 
+/// What Bluetooth does, under "Visible to nearby devices" (ADR-018): so a
+/// phone that finds no one says why (off, not allowed). Nothing where the
+/// device has no radio.
+fn radio_status() -> impl IntoElement {
+    let line = move || engine::radio().with(|engine::Radio(state)| state.as_ref().map(radio_words));
+    when(
+        move || line().is_some(),
+        move || {
+            muted(move || line().unwrap_or_default())
+                .test_id("bluetooth-status")
+                .px(px(space::L))
+                .pl(px(58.0))
+                .pb(px(space::S))
+                .text_size(px(ui::size::CAPTION))
+        },
+    )
+}
+
+/// The radio's state in the user's words.
+pub fn radio_words(state: &RadioState) -> String {
+    match state {
+        RadioState::Looking => "Bluetooth: looking for devices nearby".into(),
+        RadioState::Hidden => "Bluetooth: off while this device is hidden".into(),
+        RadioState::Unavailable(why) => why.clone(),
+    }
+}
+
 /// Where received files go, in a few words (FR-041, FR-073).
 pub fn saves_to() -> String {
     format!("Saves to {}", save_place())
@@ -218,6 +246,17 @@ fn receiving() -> impl IntoElement {
                     move || settings().visible,
                     |on| set(|s| s.visible = on, Command::SetVisible(on)),
                 ))
+                .child(radio_status())
+                .child(ui::separator(58.0))
+                .child(
+                    ui::switch_row(
+                        g(Icon::Paperplane),
+                        "Send to a device held close",
+                        move || settings().close_send,
+                        |on| set(|s| s.close_send = on, Command::SetCloseSend(on)),
+                    )
+                    .test_id("close-send-setting"),
+                )
                 .child(ui::separator(58.0))
                 .child(ui::switch_row(
                     g(Icon::UserCheck),
@@ -230,6 +269,18 @@ fn receiving() -> impl IntoElement {
                         )
                     },
                 ))
+                .child(ui::separator(58.0))
+                // A chime for a request and for a finished transfer
+                // (ADR-023).
+                .child(
+                    ui::switch_row(
+                        g(Icon::Music),
+                        "Sounds",
+                        move || settings().sounds,
+                        |on| set(|s| s.sounds = on, Command::SetSounds(on)),
+                    )
+                    .test_id("sounds"),
+                )
                 .child(ui::separator(58.0))
                 // Where received files go: shown everywhere; chosen with
                 // the system's folder dialog on computers (phones' pickers
@@ -317,6 +368,79 @@ fn internet() -> impl IntoElement {
         )
 }
 
+/// Universal Clipboard (ADR-024): copy on one trusted device, paste on
+/// another. Off until turned on (what is copied can be private); images
+/// too where the clipboard carries them (not Android); which devices on
+/// Trusted devices.
+fn universal_clipboard() -> impl IntoElement {
+    let android = os() == nsh_core::platform::Os::Android;
+    let on = move || settings().clipboard.enabled;
+    let footer = match os() {
+        nsh_core::platform::Os::Android => {
+            "Text you copy goes to your trusted devices, and theirs comes here: paste as usual. \
+            Android lets DexDrop read the clipboard only while it is open, so what you copy \
+            elsewhere goes when you open DexDrop."
+        }
+        nsh_core::platform::Os::Ios => {
+            "What your trusted devices copy comes here: paste as usual. What you copy in other \
+            apps goes with one tap on Home, as iOS asks before DexDrop reads it."
+        }
+        _ => {
+            "Text and images you copy go to your trusted devices, and theirs come here: paste as \
+            usual. Over Wi-Fi, Bluetooth for short text, or the internet; encrypted, and never \
+            kept. Choose the devices in Trusted devices."
+        }
+    };
+    view()
+        .gap(px(space::S))
+        .child(ui::section("Universal Clipboard"))
+        .child(
+            ui::group()
+                .child(
+                    ui::switch_row(
+                        g(Icon::Copy),
+                        "Copy here, paste there",
+                        on,
+                        move |enabled| {
+                            let mut clipboard = settings().clipboard;
+                            clipboard.enabled = enabled;
+                            // Android's clipboard carries text only.
+                            if android {
+                                clipboard.images = false;
+                            }
+                            let saved = clipboard.clone();
+                            set(|s| s.clipboard = saved, Command::SetClipboard(clipboard));
+                        },
+                    )
+                    .test_id("clipboard"),
+                )
+                .child(when(
+                    move || on() && !android,
+                    || {
+                        view().child(ui::separator(58.0)).child(
+                            ui::switch_row(
+                                g(Icon::Photo),
+                                "Images too",
+                                move || settings().clipboard.images,
+                                |images| {
+                                    let mut clipboard = settings().clipboard;
+                                    clipboard.images = images;
+                                    let saved = clipboard.clone();
+                                    set(|s| s.clipboard = saved, Command::SetClipboard(clipboard));
+                                },
+                            )
+                            .test_id("clipboard-images"),
+                        )
+                    },
+                )),
+        )
+        .child(
+            muted(footer)
+                .px(px(space::L))
+                .text_size(px(ui::size::CAPTION)),
+        )
+}
+
 /// Computers: DexDrop's icon in the menu bar (macOS), the notification
 /// area (Windows) or the panel (Linux); closing the window then leaves it
 /// running there, receiving (`tray`).
@@ -330,24 +454,132 @@ fn menu_bar() -> impl IntoElement {
         .gap(px(space::S))
         .child(ui::section("This computer"))
         .child(
-            ui::group().child(
-                ui::switch_row(
-                    g(Icon::Paperplane),
-                    label,
-                    move || settings().menu_bar,
-                    |on| set(|s| s.menu_bar = on, Command::SetMenuBar(on)),
+            ui::group()
+                .child(
+                    ui::switch_row(
+                        g(Icon::Paperplane),
+                        label,
+                        move || settings().menu_bar,
+                        |on| set(|s| s.menu_bar = on, Command::SetMenuBar(on)),
+                    )
+                    .test_id("menu-bar"),
                 )
-                .test_id("menu-bar"),
-            ),
+                .child(ui::separator(58.0))
+                .child(open_at_login())
+                .child(ui::separator(58.0))
+                .child(shortcut()),
         )
         .child(
             muted(format!(
                 "Closing the window leaves DexDrop receiving. Its icon in the {place} opens it again \
-                 and shows what moves."
+                 and shows what moves. Opened at login, it receives after a restart too."
             ))
             .px(px(space::L))
             .text_size(px(ui::size::CAPTION)),
         )
+}
+
+/// Computers: DexDrop opens when the user logs in (ADR-022), so it keeps
+/// receiving after a restart. The system keeps the login item (the user
+/// can remove it there): the switch reads it, when it shows and when the
+/// app comes back to the front, rather than a setting of DexDrop's own.
+fn open_at_login() -> impl IntoElement {
+    use nsh_core::element::desktop::{launch_at_login, set_launch_at_login};
+    let on = signal(false);
+    let read = move || {
+        spawn(async move { on.set(launch_at_login().await) });
+    };
+    read();
+    effect(move || {
+        if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            untracked(read);
+        }
+    });
+    ui::switch_row(
+        g(Icon::Monitor),
+        "Open at login",
+        move || on.get(),
+        move |wanted| {
+            on.set(wanted);
+            spawn(async move {
+                let set = set_launch_at_login(wanted).await;
+                let now = launch_at_login().await;
+                on.set(now);
+                match set {
+                    Err(err) => crate::state::toast(
+                        NoticeKind::Error,
+                        format!("DexDrop could not change its login item: {err}"),
+                    ),
+                    // macOS waits for the user to allow it.
+                    Ok(()) if wanted && !now => crate::state::toast(
+                        NoticeKind::Info,
+                        "Allow DexDrop in System Settings \u{203a} General \u{203a} Login Items.",
+                    ),
+                    Ok(()) => {}
+                }
+            });
+        },
+    )
+    .test_id("open-at-login")
+}
+
+/// Computers: the system-wide keystroke that opens DexDrop at Send
+/// (ADR-022), or none; says so when another app holds it.
+fn shortcut() -> impl IntoElement {
+    let items: &'static [(&'static str, Option<&'static str>)] =
+        Box::leak(Box::new(crate::hotkey::choices()));
+    let chosen = move || {
+        settings()
+            .shortcut
+            .and_then(|s| items.iter().find_map(|(_, k)| k.filter(|k| *k == s)))
+    };
+    let taken = move || crate::hotkey::registered().get().0 == Some(false);
+    view()
+        .test_id("shortcut")
+        .gap(px(space::S))
+        .px(px(space::L))
+        .py(px(space::M))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::M))
+                .child(g(Icon::Keypad))
+                .child(
+                    view()
+                        .flex_1()
+                        .gap(px(2.0))
+                        .child(ui::body("Shortcut to send"))
+                        .child(
+                            muted(move || {
+                                if taken() {
+                                    "In use by another app: choose another"
+                                } else {
+                                    "Opens DexDrop at Send from any app"
+                                }
+                            })
+                            .text_size(px(ui::size::CAPTION))
+                            .text_color(move || {
+                                if taken() {
+                                    theme().destructive
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            }),
+                        ),
+                ),
+        )
+        .child(ui::segmented(
+            items,
+            chosen,
+            |keys: Option<&'static str>| {
+                let keys = keys.map(str::to_owned);
+                set(
+                    |s| s.shortcut = keys.clone(),
+                    Command::SetShortcut(keys.clone()),
+                )
+            },
+        ))
 }
 
 /// Android: DexDrop stays reachable while it is closed (docs/BACKGROUND.md):
@@ -526,7 +758,8 @@ pub fn trusted_page() -> impl IntoElement {
                 }))
                 .child(
                     muted(
-                        "“Accept without asking” works while “Auto-accept trusted devices” is on.",
+                        "“Accept without asking” works while “Auto-accept trusted devices” is on. \
+                     “Share clipboard” chooses the devices Universal Clipboard is on for.",
                     )
                     .px(px(space::L))
                     .text_size(px(ui::size::CAPTION)),
@@ -569,6 +802,23 @@ fn trusted_row(peer: ReadSignal<TrustedPeer>) -> impl IntoElement {
                     peer_id: peer.with_untracked(|p| p.peer_id),
                     auto_accept: on,
                 })
+            },
+        ))
+        // Universal Clipboard with this device (ADR-024), while it is on.
+        .child(when(
+            move || settings().clipboard.enabled,
+            move || {
+                ui::switch_row(
+                    view().w(px(40.0)),
+                    "Share clipboard",
+                    move || p().clipboard,
+                    move |on| {
+                        bridge::send(Command::SetPeerClipboard {
+                            peer_id: peer.with_untracked(|p| p.peer_id),
+                            on,
+                        })
+                    },
+                )
             },
         ))
 }

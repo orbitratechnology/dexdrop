@@ -27,6 +27,7 @@ import android.net.wifi.p2p.WifiP2pGroup;
 import android.net.wifi.p2p.WifiP2pInfo;
 import android.net.wifi.p2p.WifiP2pManager;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
@@ -78,8 +79,19 @@ public final class DirectLinkBridge {
     private WifiAwareSession aware;
     private PublishDiscoverySession publishing;
     private final List<ConnectivityManager.NetworkCallback> served = new ArrayList<>();
+    /** The devices the published service made a data path ready for: a
+     *  repeated "join" (the answer was lost) is answered again, not served
+     *  twice. */
+    private final java.util.Set<PeerHandle> servedPeers = new java.util.HashSet<>();
     private final Map<String, SubscribeDiscoverySession> subscriptions = new HashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** Wi-Fi Direct: a phone is in one group at a time, which it hosts
+     *  ({@code host}) or joined ({@code client}: {@code clientSsid}, used by
+     *  {@code clientUses} transfers); null for none (ADR-020). Hosting never
+     *  removes a group joined, and leaving never removes one hosted. */
+    private String role;
+    private String clientSsid;
+    private int clientUses;
 
     /** {@code context}: the application's, which NSH gives the Rust side. */
     public DirectLinkBridge(Context context) {
@@ -113,10 +125,15 @@ public final class DirectLinkBridge {
             if (!permitted()) {
                 return "error\npermission";
             }
+            synchronized (lock) {
+                if ("client".equals(role)) {
+                    return "error\nThis phone is in another device's Wi-Fi Direct group.";
+                }
+            }
             long began = SystemClock.elapsedRealtime();
-            final WifiP2pManager.Channel ch = channel();
-            // A group left from before (this app's) goes first.
-            await(l -> p2p.removeGroup(ch, l), 5);
+            // A group left from before (this app's, hosted) goes first.
+            final WifiP2pManager.Channel old = channel();
+            await(l -> p2p.removeGroup(old, l), 5);
             String failure;
             String used = band;
             if (Build.VERSION.SDK_INT >= 29) {
@@ -130,15 +147,21 @@ public final class DirectLinkBridge {
                     builder.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ);
                 }
                 final WifiP2pConfig config = builder.build();
-                failure = await(l -> p2p.createGroup(ch, config, l), 15);
+                failure = whenReady("createGroup", (c, l) -> p2p.createGroup(c, config, l));
             } else {
-                failure = await(l -> p2p.createGroup(ch, l), 15);
+                failure = whenReady("createGroup", (c, l) -> p2p.createGroup(c, l));
                 used = "auto";
             }
             if (failure != null) {
                 Log.w(TAG, "createGroup on " + band + ": " + failure);
+                // 2.4 GHz follows a 5 GHz refusal (direct/android.rs), unless
+                // Wi-Fi Direct is taken: the radio stays with it till then.
+                if (!"5".equals(band) || failure.contains("in use by something else")) {
+                    AwareBridge.yieldWifi(false);
+                }
                 return "error\n" + failure;
             }
+            final WifiP2pManager.Channel ch = channel();
             // The group forms moments after Android accepted it (a second
             // or two); a 5 GHz group that has not formed in 8 s will not,
             // and 2.4 GHz is tried then.
@@ -150,31 +173,62 @@ public final class DirectLinkBridge {
                         && info.groupOwnerAddress != null) {
                     Log.i(TAG, "hosting " + group.getNetworkName() + " on " + used + " after "
                             + (SystemClock.elapsedRealtime() - began) + " ms");
+                    synchronized (lock) {
+                        role = "host";
+                    }
                     return "ok\n" + group.getNetworkName() + "\n" + group.getPassphrase() + "\n"
                             + used + "\n" + info.groupOwnerAddress.getHostAddress();
                 }
                 Thread.sleep(250);
             }
-            stop();
+            synchronized (lock) {
+                role = "host";
+            }
+            // 2.4 GHz is tried next: the radio stays with Wi-Fi Direct
+            // (given back to Aware in between, it answers "busy" again).
+            if ("5".equals(band)) {
+                synchronized (lock) {
+                    role = null;
+                }
+                removeGroup();
+            } else {
+                stop();
+            }
             return "error\nThe direct link did not come up.";
         } catch (SecurityException e) {
+            AwareBridge.yieldWifi(false);
             return "error\npermission";
         } catch (Exception e) {
             Log.w(TAG, "host", e);
+            AwareBridge.yieldWifi(false);
             return "error\n" + e;
         }
     }
 
-    /** Stops hosting. */
+    /** Stops hosting; Wi-Fi Aware may have the radio again. A group this
+     *  phone joined is left alone ({@link #leaveGroup} leaves it). */
     public String stop() {
-        try {
-            if (p2p != null) {
-                final WifiP2pManager.Channel ch = channel();
-                await(l -> p2p.removeGroup(ch, l), 5);
+        synchronized (lock) {
+            if ("client".equals(role)) {
+                return "ok";
             }
+            role = null;
+        }
+        try {
+            removeGroup();
             return "ok";
         } catch (Exception e) {
             return "error\n" + e;
+        } finally {
+            AwareBridge.yieldWifi(false);
+        }
+    }
+
+    /** Removes this phone's Wi-Fi Direct group, keeping the radio as it is. */
+    private void removeGroup() throws InterruptedException {
+        if (p2p != null) {
+            final WifiP2pManager.Channel ch = channel();
+            await(l -> p2p.removeGroup(ch, l), 5);
         }
     }
 
@@ -262,8 +316,26 @@ public final class DirectLinkBridge {
             if (!permitted()) {
                 return "error\npermission";
             }
+            synchronized (lock) {
+                if ("host".equals(role)) {
+                    // Its own group stays: the caller joins as a station.
+                    return "error\nThis phone hosts its own Wi-Fi Direct group.";
+                }
+                if ("client".equals(role)) {
+                    if (!ssid.equals(clientSsid)) {
+                        return "error\nThis phone is in another Wi-Fi Direct group.";
+                    }
+                    // Already in it (a send and a take over the same group).
+                    WifiP2pInfo info = connectionInfo(channel());
+                    if (info != null && info.groupFormed && !info.isGroupOwner
+                            && info.groupOwnerAddress != null) {
+                        clientUses++;
+                        return "ok\ngroup\n" + info.groupOwnerAddress.getHostAddress();
+                    }
+                    role = null;
+                }
+            }
             long began = SystemClock.elapsedRealtime();
-            final WifiP2pManager.Channel ch = channel();
             WifiP2pConfig.Builder builder = new WifiP2pConfig.Builder()
                     .setNetworkName(ssid)
                     .setPassphrase(passphrase)
@@ -274,42 +346,62 @@ public final class DirectLinkBridge {
                 builder.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ);
             }
             final WifiP2pConfig config = builder.build();
-            String failure = await(l -> p2p.connect(ch, config, l), 15);
+            String failure = whenReady("connect", (c, l) -> p2p.connect(c, config, l));
             if (failure != null) {
                 Log.w(TAG, "joinGroup " + ssid + ": " + failure);
+                AwareBridge.yieldWifi(false);
                 return "error\n" + failure;
             }
+            final WifiP2pManager.Channel ch = channel();
             for (int i = 0; i < 100; i++) {
                 WifiP2pInfo info = connectionInfo(ch);
                 if (info != null && info.groupFormed && !info.isGroupOwner
                         && info.groupOwnerAddress != null) {
                     Log.i(TAG, "joined " + ssid + " as a Wi-Fi Direct client after "
                             + (SystemClock.elapsedRealtime() - began) + " ms");
+                    synchronized (lock) {
+                        role = "client";
+                        clientSsid = ssid;
+                        clientUses = 1;
+                    }
                     return "ok\ngroup\n" + info.groupOwnerAddress.getHostAddress();
                 }
                 Thread.sleep(250);
             }
             await(l -> p2p.cancelConnect(ch, l), 5);
             await(l -> p2p.removeGroup(ch, l), 5);
+            AwareBridge.yieldWifi(false);
             return "error\nThe Wi-Fi Direct group was not joined (out of range?).";
         } catch (SecurityException e) {
+            AwareBridge.yieldWifi(false);
             return "error\npermission";
         } catch (Exception e) {
             Log.w(TAG, "joinGroup", e);
+            AwareBridge.yieldWifi(false);
             return "error\n" + e;
         }
     }
 
-    /** Leaves a group {@link #joinGroup} joined. */
+    /** Leaves a group {@link #joinGroup} joined, once no transfer uses it;
+     *  never one this phone hosts. */
     public String leaveGroup() {
-        try {
-            if (p2p != null) {
-                final WifiP2pManager.Channel ch = channel();
-                await(l -> p2p.removeGroup(ch, l), 5);
+        synchronized (lock) {
+            if (!"client".equals(role)) {
+                return "ok";
             }
+            if (--clientUses > 0) {
+                return "ok";
+            }
+            role = null;
+            clientSsid = null;
+        }
+        try {
+            removeGroup();
             return "ok";
         } catch (Exception e) {
             return "error\n" + e;
+        } finally {
+            AwareBridge.yieldWifi(false);
         }
     }
 
@@ -398,28 +490,37 @@ public final class DirectLinkBridge {
                 return "error\npermission";
             }
             stopAware();
-            WifiAwareSession session = attach();
-            if (session == null) {
-                return "error\nWi-Fi Aware is not available now.";
-            }
             final PublishDiscoverySession[] got = {null};
-            final CountDownLatch done = new CountDownLatch(1);
-            PublishConfig config = new PublishConfig.Builder().setServiceName(service).build();
-            session.publish(config, new DiscoverySessionCallback() {
-                @Override public void onPublishStarted(PublishDiscoverySession started) {
-                    got[0] = started;
-                    done.countDown();
+            // Twice: a session kept from before Wi-Fi went off and on is
+            // dead (Android before 14 does not say so) and publishes
+            // nothing; a fresh one does.
+            for (int attempt = 0; attempt < 2 && got[0] == null; attempt++) {
+                if (attempt > 0) {
+                    dropAware();
                 }
+                WifiAwareSession session = attach();
+                if (session == null) {
+                    return "error\nWi-Fi Aware is not available now.";
+                }
+                final CountDownLatch done = new CountDownLatch(1);
+                PublishConfig config = new PublishConfig.Builder().setServiceName(service).build();
+                session.publish(config, new DiscoverySessionCallback() {
+                    @Override public void onPublishStarted(PublishDiscoverySession started) {
+                        got[0] = started;
+                        done.countDown();
+                    }
 
-                @Override public void onSessionConfigFailed() {
-                    done.countDown();
-                }
+                    @Override public void onSessionConfigFailed() {
+                        done.countDown();
+                    }
 
-                @Override public void onMessageReceived(PeerHandle peer, byte[] message) {
-                    serve(got[0], peer, passphrase);
-                }
-            }, main);
-            if (!done.await(10, TimeUnit.SECONDS) || got[0] == null) {
+                    @Override public void onMessageReceived(PeerHandle peer, byte[] message) {
+                        serve(got[0], peer, passphrase);
+                    }
+                }, main);
+                done.await(10, TimeUnit.SECONDS);
+            }
+            if (got[0] == null) {
                 return "error\nWi-Fi Aware did not publish.";
             }
             synchronized (lock) {
@@ -435,29 +536,53 @@ public final class DirectLinkBridge {
         }
     }
 
-    /** A data path for a device that found the published service. */
+    /**
+     * A data path for a device that found the published service and said
+     * "join": this side's network request first, then "ready" back. Android
+     * turns down a data path the initiator asks for before the responder's
+     * request exists, so the joining side asks only once it reads "ready"
+     * ({@link #joinAware}).
+     */
     private void serve(PublishDiscoverySession session, PeerHandle peer, String passphrase) {
         if (session == null || Build.VERSION.SDK_INT < 29) {
             return;
         }
         try {
-            ConnectivityManager cm =
-                    (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            NetworkRequest request = new NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
-                    .setNetworkSpecifier(new WifiAwareNetworkSpecifier.Builder(session, peer)
-                            .setPskPassphrase(passphrase)
-                            .build())
-                    .build();
-            ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback();
-            cm.requestNetwork(request, callback);
+            boolean fresh;
             synchronized (lock) {
-                served.add(callback);
+                fresh = servedPeers.add(peer);
             }
+            if (fresh) {
+                ConnectivityManager cm =
+                        (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                NetworkRequest request = new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
+                        .setNetworkSpecifier(new WifiAwareNetworkSpecifier.Builder(session, peer)
+                                .setPskPassphrase(passphrase)
+                                .build())
+                        .build();
+                ConnectivityManager.NetworkCallback callback =
+                        new ConnectivityManager.NetworkCallback();
+                cm.requestNetwork(request, callback);
+                synchronized (lock) {
+                    served.add(callback);
+                }
+            }
+            session.sendMessage(peer, READY_ID, READY);
         } catch (Exception e) {
             Log.w(TAG, "serve", e);
         }
     }
+
+    /** What the published service says once a data path can be asked for. */
+    private static final byte[] READY = "ready".getBytes();
+    private static final int READY_ID = 2;
+    /** How long the joining side waits for "ready" after each "join". */
+    private static final long READY_MS = 2_000;
+    /** How many times it says "join" (a message can be lost) before it
+     *  asks for the data path anyway: an app from before "ready" serves on
+     *  "join" alone. */
+    private static final int JOIN_TRIES = 4;
 
     /** Stops publishing, and the data paths it served. */
     public String stopAware() {
@@ -468,6 +593,7 @@ public final class DirectLinkBridge {
         synchronized (lock) {
             callbacks = new ArrayList<>(served);
             served.clear();
+            servedPeers.clear();
             session = publishing;
             publishing = null;
         }
@@ -499,37 +625,72 @@ public final class DirectLinkBridge {
             if (!permitted()) {
                 return "error\npermission";
             }
-            WifiAwareSession session = attach();
-            if (session == null) {
-                return "error\nWi-Fi Aware is not available now.";
-            }
             final SubscribeDiscoverySession[] sub = {null};
             final PeerHandle[] peer = {null};
-            final CountDownLatch found = new CountDownLatch(1);
-            SubscribeConfig config = new SubscribeConfig.Builder().setServiceName(service).build();
-            session.subscribe(config, new DiscoverySessionCallback() {
-                @Override public void onSubscribeStarted(SubscribeDiscoverySession started) {
-                    sub[0] = started;
+            final CountDownLatch ready = new CountDownLatch(1);
+            // Twice, as hostAware: a dead session kept from before Wi-Fi
+            // went off and on fails at once, and a fresh one is tried.
+            for (int attempt = 0; attempt < 2 && peer[0] == null; attempt++) {
+                if (attempt > 0) {
+                    dropAware();
                 }
+                WifiAwareSession session = attach();
+                if (session == null) {
+                    return "error\nWi-Fi Aware is not available now.";
+                }
+                final boolean[] failed = {false};
+                final CountDownLatch found = new CountDownLatch(1);
+                SubscribeConfig config = new SubscribeConfig.Builder().setServiceName(service).build();
+                session.subscribe(config, new DiscoverySessionCallback() {
+                    @Override public void onMessageReceived(PeerHandle from, byte[] message) {
+                        if (java.util.Arrays.equals(message, READY)) {
+                            ready.countDown();
+                        }
+                    }
 
-                @Override public void onServiceDiscovered(
-                        PeerHandle handle, byte[] info, List<byte[]> filter) {
-                    peer[0] = handle;
-                    found.countDown();
-                }
+                    @Override public void onSubscribeStarted(SubscribeDiscoverySession started) {
+                        sub[0] = started;
+                    }
 
-                @Override public void onSessionConfigFailed() {
-                    found.countDown();
+                    @Override public void onServiceDiscovered(
+                            PeerHandle handle, byte[] info, List<byte[]> filter) {
+                        peer[0] = handle;
+                        found.countDown();
+                    }
+
+                    @Override public void onSessionConfigFailed() {
+                        failed[0] = true;
+                        found.countDown();
+                    }
+                }, main);
+                found.await(20, TimeUnit.SECONDS);
+                boolean started = sub[0] != null;
+                if (peer[0] == null && started) {
+                    sub[0].close();
+                    sub[0] = null;
                 }
-            }, main);
-            if (!found.await(20, TimeUnit.SECONDS) || peer[0] == null || sub[0] == null) {
+                // Searched for its whole time on a live session: not found.
+                if (peer[0] == null && started && !failed[0]) {
+                    break;
+                }
+            }
+            if (peer[0] == null || sub[0] == null) {
                 if (sub[0] != null) {
                     sub[0].close();
                 }
                 return "error\nThe device's Wi-Fi Aware service was not found.";
             }
             subscription = sub[0];
-            subscription.sendMessage(peer[0], 1, "join".getBytes());
+            // "join", until the host says its side of the data path is
+            // there; asked before it, Android turns the data path down.
+            boolean answered = false;
+            for (int i = 0; i < JOIN_TRIES && !answered; i++) {
+                subscription.sendMessage(peer[0], 1 + i, "join".getBytes());
+                answered = ready.await(READY_MS, TimeUnit.MILLISECONDS);
+            }
+            if (!answered) {
+                Log.w(TAG, "no ready from " + service + "; asking for the data path anyway");
+            }
             ConnectivityManager cm =
                     (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
             NetworkRequest request = new NetworkRequest.Builder()
@@ -579,7 +740,7 @@ public final class DirectLinkBridge {
                 return "error\nThe Wi-Fi Aware data path did not come up.";
             }
             NetworkInterface nic = NetworkInterface.getByName(iface[0]);
-            int scope = nic != null ? nic.getIndex() : 0;
+            int scope = nic != null ? nic.getIndex() : address[0].getScopeId();
             String handle = Long.toString(network[0].getNetworkHandle());
             synchronized (lock) {
                 joined.put(handle, callback);
@@ -598,6 +759,27 @@ public final class DirectLinkBridge {
             }
             Log.w(TAG, "joinAware", e);
             return "error\n" + e;
+        }
+    }
+
+    /** Forgets the kept Wi-Fi Aware session (dead, or about to be). */
+    private void dropAware() {
+        WifiAwareSession old;
+        synchronized (lock) {
+            // A data path served or joined runs on it: closing it would
+            // cut a transfer under way.
+            if (publishing != null || !served.isEmpty() || !subscriptions.isEmpty()) {
+                return;
+            }
+            old = aware;
+            aware = null;
+        }
+        if (old != null) {
+            try {
+                old.close();
+            } catch (Exception ignored) {
+                // Already gone.
+            }
         }
     }
 
@@ -665,6 +847,107 @@ public final class DirectLinkBridge {
         void run(WifiP2pManager.ActionListener listener);
     }
 
+    private interface ChannelAction {
+        void run(WifiP2pManager.Channel channel, WifiP2pManager.ActionListener listener);
+    }
+
+    private static final String BUSY = "Wi-Fi Direct is busy. Try again in a moment.";
+    private static final int ATTEMPTS = 4;
+    /** This phone answered "busy" while Wi-Fi Aware held the radio: its
+     *  Wi-Fi runs one of the two at a time. */
+    private static volatile boolean exclusive;
+
+    /**
+     * Runs a Wi-Fi Direct action once Android's Wi-Fi Direct is on. Android
+     * answers "busy" to anything asked of it while it is off or coming up
+     * (just after Wi-Fi came on, or on Android 13+ when a channel brings it
+     * up), and while Wi-Fi Aware holds the radio on phones that cannot run
+     * both. A busy answer gives the radio to Wi-Fi Direct (Aware stops until
+     * the link is done), then makes a fresh channel, waiting longer each
+     * time. Null when it was done, else why not.
+     */
+    private String whenReady(String what, ChannelAction action) throws InterruptedException {
+        // A phone that said "busy" while Aware ran cannot run both: the
+        // radio goes to Wi-Fi Direct before asking, not after a refusal.
+        if (exclusive && AwareBridge.holdsRadio()) {
+            AwareBridge.yieldWifi(true);
+            dropAware();
+        }
+        for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+            final WifiP2pManager.Channel ch = channel();
+            // While Aware holds the radio of such a phone, Wi-Fi Direct
+            // stays "not on": asked after 2 s, not 8, to hear "busy" sooner.
+            boolean aware = AwareBridge.holdsRadio();
+            boolean on = p2pEnabled(ch, attempt == 0 && aware ? 2_000 : 8_000);
+            String failure = await(l -> action.run(ch, l), 15);
+            if (!BUSY.equals(failure)) {
+                return failure;
+            }
+            Log.w(TAG, what + ": busy (attempt " + (attempt + 1) + ", Wi-Fi Direct "
+                    + (on ? "on" : "not on") + ")");
+            if (attempt == ATTEMPTS - 1) {
+                break;
+            }
+            if (aware) {
+                exclusive = true;
+                AwareBridge.yieldWifi(true);
+                dropAware();
+            } else {
+                freshChannel();
+            }
+            Thread.sleep(1000L * (attempt + 1));
+        }
+        return "Wi-Fi Direct is in use by something else: a hotspot, screen casting, or another"
+                + " app's Wi-Fi Direct. Turn it off and try again.";
+    }
+
+    /** Waits up to {@code ms} for Android's Wi-Fi Direct to be on. */
+    private boolean p2pEnabled(WifiP2pManager.Channel ch, long ms) throws InterruptedException {
+        long until = SystemClock.elapsedRealtime() + ms;
+        while (true) {
+            if (p2pState(ch) == WifiP2pManager.WIFI_P2P_STATE_ENABLED) {
+                return true;
+            }
+            if (SystemClock.elapsedRealtime() > until) {
+                return false;
+            }
+            Thread.sleep(250);
+        }
+    }
+
+    /** Wi-Fi Direct's state: asked (Android 10+), else the last broadcast. */
+    private int p2pState(WifiP2pManager.Channel ch) throws InterruptedException {
+        if (Build.VERSION.SDK_INT >= 29) {
+            final int[] state = {-1};
+            final CountDownLatch done = new CountDownLatch(1);
+            p2p.requestP2pState(ch, s -> {
+                state[0] = s;
+                done.countDown();
+            });
+            done.await(2, TimeUnit.SECONDS);
+            return state[0];
+        }
+        Intent last = context.registerReceiver(null,
+                new IntentFilter(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION));
+        return last != null
+                ? last.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1)
+                : WifiP2pManager.WIFI_P2P_STATE_ENABLED;
+    }
+
+    /** Drops the channel, so the next action makes a new one. */
+    private void freshChannel() {
+        synchronized (lock) {
+            if (channel != null && Build.VERSION.SDK_INT >= 27) {
+                try {
+                    channel.close();
+                } catch (RuntimeException ignored) {
+                    // Already gone.
+                }
+            }
+            channel = null;
+        }
+    }
+
     /** Runs one Wi-Fi Direct action; null when it succeeded, else why not. */
     private static String await(Action action, int seconds) throws InterruptedException {
         final String[] failure = {null};
@@ -690,7 +973,7 @@ public final class DirectLinkBridge {
             case WifiP2pManager.P2P_UNSUPPORTED:
                 return "This device has no Wi-Fi Direct.";
             case WifiP2pManager.BUSY:
-                return "Wi-Fi Direct is busy. Try again in a moment.";
+                return BUSY;
             default:
                 return "Wi-Fi Direct refused (" + reason + ").";
         }

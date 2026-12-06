@@ -60,6 +60,10 @@ impl StateDir {
     }
 }
 
+/// The global shortcut a new install has (ADR-022): ⌥⇧⌘D on a Mac,
+/// Ctrl+Alt+Shift+D on Windows and Linux.
+pub const DEFAULT_SHORTCUT: &str = "mod+alt+shift+d";
+
 /// The user's settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -74,6 +78,9 @@ pub struct Settings {
     /// (on by default: a device is trusted only after a first transfer
     /// from it was accepted).
     pub auto_accept_trusted: bool,
+    /// With files chosen, a device held close is sent to without choosing
+    /// it, after a moment to cancel (ADR-019).
+    pub close_send: bool,
     /// Keep a local history of transfers.
     pub keep_history: bool,
     /// Allow transfers over cellular / metered connections (FR-072).
@@ -93,6 +100,15 @@ pub struct Settings {
     /// (Windows) or the panel (Linux), and closing the window leaves the
     /// app running there, receiving.
     pub menu_bar: bool,
+    /// Computers: the system-wide keystroke that opens DexDrop at Send, in
+    /// NSH's words (`mod` is Cmd on a Mac, Ctrl elsewhere); `None`: none.
+    /// ⌥⇧⌘D / Ctrl+Alt+Shift+D unless changed (ADR-022).
+    pub shortcut: Option<String>,
+    /// A sound when a request comes in and when a transfer finishes (and
+    /// the system's notifications with DexDrop's sounds); off: silent.
+    pub sounds: bool,
+    /// Universal Clipboard (ADR-024): off until the user turns it on.
+    pub clipboard: crate::clipboard::ClipboardSettings,
     /// Phones (Android): DexDrop stays reachable while it is closed: a
     /// foreground service, with its notification, keeps the engine running
     /// and receiving (docs/BACKGROUND.md). Transfers keep going after the
@@ -107,6 +123,7 @@ impl Default for Settings {
             visible: true,
             download_dir: None,
             auto_accept_trusted: true,
+            close_send: true,
             keep_history: true,
             allow_metered: false,
             port: 0,
@@ -114,6 +131,9 @@ impl Default for Settings {
             internet: true,
             avatar: None,
             menu_bar: false,
+            shortcut: Some(DEFAULT_SHORTCUT.to_owned()),
+            sounds: true,
+            clipboard: crate::clipboard::ClipboardSettings::default(),
             background: true,
         }
     }
@@ -204,6 +224,14 @@ pub struct TrustedPeer {
     /// Its avatar when last seen.
     #[serde(default)]
     pub avatar: Option<String>,
+    /// Universal Clipboard with it (ADR-024), while the global switch is
+    /// on: on for a trusted device unless turned off for it.
+    #[serde(default = "yes")]
+    pub clipboard: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// The trusted devices.
@@ -357,6 +385,20 @@ mod tests {
     }
 
     #[test]
+    fn the_global_shortcut_defaults_and_can_be_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateDir::new(dir.path());
+        // Settings from before the shortcut existed read the default.
+        std::fs::write(state.settings(), r#"{"device_name":"Desk"}"#).unwrap();
+        let mut settings = Settings::load(&state.settings());
+        assert_eq!(settings.shortcut.as_deref(), Some(DEFAULT_SHORTCUT));
+        // Off stays off.
+        settings.shortcut = None;
+        settings.save(&state.settings()).unwrap();
+        assert_eq!(Settings::load(&state.settings()).shortcut, None);
+    }
+
+    #[test]
     fn trust_list_adds_and_forgets() {
         let mut list = TrustList::default();
         let peer = TrustedPeer {
@@ -366,6 +408,7 @@ mod tests {
             auto_accept: false,
             added: 0,
             avatar: None,
+            clipboard: true,
         };
         list.trust(peer.clone());
         list.trust(TrustedPeer {

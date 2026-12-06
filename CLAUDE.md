@@ -1,7 +1,7 @@
 # DexDrop: notes for working on this repository
 
 Cross-platform peer-to-peer file transfer: a Rust engine
-(`crates/dexdrop-core`, `crates/dexdrop-net`), an NSH 0.8.0 app (`app/`,
+(`crates/dexdrop-core`, `crates/dexdrop-net`), an NSH 0.8.1 app (`app/`,
 Rust only), a CLI (`crates/dexdrop-cli`). Product requirements:
 `docs/STATUS.md` (audit against the PRD), `docs/ARCHITECTURE.md`
 (decisions).
@@ -17,6 +17,12 @@ the `ui` layer (`app/src/ui/`), never from `nsh_base` controls directly.
 Colors come only from `theme.json` tokens (`ui::tokens`); radius, type and
 motion come from its scales. Overlays use `ui::sheet`, `ui::dialog`,
 `ui::confirm`.
+
+Before an NSH API decision, ask NSH's MCP server (`nsh-preview` in
+`.mcp.json`, https://mcp.nsh.dev, tool `docs`, e.g. topics
+`elements/nav-stack`, `modules/nsh-mobile`) and https://nsh.dev/docs: the
+local skills can be older than the NSH in use. Prefer what NSH documents
+natively over a workaround.
 
 ## Testing: NSH's recommendations are the primary way, on every platform
 

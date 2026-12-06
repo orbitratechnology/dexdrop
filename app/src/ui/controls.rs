@@ -311,6 +311,184 @@ pub fn captioned_btn(i: Icon, label: &'static str, variant: Variant) -> ButtonEl
         .child(muted(label).font_weight(FontWeight::MEDIUM))
 }
 
+/// One of a row of two or three equal actions under a card (Copy
+/// invitation, Copy link): its icon over a short caption, on a rounded
+/// tile at least 72 pt tall, so each is an easy press and the row stays
+/// one line at a phone's width. Put them in a [`tile_row`].
+pub fn action_tile(i: Icon, label: &'static str, variant: Variant) -> ButtonElement {
+    let (bg, hover, active, fg) = match variant {
+        Variant::Plain => (
+            surface as Color,
+            (|| theme().accent) as Color,
+            (|| theme().muted) as Color,
+            (|| theme().primary) as Color,
+        ),
+        other => colors(other),
+    };
+    let primary = variant == Variant::Primary;
+    pressable()
+        .accessibility_label(label)
+        .self_stretch()
+        .min_h(px(72.0))
+        .px(px(space::S))
+        .py(px(space::M))
+        .gap(px(6.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::lg()))
+        .bg(bg)
+        .style_when(
+            move || primary,
+            |s| {
+                s.bg_linear(deg(135.0))
+                    .gradient_from(primary_from)
+                    .gradient_to(primary_to)
+            },
+        )
+        .hover(move |s| {
+            s.bg(hover).style_when(
+                move || primary,
+                |s| s.gradient_from(hover).gradient_to(primary_to),
+            )
+        })
+        .active(move |s| {
+            s.bg(active).scale(pressed(motion::PRESS)).style_when(
+                move || primary,
+                |s| s.gradient_from(active).gradient_to(active),
+            )
+        })
+        .disabled_style(|s| s.opacity(0.4))
+        .child(icon(i, 22.0, fg))
+        .child(
+            text(label)
+                .text_size(px(size::SMALL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1)
+                .text_center()
+                .text_color(fg),
+        )
+}
+
+/// A row of [`action_tile`]s sharing its width equally, `gap` apart.
+pub fn tile_row(tiles: Vec<AnyElement>) -> View {
+    view().self_stretch().flex_row().gap(px(space::M)).children(
+        tiles
+            .into_iter()
+            .map(|t| view().flex_1().min_w(px(0.0)).child(t)),
+    )
+}
+
+/// The side of an [`icon_action`].
+pub const ICON_ACTION: f32 = 56.0;
+
+/// One of a few actions under a card or over a list, shown as its icon
+/// alone (Copy invitation, Copy link, Their QR, Send to 3 devices): a
+/// circle [`ICON_ACTION`] across, so no words can overflow it at any width
+/// or language. Its words are its accessibility label and its tooltip on
+/// the desktops. Primary is the gradient; the others sit on the card's
+/// color with a soft shadow.
+pub fn icon_action(i: Icon, label: &'static str, variant: Variant) -> ButtonElement {
+    icon_action_live(i, label, move || label.to_owned(), variant)
+}
+
+/// [`icon_action`] whose name follows a value ("Send to 3 devices"); its
+/// tooltip keeps the short `tip`.
+pub fn icon_action_live(
+    i: Icon,
+    tip: &'static str,
+    label: impl Fn() -> String + 'static,
+    variant: Variant,
+) -> ButtonElement {
+    let (bg, hover, active, fg) = match variant {
+        Variant::Plain | Variant::Secondary => (
+            surface as Color,
+            (|| theme().accent) as Color,
+            (|| theme().muted) as Color,
+            (|| theme().primary) as Color,
+        ),
+        other => colors(other),
+    };
+    let primary = variant == Variant::Primary;
+    pressable()
+        .accessibility_label(move || Some(SharedString::from(label())))
+        .tooltip(tooltip(tip))
+        .size(px(ICON_ACTION))
+        .rounded(px(radius::FULL))
+        .items_center()
+        .justify_center()
+        .bg(bg)
+        .shadow_md()
+        .style_when(
+            move || primary,
+            |s| {
+                s.bg_linear(deg(135.0))
+                    .gradient_from(primary_from)
+                    .gradient_to(primary_to)
+            },
+        )
+        .hover(move |s| {
+            s.bg(hover).style_when(
+                move || primary,
+                |s| s.gradient_from(hover).gradient_to(primary_to),
+            )
+        })
+        .active(move |s| {
+            s.bg(active).scale(pressed(motion::PRESS_ICON)).style_when(
+                move || primary,
+                |s| s.gradient_from(active).gradient_to(active),
+            )
+        })
+        .disabled_style(|s| s.opacity(0.4))
+        .child(icon(i, 24.0, fg))
+}
+
+/// A centered row of [`icon_action`]s, a comfortable thumb's width apart.
+pub fn icon_row(actions: Vec<AnyElement>) -> View {
+    view()
+        .self_stretch()
+        .flex_row()
+        .justify_center()
+        .items_center()
+        .gap(px(space::XL))
+        .children(actions)
+}
+
+/// A small capsule at the end of a row (Start, Stop, Turn on): drawn 34 pt
+/// tall, its hit area reaching a finger's ([`hit`]) above and below.
+pub fn small_btn(label: &'static str, variant: Variant) -> ButtonElement {
+    let (bg, hover, active, fg) = colors(variant);
+    let primary = variant == Variant::Primary;
+    let drawn = 34.0;
+    let slop = ((hit() - drawn) / 2.0).max(0.0);
+    pressable()
+        .accessibility_label(label)
+        .min_h(px(drawn))
+        .hit_slop(EdgeInsets::all(px(slop)))
+        .px(px(14.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::FULL))
+        .bg(bg)
+        .style_when(
+            move || primary,
+            |s| {
+                s.bg_linear(deg(135.0))
+                    .gradient_from(primary_from)
+                    .gradient_to(primary_to)
+            },
+        )
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(active).scale(pressed(motion::PRESS)))
+        .disabled_style(|s| s.opacity(0.4))
+        .child(
+            text(label)
+                .text_size(px(size::SMALL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1)
+                .text_color(fg),
+        )
+}
+
 /// A button whose icon follows its words ("Continue →").
 pub fn btn_then(label: impl Into<SharedString>, i: Icon, variant: Variant) -> ButtonElement {
     let (_, _, _, fg) = colors(variant);
@@ -422,7 +600,12 @@ pub fn field(label: impl Into<SharedString>, size_: FieldSize) -> nsh_base::Inpu
         .duration(motion::INSTANT)
         .ease_out()
         .focus(|s| s.border_color(move || theme().ring))
-        .text_color(move || theme().foreground);
+        .text_color(move || theme().foreground)
+        // A hint, readable in dark as in light, never mistaken for a value.
+        .placeholder_color(move || {
+            let c = theme().muted_foreground.opacity(0.7);
+            if dark() { c.dark } else { c.light }
+        });
     match size_ {
         FieldSize::Regular => input.text_size(px(size::BODY)),
         FieldSize::Large => input
@@ -758,4 +941,47 @@ fn segments<T: Copy + PartialEq + 'static>(
         )
         .self_stretch()
         .into_element()
+}
+
+// ---------------------------------------------------------------- seek bar
+
+/// A position along a length (a song playing): NSH's slider in the app's
+/// colors, a thin rail with the played part in the primary color and a
+/// round thumb, a finger's height to press and drag. `value` and `max` in
+/// seconds; `on_change` as it is dragged, `on_end` once it is let go.
+pub fn seek_bar(
+    label: &'static str,
+    value: impl Fn() -> f64 + 'static,
+    max: impl Fn() -> f64 + 'static,
+    on_change: impl Fn(f64) + 'static,
+    on_end: impl Fn(f64) + 'static,
+) -> impl IntoElement {
+    let value = std::rc::Rc::new(value);
+    let max = std::rc::Rc::new(max);
+    let shown = {
+        let max = max.clone();
+        move || Some(nsh_base::SliderValue::Single(value().min(max().max(0.0))))
+    };
+    nsh_base::slider()
+        .accessibility_label(label)
+        .min(0.0)
+        .max(move || max().max(0.01))
+        .step(0.0)
+        .value(shown)
+        .track_style(|s| s.w_full().h(px(hit())).justify_center())
+        .indicator_style(|s| {
+            s.h(px(4.0))
+                .rounded(px(radius::FULL))
+                .bg(move || theme().muted)
+        })
+        .range_style(|s| s.rounded(px(radius::FULL)).bg(move || theme().primary))
+        .thumb_style(|s| {
+            s.size(px(16.0))
+                .rounded(px(radius::FULL))
+                .bg(move || theme().background)
+                .border_2()
+                .border_color(move || theme().primary)
+        })
+        .on_change(move |v: &nsh_base::SliderValue| on_change(v.start()))
+        .on_change_end(move |v: &nsh_base::SliderValue| on_end(v.start()))
 }

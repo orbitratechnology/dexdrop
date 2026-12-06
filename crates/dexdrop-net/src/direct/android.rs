@@ -145,6 +145,9 @@ mod device {
                 match answer(BRIDGE.call("host", &[&ssid, &passphrase, band])) {
                     Ok(fields) => return hosted(&fields),
                     Err(err) if err.starts_with("DexDrop may not") => return Err(err),
+                    // Wi-Fi Direct itself is taken, on any band: the bridge
+                    // has already waited for it and tried again.
+                    Err(err) if err.contains("in use by something else") => return Err(err),
                     Err(err) => why = err,
                 }
             }

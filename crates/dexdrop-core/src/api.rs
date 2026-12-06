@@ -83,9 +83,30 @@ pub enum Command {
     Take(String),
     SetDownloadDir(Option<PathBuf>),
     SetAutoAcceptTrusted(bool),
+    /// Send to a device held close without choosing it (ADR-019).
+    SetCloseSend(bool),
+    /// The app has files to send and is in front: the radios look for a
+    /// device brought close more often (ADR-019).
+    Seeking(bool),
     SetKeepHistory(bool),
     /// Computers: keep an icon in the menu bar or tray (Settings).
     SetMenuBar(bool),
+    /// Computers: the global shortcut that opens DexDrop at Send (`None`:
+    /// none).
+    SetShortcut(Option<String>),
+    /// Sounds for requests and finished transfers.
+    SetSounds(bool),
+    /// Universal Clipboard's settings (ADR-024).
+    SetClipboard(crate::clipboard::ClipboardSettings),
+    /// Universal Clipboard with one trusted device, or not.
+    SetPeerClipboard {
+        peer_id: PeerId,
+        on: bool,
+    },
+    /// This device's clipboard changed: send it to the trusted devices
+    /// Universal Clipboard is on for (the engine decides whether it is a
+    /// new copy: not one it just put there itself).
+    ShareClipboard(crate::clipboard::ClipContent),
     /// Phones: stay reachable while the app is closed ([`Settings::background`]).
     SetBackground(bool),
     SetAllowMetered(bool),
@@ -195,6 +216,52 @@ pub struct PeerInfo {
     /// internet.
     pub nearby: bool,
     pub avatar: Option<String>,
+    /// How it was found nearby: more than one way can hold at once (none for
+    /// a device reached over the internet).
+    pub via: Via,
+    /// How close it is (ADR-019): held against this device or not.
+    pub proximity: Proximity,
+    /// How well its radio is heard (Bluetooth, Wi-Fi Aware): where Home's
+    /// radar places it.
+    pub reach: Reach,
+}
+
+/// The ways a nearby device was found. A device found several ways is
+/// listed once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Via {
+    /// The local network (mDNS/Bonjour/NSD; Apple's peer-to-peer Wi-Fi).
+    pub network: bool,
+    /// Bluetooth LE (ADR-018).
+    pub bluetooth: bool,
+    /// Wi-Fi Aware (Android).
+    pub aware: bool,
+}
+
+/// How close a nearby device is, from its radio's signal (ADR-019).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Proximity {
+    /// In range, or found another way: not held close.
+    #[default]
+    Far,
+    /// Held close to this device.
+    Close,
+    /// Held close, and clearly closer than any other device: the one to
+    /// send to.
+    Closest,
+}
+
+/// How well a nearby device's radio is heard, coarsely and steadily (it
+/// changes only past a margin): the rings of Home's radar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Reach {
+    /// Not heard by radio: found on the network, or over the internet.
+    #[default]
+    Unknown,
+    /// Heard faintly: across the room, or further.
+    Faint,
+    /// Heard well: in the same room, a few steps away.
+    Strong,
 }
 
 /// Where a transfer stands.
@@ -475,9 +542,47 @@ pub enum NoticeKind {
     Error,
 }
 
+/// What this device's radio (Bluetooth, and Wi-Fi Aware on Android) is
+/// doing (ADR-018): shown in Settings so a device that finds no one says
+/// why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RadioState {
+    /// Advertising and looking for devices.
+    Looking,
+    /// Stopped: this device is hidden from others.
+    Hidden,
+    /// It could not start: why, in words for the user ("Bluetooth is
+    /// off.").
+    Unavailable(String),
+}
+
+/// An item copied on another device, to put on this one's clipboard.
+#[derive(Clone, Debug)]
+pub struct ClipArrival {
+    pub item_id: [u8; 16],
+    pub from: PeerId,
+    pub from_name: String,
+    pub content: crate::clipboard::ClipContent,
+    /// When it came (Unix milliseconds): a screen made later puts it on
+    /// the clipboard only while it is fresh.
+    pub received_ms: u64,
+}
+
 /// What the engine reports.
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// The radio started, stopped or could not start (only where there is
+    /// one).
+    Radio(RadioState),
+    /// An item copied on a trusted device, for this device's clipboard
+    /// (Universal Clipboard, ADR-024).
+    Clipboard(ClipArrival),
+    /// A device answered for an item copied here: what it made of it
+    /// (diagnostics, tests; nothing shows).
+    ClipboardSent {
+        peer_id: PeerId,
+        outcome: crate::clipboard::ClipOutcome,
+    },
     Status(Status),
     Settings(Settings),
     Peers(Vec<PeerInfo>),

@@ -44,15 +44,17 @@ fn frame(app: &mut Headless, selector: &str) -> (f32, f32, f32, f32) {
     (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
 }
 
-/// Send's choices sit at the foot of the screen, in thumb reach, clear of
-/// the tab bar. Nothing chosen: one row each (photos, videos, files and,
+/// Send's choices sit at the foot of the screen, in thumb reach. Send is
+/// pushed, so the system's tab bar has left (`hides_bottom_bar_when_pushed`)
+/// and the page has the whole height. Nothing chosen: one row each (photos, videos, files and,
 /// on Android, apps), the screen's width, a thumb's height, the first in
 /// the lower part of the screen. Something chosen: the four side by side,
 /// to add more, above "Choose device".
 #[test]
 fn send_offers_its_choices_in_thumb_reach() {
     let (mut app, dir) = android(320.0, 640.0);
-    let bottom = 640.0 - 68.0; // Android's drawn tab bar.
+    let bottom = 640.0; // No tab bar on a pushed page, no inset headless.
+    let bar_top = 640.0 - 80.0; // Where Android's tab bar starts on a root.
     app.press("id:send").unwrap();
     app.wait_for_within("id:pick-apps", Duration::from_secs(5))
         .unwrap();
@@ -86,7 +88,7 @@ fn send_offers_its_choices_in_thumb_reach() {
     let last = rows[3];
     assert!(
         last.1 + last.3 <= bottom,
-        "the last row runs under the tab bar"
+        "the last row runs off the screen"
     );
     // What the page is for shows whole above them.
     let hero = frame(&mut app, "text:Choose what to send");
@@ -122,9 +124,19 @@ fn send_offers_its_choices_in_thumb_reach() {
     }
     assert!(
         next.1 + next.3 <= bottom,
-        "Choose device runs under the tab bar"
+        "Choose device runs off the screen"
     );
     assert!(next.1 > 640.0 * 0.6, "Choose device is at {} pt", next.1);
+    // It sits where the tab bar is on a root, and a press there is the
+    // page's: a bar a pushed page hid takes no touches (NSH's `TabBar`).
+    assert!(
+        next.1 + next.3 > bar_top,
+        "Choose device ends at {} pt, still above the tab bar's {bar_top}",
+        next.1 + next.3
+    );
+    app.press("id:next").unwrap();
+    app.wait_for_within("text:Send to", Duration::from_secs(5))
+        .unwrap();
 }
 
 /// A long selection lies in the page itself, every shown row laid out (a

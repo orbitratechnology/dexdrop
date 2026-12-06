@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "nsh-preview": {
+      "type": "http",
+      "url": "https://mcp.nsh.dev"
+    }
+  }
+}

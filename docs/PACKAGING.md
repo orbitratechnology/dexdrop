@@ -1,7 +1,7 @@
 # Packaging DexDrop
 
 How DexDrop is packaged for each platform, following NSH's packaging guide
-(https://nsh.dev/docs/packaging.md) for NSH 0.8.0. CI packages every target
+(https://nsh.dev/docs/packaging.md) for NSH 0.8.1. CI packages every target
 on every push (`.github/workflows/ci.yml`); the commands below are the ones
 it runs.
 
@@ -22,7 +22,7 @@ it runs.
 | `android.targetSdk` | `35` | NSH's default ("what Google Play requires", docs/packaging). Google Play's own policy moves each August; before a Play release, check whether it asks for 36 now (`platforms;android-36` in CI with it) |
 | `android.permissions` | `REQUEST_INSTALL_PACKAGES` | Opening a received APK hands it to the system's installer |
 | `ios.infoPlist.NSCameraUsageDescription` | why DexDrop uses the camera | Scan QR (FR-024); `nsh-extra`'s `camera` feature would add a generic text |
-| `nsh` | `>=0.8.0, <0.9` | Every `nsh` command checks the CLI against it first and stops with one message, rather than build errors from another version |
+| `nsh` | `>=0.8.1, <0.9` | Every `nsh` command checks the CLI against it first and stops with one message, rather than build errors from another version |
 | `window` | title, 1040 × 720 by default, at least 360 × 560, the title bar hidden | The first window's launch settings, which it has from its first frame (the Linux runner's own default is a phone's size); the root sets the same in code for `cargo run` and the tests |
 | `ios.privacyManifest` | no tracking; disk space (`E174.1`: free space checked before receiving) and file timestamps (`3B52.1`: modification times of files the user picks) | Joined to NSH's own entries (`C617.1`, `35F9.1`) in the package; App Store Connect refuses an app whose required-reason APIs have no reason |
 

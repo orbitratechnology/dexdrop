@@ -191,6 +191,53 @@ fn reselecting_a_tab_goes_home_and_receive_gets_a_fresh_code() {
     );
 }
 
+/// The system's tab bars' scroll to top: the tab already shown, pressed at
+/// its root, scrolls its page to the top (animated); pressed on a page
+/// above it, it goes back to the root first and does not scroll.
+#[test]
+fn reselecting_a_tab_at_its_root_scrolls_it_to_the_top() {
+    let (mut app, _dir) = start();
+    let to_top = |app: &Headless| {
+        app.screen()
+            .commands()
+            .iter()
+            .filter(|(_, c)| {
+                matches!(c, nsh_core::Command::ScrollTo { x, y, animated: true }
+                    if x.0 == 0.0 && y.0 == 0.0)
+            })
+            .map(|(node, _)| *node)
+            .collect::<Vec<_>>()
+    };
+    app.press_key("mod+3").unwrap();
+    app.wait_for("Visible to nearby devices").unwrap();
+    assert!(
+        to_top(&app).is_empty(),
+        "scrolled before it was pressed again"
+    );
+    app.press_key("mod+3").unwrap();
+    app.settle();
+    let settings = to_top(&app);
+    assert_eq!(settings.len(), 1, "Settings again: one scroll to its top");
+
+    // Share's root is another page: its own scroll view.
+    app.press_key("mod+1").unwrap();
+    wait_for_text(&mut app, "Visible as ");
+    app.press_key("mod+1").unwrap();
+    app.settle();
+    let both = to_top(&app);
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[1], settings[0], "Share scrolled Settings' page");
+
+    // On Receive, above Share's root: back to the root, no scroll.
+    app.press("id:receive").unwrap();
+    app.wait_for_within("label:QR code invitation", Duration::from_secs(10))
+        .unwrap();
+    app.press_key("mod+1").unwrap();
+    app.wait_for_gone("Ready to receive", Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(to_top(&app).len(), 2, "scrolled while going back");
+}
+
 #[test]
 fn send_offers_photos_videos_and_files() {
     let (mut app, _dir) = start();

@@ -281,7 +281,14 @@ uses its own service behind one `DiscoveryEvent` contract
 - **Android:** the system's `NsdManager` through a Java bridge (`nsd.rs`),
   packaged as an Android library from dexdrop-net's `Cargo.toml` and
   reached with the Java VM NSH puts in `ndk-context` (ADR-006). A process
-  without it (the CLI from a shell) uses mdns-sd.
+  without it (the CLI from a shell) uses mdns-sd. A changed advertisement
+  (a code opened, a new name) replaces the registration. Android can
+  accept the replacement and never publish it: seen on Android 14 after
+  its mDNS sockets restarted while the app relaunched, which leaves the
+  device on no network. So the bridge registers it again when the system
+  has not confirmed it within 4 s (`NsdBridge.reassert`): it withdraws the
+  registration, pauses 1.5 s, and registers again, the wait doubling up
+  to a minute.
 - **Windows, Linux:** mdns-sd, a Rust responder that shares port 5353
   with Avahi or Windows' own (`mdns.rs`).
 
@@ -434,6 +441,42 @@ Rust. Tests:
 `mobile_data_asks_before_sending_over_the_internet` (`multi.rs`); CI reads
 the packaged APK's manifest back (permissions, queries, the share-sheet
 filters, the icon, the bridges' classes).
+
+### 0.8.1 (patch release)
+
+NSH 0.8.1 (https://github.com/longbridge/nsh/releases/tag/v0.8.1): 108
+performance and bug fixes, no new public API, nothing breaking. Its
+upgrade steps are the CLI (`nsh update`, or the install script with
+`NSH_VERSION=v0.8.1`) and the pins. What it changed for DexDrop:
+
+- **A workaround goes.** Android's runtime now counts a native
+  component's own views when it picks the child a touch lands on, also
+  under `box-none` (#4056, `TouchTracker`), so a press on the system's
+  tab bar is the bar's, not the page's under it. The bar sits on the
+  pages as NSH's guide shows; the view DexDrop wrapped it in
+  (`shell::android_tab_bar`, 0.8.0) is gone. Its test id
+  `native-tab-bar` is the bar's own. CI's emulator check, which presses
+  each tab and waits for words on its page, is what proves it.
+- **Unchanged, so these stay.** The release lists no fix for the web
+  test runner's empty screen (its runner's changes are import paths), so
+  the browser check stays in Playwright; `nsh test --target web` has not
+  been tried again on 0.8.1. Android's tab bar still takes only a
+  tint (no new API), so `dexdrop_net::system_bars` paints it.
+- **Taken as is.** Lists, layout and idle collections faster; memory on
+  Windows, Linux and Android; the keyboard inset of a scroll view only as
+  tall as the part the keyboard covers (none for a page already lifted
+  above it); `whitespace_nowrap` with `overflow_hidden` and
+  `text_ellipsis` ending in an ellipsis; local videos on iOS and Android
+  under declared capabilities (DexDrop declares none); select, menu and
+  tree typeahead taking Space between letters; and the platforms' fixes.
+- **The agent skills stay.** `skills-lock.json` pins a later `main`
+  than v0.8.1's skills (which still show the deprecated `Screen`).
+
+Pins (`=0.8.1`), `nsh.json`'s range (`>=0.8.1, <0.9`: 0.8.0's tab bar
+needs the wrapper) and CI's `NSH_VERSION` moved together; the camera
+preview DexDrop draws itself (ADR-016) and NFC's reach into
+`Permissions.front()` stay, both unchanged in 0.8.1. Rust stays at
+1.97+.
 
 ### 0.8.0
 
@@ -653,6 +696,25 @@ DexDrop was audited against them; the decisions:
   does nothing, so a stray tap never declines.
 - **The engine starts and stops off the UI thread** (`bridge::native::{start,
   stop}` through `blocking`). Commands sent while it starts wait for it.
+- **On phones, a page pushed in a tab has the whole height.** The tab
+  roots (Home, History, Settings) show the system's tab bar. Every page
+  pushed above them (Send, Receive, a transfer, a History entry, the
+  media browser, the viewer and the rest) sets NSH's
+  `hides_bottom_bar_when_pushed` (`shell::tab_stack`). That is UIKit's own
+  `hidesBottomBarWhenPushed`, and NSH's equivalent on Android: the bar
+  leaves with the push and comes back with the pop, and on iOS it follows
+  the swipe back. Each tab keeps its own stack, as NSH's navigation guide
+  lays tabs out. Read through NSH's MCP docs (`elements/nav-stack`,
+  `modules/nsh-mobile`) before choosing; this replaced the idea of moving
+  pushed routes into one root stack above the tabs (Expo's `(tabs)`
+  layout), which stays the fallback should a platform not honour it.
+  - Pages leave room for the bar by what they are
+    (`ui::page_bottom(root)`): a root clears the bar, a pushed page only
+    the home indicator or the navigation. Toasts and the close banner
+    follow whether a bar shows now (`ui::floating_bottom`).
+  - Android's bar sits in a view that takes its touches (see the second
+    phone run below). While a page is pushed, that view takes none, so
+    the strip at the foot is the page's.
 - **One instance on the desktops** (`nsh.json` `singleInstance`): a
   second launch hands its files to the running app. The main window
   opens at 1040 × 720 and then where the user left it (`restore_bounds`).
@@ -694,8 +756,10 @@ Status: accepted (phase 1 built; platforms follow, docs/CONNECTIVITY.md 4.3).
   (`direct::DirectLink`, one module per platform, owned by the engine).
 - **The receiver hosts, when asked.** The device showing the QR code is
   the one the sender must reach, so it hosts and its invitation carries
-  the network. Hosting is the user's choice on Receive, never automatic:
-  a phone that hosts may leave its own Wi-Fi.
+  the network. On Receive, hosting is the user's choice: a phone that
+  hosts may leave its own Wi-Fi. Since ADR-018 a handover over Bluetooth
+  also starts it, for that device alone. ADR-020 says who owns each link
+  and when it stops.
 - **The credentials go only in the invitation.** They are random,
   short-lived, used for one transfer, and the device that joins still
   proves itself with TLS and the invitation's token.
@@ -841,9 +905,12 @@ decisions; the commits carry the details.
   `App`, not in the window's content, whose scope ends when it closes
   while the menu-bar extra keeps the app running (docs/nsh-desktop). Files
   handed to the app with its window closed open it.
-- *Quitting.* Cmd+Q / Ctrl+Q while transfers run asks first
-  (`on_quit_request`); however the app stops, the engine is told to shut
-  down (`on_app_quit`), so a direct link it hosts ends.
+- *Quitting.* Cmd+Q / Ctrl+Q, and the computer logging out, restarting
+  or shutting down (`QuitRequestOptions::system`, ADR-022), while
+  transfers run asks first (`on_quit_request`); Cancel cancels the request
+  (`cancel_quit_request`, a logout included). However the app stops, the
+  engine is told to shut down (`on_app_quit`), so a direct link it hosts
+  ends.
 - *Reactivity.* Bindings read narrow memos, not whole snapshots: a
   transfer's page and History's rows copy a transfer without its lists
   (`TransferSnapshot::without_lists`) once per update, and its lists only
@@ -975,7 +1042,9 @@ drop target is now the whole window.
 - *Capability flags in `Hello`*: the protocol version both sides
   negotiate already gates new messages.
 - *Sending without choosing a device when only one is nearby*: a wrong
-  guess sends files to the wrong device; the list takes one tap.
+  guess sends files to the wrong device; the list takes one tap. (ADR-019
+  sends without a tap only to a device the user holds close, clearly
+  closer than any other, with 3 s to cancel: nothing is guessed.)
 
 ## ADR-015: Tapping phones hands over the invitation (NFC)
 
@@ -1122,8 +1191,10 @@ notification, because DexDrop never asked to show notifications.
   that only in front) and stays. Its type is `connectedDevice`, which has
   no daily cap: nearby devices reach DexDrop over the network, and the
   declared `CHANGE_NETWORK_STATE` and `CHANGE_WIFI_STATE` meet its
-  prerequisites. `dataSync` is added while files move. Off, the service
-  runs only while files move, as before.
+  prerequisites. `dataSync` and the Wi-Fi locks are added while a
+  transfer connects or moves files, not while one waits for a device or
+  a retry. Off, the service runs only while transfers are on their way,
+  as before.
 - **`POST_NOTIFICATIONS` is asked for when it first matters**, as a
   transfer or request appears.
 - **Not sticky.** A service the system restarts in a new process would
@@ -1245,6 +1316,11 @@ this: discovery and the handover of credentials, nothing more.
   the files as any. The device that dials in must be the one offered to.
   If hosting fails, the offer still carries the internet address; if the
   offer cannot be delivered, the wait ends and the send retries.
+- *Two radios, one trait* (ADR-019). `ble::Radio` also has a Wi-Fi Aware
+  implementation on Android (`ble/aware.rs`), which finds devices and
+  carries the handover as Aware messages; `ble::Multi` joins the two so
+  the engine sees one radio. Radios also report each advertisement's
+  signal (`RadioEvent::Heard`) for closeness.
 - *Fitting a GATT value.* Invitations sent over Bluetooth (answers,
   offers) leave out the device's name (its card says it), then addresses,
   then the relay hint, until sealed they fit 512 bytes (`ble::fit`).
@@ -1257,3 +1333,636 @@ this: discovery and the handover of credentials, nothing more.
   the runners no adapter): the engine is tested with the loopback radio,
   BlueZ's server side by unit tests, Apple's and Windows' radios are
   type-checked (on Linux) and compiled (on their CI runners).
+
+**Two Android phones did not find each other (2026-12-03).** With
+Bluetooth on and Wi-Fi off, neither phone listed the other. The earlier
+run (2026-12-01) had worked only with Wi-Fi on, so the phones had found
+each other over the network, not Bluetooth. Every failure on Android's
+path was silent. Changes:
+
+- *Reading a card* (`BleBridge.Client`):
+  - The MTU request no longer fails the read. Android 14+ asks for the
+    largest MTU by itself and is not asked again; before 14, the answer
+    is waited for 2 s, then the read goes on without it (long reads need
+    no MTU).
+  - It connects over LE 1M (`PHY_LE_1M_MASK`) and waits 400 ms before
+    discovering services.
+  - A failed read is tried again after 1 s, then 3 s, before waiting
+    20 s.
+  - Each new device is read after a random 0–500 ms, so two phones that
+    hear each other at once do not connect to each other at the same
+    instant.
+- *Advertising and scanning start again after a failure.*
+  - `onStartFailure` and `onScanFailed` record the code and retry after
+    5 s, except where retrying cannot help (data too large, the role not
+    supported).
+  - A scan that heard nothing for 2 minutes is started again.
+  - Scan starts keep to 4 in any 30 s (`BleBridge.ScanStarts`): beyond
+    5, Android stops delivering results without saying so. A start over
+    the limit waits for the next allowed moment. Seeking (ADR-019) never
+    spends one a failure might need.
+- *Saying what happens.*
+  - `Radio::status` gives one line from the platform. On Android it
+    says:
+    - whether Bluetooth can be used;
+    - advertising's and scanning's state and number of starts;
+    - the DexDrop devices heard, the cards read and failed;
+    - the last failure.
+
+    Wi-Fi Aware gives a line of its own, and `Multi` joins them, marking
+    each radio started or not.
+  - The engine reports the radio as `Event::Radio(RadioState)`
+    (looking, hidden, or why it cannot start), which the hub replays.
+    Settings shows it under "Visible to nearby devices"
+    (`bluetooth-status`).
+  - The diagnostics report carries `"bluetooth": {"state", "radio"}`.
+    A phone that finds no one now says why, and its report can be sent.
+
+**The phones' next run (2026-12-03).** Bluetooth and Wi-Fi Aware found
+each other. Three things were wrong:
+
+- *Settings said "looking" with both radios off.* `Multi` kept each
+  radio's switch to itself (it starts that radio again), so the engine
+  never heard that none ran. It now tells the engine
+  `RadioEvent::Switched { on: false }` when the last radio turns off and
+  `on: true` when one runs again (`multi_says_when_all_its_radios_are_off`).
+- *A send to a device found over Wi-Fi Aware went over the internet.*
+  The phones gave no reason, so the path now says why and does more
+  before the internet:
+  - The receiver hosts a Wi-Fi Direct group when Wi-Fi Aware will not
+    publish, so a handover still gets a network of its own.
+  - `DirectLinkBridge` tries a fresh Aware session once when publishing or
+    subscribing fails. Before Android 14, a session kept from before
+    Wi-Fi went off and on is dead and nothing says so.
+  - The diagnostics give each recent transfer's `route` (`network`,
+    `direct_link`, `internet`, `internet_relayed`) and `direct_link`:
+    `state` and `last_failure`. The latter is why the direct link was
+    last not used, on either side: hosting failed, joining or reaching it
+    failed, or the device answered without one.
+- *The tab bar took no presses on Android* (see ADR-010's shell). NSH
+  0.8.0's Android runtime gives a touch to
+  the topmost child with an NSH view under it (`Box.coverAt`), and makes
+  every other child refuse it. The system's tab bar is `box-none` with
+  Material's views inside, so it never counted. The tab pages reach under
+  it and took every press. The bar now sits in a plain view of its own
+  size (80 dp above the system's navigation), which counts and passes
+  the touch on. CI's emulator check had passed anyway: it waited for the
+  tab's own label. It now waits for words on the page. NSH 0.8.1 fixed
+  the routing (#4056: a native component's own views count, also under
+  `box-none`), and the wrapper went (ADR-006's 0.8.1).
+
+**The third run (2026-12-03): Wi-Fi Direct "busy", a PC's scan going
+stale.**
+
+- *Two Android phones: "The direct link could not start. Wi-Fi Direct is
+  busy."* Android answers `BUSY` to a group (or a connect) while its Wi-Fi
+  Direct is off or coming up: just after Wi-Fi came on, on Android 13+
+  when a new channel brings it up, and while Wi-Fi Aware holds the radio on
+  phones whose Wi-Fi cannot run both. DexDrop's Aware discovery (ADR-019)
+  holds it whenever the device is visible. `DirectLinkBridge.whenReady`
+  now:
+  - waits up to 8 s for Wi-Fi Direct to be on (`requestP2pState`,
+    Android 10+);
+  - on a busy answer, gives the radio to Wi-Fi Direct
+    (`AwareBridge.yieldWifi`: Aware stops, saying `off`, until the group
+    is stopped or left, then `on` starts it again);
+  - then tries again with a fresh channel, three more times, waiting
+    longer each time.
+
+  Still busy, it says what may hold Wi-Fi Direct (a hotspot, screen
+  casting, another app's), and the 2.4 GHz attempt is skipped.
+- *Windows' Bluetooth list went stale until the app restarted.* Windows
+  stops an advertisement watcher (and a service's advertising) by itself:
+  Bluetooth turned off and on, sleep, the adapter taken by another app.
+  It says so only in their status, which nothing read. The radio now
+  checks both every 10 s from `poll`, makes a new watcher when it is not
+  started or has heard no DexDrop device for a minute, and advertises
+  again (with a new service if needed). BlueZ's discovery is checked the
+  same way. Windows' radio gives a status line to the diagnostics
+  (scanning, advertising, their starts, devices, cards, the last failure).
+- *A PC that offers no direct link.* Windows hosts and joins with its
+  Wi-Fi adapter; a PC without one (most desktops on Ethernet) cannot. The
+  diagnostics' `direct_link` now says `can_host`, `can_join`, `can_aware`
+  and why not (`DirectLink::unavailable`: no Wi-Fi adapter, or its WLAN
+  service not running).
+
+**The fourth run (2026-12-05): a Wi-Fi Aware device "Reconnecting" for
+ever, a Bluetooth one slow to start.**
+
+- *Found over Wi-Fi Aware, never connected.* The joining side said
+  "join" and asked for its data path in the same instant; the host asked
+  for its side only on reading "join", on its main thread. Android turns
+  down a data path asked for before the responder's side exists, and
+  every retry made a new one that lost the same race. Now the host asks
+  for its side, then answers "ready" (`DirectLinkBridge.serve`, once per
+  device); the joining side says "join" up to 4 times, 2 s apart, and asks
+  only on "ready", or anyway after the last try (a host from before it).
+  A new link is dialed again for up to 8 s (`DIRECT_DIAL`) instead of
+  being dropped and made again from the start on the first refusal. The
+  scope comes from the address when the interface is not found.
+- *Found over Bluetooth, a long "Connecting".* When both phones have
+  Aware, the Bluetooth handover leads to the Aware data path above, so it
+  failed too and connected only over the internet. Waits cut besides:
+  - while Aware holds the radio, the first Wi-Fi Direct attempt waits 2 s
+    for it to be on, not 8, to hear "busy" sooner; a phone that said busy
+    while Aware ran gives the radio over before asking next time;
+  - the radio stays with Wi-Fi Direct between the 5 GHz and the 2.4 GHz
+    attempts (given back in between, it was busy again), and no sleep
+    follows the last attempt;
+  - a Bluetooth connection that fails before the request is written
+    (GATT's 133) is made again inside the exchange, not by a whole new
+    attempt; the connection asks for a short interval
+    (`CONNECTION_PRIORITY_HIGH`);
+  - the addresses a handover's answer brought for a network the sender was
+    not seen on are dialed after the direct link, not 4 s before it.
+
+## ADR-019: Bringing devices close — Bluetooth proximity, every device still listed
+
+**Context.** Phones tap each other (ADR-015), but computers have no NFC,
+and an iPhone cannot be read by another. Bringing two devices together
+should still be enough to send between a phone and a computer, or between
+two computers, with as few steps as possible. Every radio already heard
+each advertisement's signal strength (RSSI) and dropped it. One rule
+holds throughout: closeness is added to the device list and replaces
+nothing in it. Devices on the same network (mDNS, Bonjour, AWDL), in
+Bluetooth range and over Wi-Fi Aware stay listed as before.
+
+**Decision.**
+
+- *One list, saying where each device was found.* `PeerInfo` carries
+  `via` (`network`, `bluetooth`, `aware`) and `proximity` (`Far`,
+  `Close`, `Closest`). The engine merges a device found several ways
+  into one entry by peer ID, where it used to drop the radio's copy. It
+  lists close devices first, then trusted ones, then by name, and
+  re-emits `Peers` only when an entry or a proximity changes, never on
+  each reading.
+- *Readings from every radio.* `RadioEvent::Heard { handle, at_ms,
+  sample }` carries `Sample::Rssi(dBm)` or `Sample::DistanceMm`. Android
+  reports its scan results with the time it heard them; the poll's last
+  line gives Android's clock, which places them on the process clock.
+  Apple reports `didDiscoverPeripheral`'s RSSI, except 127 ("not
+  available"). Windows reports `RawSignalStrengthInDBm`. Linux reports
+  BlueZ's `RSSI` from `PropertiesChanged`, and only an RSSI or
+  advertising-data change counts as hearing the device.
+- *Estimating closeness* (`dexdrop_core::proximity::Estimator`, pure,
+  with no clock of its own). It smooths with the median of the last 5
+  readings within 1 s. A device becomes close at −50 dBm or stronger held
+  for 400 ms, and stops being close below −60 dBm or after 1.5 s without
+  a reading. A Wi-Fi Aware ranged distance of 300 mm or less is close;
+  more than 500 mm is not. Aware says a device came within range once,
+  not again while it stays, so a distance holds for 5 s
+  (`DISTANCE_MS`), unless the signal drops below −60 dBm. **Closest** means close and at least 10 dB
+  stronger than every other device heard. Two devices held about equally
+  close are both marked, and neither is guessed. A per-platform-pair
+  offset table is in place, at 0 for every pair until tuned on devices.
+- *Looking harder only when it helps* (`Command::Seeking`). While files
+  are chosen, the setting is on and the app is in front, the engine polls
+  its radios every 150 ms instead of every 500 ms. Android then
+  advertises at low latency (advertising has no start limit) and speeds
+  its scan up to `SCAN_MODE_LOW_LATENCY`, but only with a scan start to
+  spare: Android allows 4 in 30 s, and going to Send and back must not
+  use up the ones a failed scan needs. Seeking off never restarts the
+  scan; a fast scan slows down at its next start (a failure, or the
+  quiet restart).
+- *Wi-Fi Aware is a way to find devices* (Android ⇄ Android,
+  `ble/aware.rs`, `AwareBridge.java`). It is a second `ble::Radio`. It
+  publishes and subscribes to one fixed service, `dexdrop`, whose
+  service-specific info is the card fitted to 255 bytes (`ble::fit_card`:
+  no avatar, then a shorter name). A device found this way shows in the
+  list as one in Bluetooth range does. The handover travels as Aware
+  messages, framed and chunked, carrying the same sealed request and
+  answer as Bluetooth. `ble::Multi` joins the Bluetooth and Aware radios
+  so the engine sees one radio: Aware handles are prefixed `aware:`, and
+  request IDs are remapped so the two radios' IDs never collide. A send
+  goes over Aware when the sender can join an Aware data path and the
+  device was found that way, and over Bluetooth otherwise. Before Android
+  14 there is no "lost" callback, so the bridge subscribes again every
+  25 s and drops devices it has not seen for 60 s. Ranging needs fine
+  location, so it runs only where that is granted; otherwise Bluetooth's
+  RSSI decides. No new permission is asked for.
+- *In the app* (`pages/close.rs`):
+  - Home and Send mark a close device "Close by" and list it first.
+  - Send's rows also say how each device was found ("On this network",
+    "Bluetooth", "Wi-Fi Aware", or both radios).
+  - With files chosen and the setting on, a device that becomes Closest
+    gets a medium haptic and a banner, placed where toasts show: "Sending
+    to {name}. Held close", with Cancel and a 3 s countdown on the app's
+    clock. Then the files go to it as if it had been tapped
+    (`send::send_to`).
+  - Cancel (or Escape) keeps the files chosen. The device is not offered
+    again until it has moved away and come back.
+  - The offer is withdrawn if the files are sent another way or the
+    setting is turned off. If the device stops being the closest
+    (another comes as close, it moves away), the countdown holds for
+    400 ms (`close::GRACE`): back within it, the countdown goes on; still
+    away, the offer is withdrawn, not declined, and the device that is
+    the closest now, if any, is offered instead.
+  - Settings › "Send to a device held close" is on by default
+    (`Settings::close_send`, `Command::SetCloseSend`).
+  - The receiver's consent is unchanged: it is asked as for any send,
+    unless it trusts the sender.
+- *This amends ADR-014.* Its "no sending without choosing" was about
+  guessing when one device is nearby. Here nothing is guessed: the user
+  brings the device close, it has to be clearly the closest, and there is
+  time to cancel.
+- *Reach, for the radar.* Besides held close or not, the estimator keeps
+  a coarse `Reach` for each device (`PeerInfo::reach`): `Strong` (the
+  signal at −70 dBm or more, or a measured distance read as one), `Faint`
+  (heard, weaker), `Unknown` (no reading for 5 s, or never heard by
+  radio). Falling back from `Strong` takes a signal under −78 dBm, so a
+  device does not hop between rings. Home's radar places a device by it:
+  held close on the inner ring, `Strong` on the middle one, the rest on
+  the outer one (`app/DESIGN.md`, Home). It only places; nothing is sent
+  on it.
+
+**Not done yet.**
+
+- Thresholds and offsets are not yet tuned on real radios. Still to run:
+  a phone held to a Mac, a Windows laptop and a Linux laptop; two laptops
+  together; and two Android phones with Bluetooth off finding each other
+  over Wi-Fi Aware and transferring. The per-pair offsets, and learning
+  each pair's touch strength, come from those runs.
+- Nothing shows while the app is hidden: a computer does not notify when
+  a device comes close.
+- iPhones are not on Wi-Fi Aware (ADR-018).
+
+## ADR-020: Lifecycles — who owns a token, a code and a direct link
+
+Status: accepted (2026-12-03). Receiving needs no page: the engine listens
+and is visible all the time, trusted devices are accepted on their own, and
+requests show over any page. Receive adds the code, the QR code, the
+direct-link button and *Take from their QR*. Each thing below closes with
+whatever opened it.
+
+- **Invitation tokens have a purpose** (`invitation::Purpose`).
+  - `Shown`: Receive's QR code and code, and the invitation NFC shares
+    (the same one).
+  - `Handover`: one answered over Bluetooth or Wi-Fi Aware.
+  - Leaving Receive (`CloseInvitations`) closes the shown ones only
+    (`InvitationBook::close_shown`). Before, it cleared every token, so a
+    sender that had just been handed one over Bluetooth was refused.
+  - Waiting senders' tokens were never in the book (`ctx.browsers`).
+- **Receive's code and QR code renew themselves.**
+  - While they show, the engine makes a new code when the old one runs
+    out, and a new invitation 30 s before (`housekeeping`,
+    `EngineConfig::invitation_ttl`).
+  - A code that was used is not replaced: Receive offers *New code*.
+- **A direct link has an owner** (`LinkOwner` in the engine).
+  - `User`: Receive's *Start a direct link*, or Send's invitation. It
+    stays while that page shows, stops when the page closes or *Stop* is
+    pressed, and its failure shows there.
+  - `Handover` and `Offer`: a device asked over Bluetooth, or this device
+    hosts for a device that asked it to. These stop once idle for
+    3 minutes (`HANDOVER_HOSTING`). A failure goes to the diagnostics
+    (`direct_link.last_failure`) and to the device's answer, never to
+    Receive. That is what showed "The direct link could not start. Wi-Fi
+    Direct is busy." on Receive for a handover the user never saw.
+  - The user's start takes over a link already up.
+  - A handover's link carries no new QR code unless one shows.
+- **A link lives while something needs it** (`link_in_use`):
+  - a handover or an offer still to answer with it;
+  - a request not yet answered;
+  - a transfer running over it.
+
+  A stop asked for meanwhile waits for these (`direct_stop`). An invitation
+  on screen no longer blocks the idle stop; NFC kept one on screen all the
+  time, so a handover's link never stopped.
+- **A start right after a stop waits for the platform's stop**
+  (`link_stopping`, `start_after_stop`). Before, both ran at once, and the
+  stop could tear the new group down.
+
+Connecting (added the same day):
+
+- **A device listed on the network but not answering there is asked over
+  the radio before the internet**, when it is in Bluetooth or Wi-Fi Aware
+  range (`outgoing::connect_once`). Before, a listed device was never
+  handed over to, so one that had left the network, or a network that
+  keeps devices apart, sent the files over the internet or not at all.
+  The addresses that just failed are not tried again with the handover's.
+- **What a handover gave is forgotten when it fails** (`Route::handed_over`,
+  `forget_handover`): its addresses, token and link. The next attempt
+  asks again, as the link it named may be gone. Out of quick retries, a
+  joined network is left rather than held for the hour of slow retries.
+- **Two phones handing over to each other host one Wi-Fi Direct group.**
+  A phone is in one group at a time. The request says when the asker
+  already hosts a group for the device asked (`ble::Request::hosting`, a
+  new flag bit 8); the device asked then joins that group and has its
+  files offered there (`host_for_me`, as an iPhone does). When both ask at
+  once, the lower peer ID hosts (`ctx.asking`), and a phone just handed a
+  group by a device joins it when that device asks back (`ctx.joining`,
+  2 minutes). Android's `DirectLinkBridge` remembers its role: hosting
+  never removes a group it joined, leaving never removes one it hosts, and
+  a group joined twice (a send and a take) is left after both.
+- **Hosting has a budget** (`EngineConfig::hosting_budget`, 60 s). A
+  handover or an offer that waited that long for the link is answered
+  without it (addresses and the internet), in time for the asker's 75 s
+  wait. The link may still come up and serve the next try.
+- **Wi-Fi Direct and Wi-Fi Aware.** A device without Aware asking while an
+  idle Aware link is up gets a group in its place; while the Aware link
+  carries a transfer, it is answered without a link and the diagnostics
+  say why. A device is reached by the Aware handle it was seen by last
+  (`InRange::handle`). Aware answers go back on the session the request
+  came in on; the subscription is not renewed while an exchange waits;
+  giving the radio to Wi-Fi Direct waits up to 5 s for answers still to
+  send; the Aware session is not dropped under a data path in use.
+  Connections over an Aware link are recognized by the interface they
+  came in on (`incoming::over_hosted_link`), not by `fe80::/10`, which
+  devices on the Wi-Fi network in common have too.
+- **The Wi-Fi Direct and Aware interfaces stay out of invitations**
+  (`discovery::link_interface`): Android numbers every group
+  192.168.49.x, so a QR code carrying it sent senders to another device.
+  A wrong device at a link-local or `192.168.49.x` address is retried,
+  not taken as final.
+- **Spent tokens.** A token is bound to the first peer that presents it,
+  which may present it again until the user answers its offer or it
+  expires (a handshake that failed no longer turns the retry into
+  "Declined"). The answer, accept or decline, spends it for good: a
+  resumed transfer carries no token. Code attempts count 5 per
+  sender and 20 in all, and senders try only devices that show a code, so
+  two pairings in one room do not use up each other's attempts.
+- **Cancel stops connecting at once**: dialing, joining and asking over
+  the radio. A pause asked for while connecting is kept: the session
+  pauses as soon as the files would start.
+- **A Bluetooth offer that does not arrive is tried again** as any failed
+  attempt (`Route::offered`), not taken for an invitation no one opened.
+  The Bluetooth server answers only a device's latest request
+  (`BleBridge.latest`), so a late answer is not read as the next one's.
+- **A device's addresses come from its newest resolution.** Of the
+  addresses known before, only those of a family the newest did not
+  bring stay (Android resolves one at a time): a device that moved to
+  another network is not dialed at its old address. Android's NSD
+  follows each service's updates (Android 14's
+  `registerServiceInfoCallback`), or resolves every service again every
+  30 s before it, so a changed TXT record (a code shown, a new name) is
+  seen.
+- **Nothing stays listed for ever.** When discovery stops (`Unavailable`),
+  what it found fades as if lost (8 s, `FADE`) unless found again. A
+  device out of radio range fades the same way after its last handle is
+  lost, so one missed scan does not make it blink out of Nearby.
+- **Accepted transfers reserve their space.** Free space is measured when
+  the user answers, less what the accepted incoming transfers still have
+  to write (an interrupted one resumes into it).
+- **One Wi-Fi network at a time** (`direct::Turns`). A phone or a
+  computer is on one network, so a send that joins another device's
+  network waits for the transfers on the one joined (a minute at most,
+  then its other routes). Transfers to the same network share it, and
+  Wi-Fi Aware data paths need no turn.
+
+## ADR-021: Radios are checked, then turned on the system's way
+
+Status: accepted (2026-12-05). DexDrop finds devices over Bluetooth and
+sends over Wi-Fi; with either off it finds fewer devices, or none, and
+users who do not know why see an empty radar. The app now checks what the
+device has and what is on, and asks to turn on what is off, natively and
+as rarely as it can.
+
+- **Checked first** (`dexdrop_net::radios`). `Power` is `Missing` (no
+  such hardware, or not needed: never asked for), `Off`, `On`, or
+  `Unknown` (the system answers for itself, or no app can turn it on).
+  - Android: `RadiosBridge.java`. Bluetooth is missing without an adapter
+    or Bluetooth LE (`FEATURE_BLUETOOTH_LE`); Wi-Fi without `FEATURE_WIFI`;
+    location services matter only on Android 11 and earlier, where a
+    Bluetooth scan and Wi-Fi Direct find nothing without them.
+  - Windows: `Windows.Devices.Radios` (a Bluetooth radio without
+    Bluetooth LE counts as missing; one switched off in hardware or by an
+    administrator is `Unknown`).
+  - Linux: BlueZ's adapter (`Powered`) and NetworkManager
+    (`WirelessEnabled`; a Wi-Fi device must exist; off in hardware is
+    `Unknown`).
+  - macOS: Wi-Fi through `networksetup -getairportpower`. Bluetooth is
+    CoreBluetooth's own alert: the central manager is made with
+    `CBCentralManagerOptionShowPowerAlertKey`, on the Mac and the iPhone.
+  - iPhone: Wi-Fi has no API (`Unknown`).
+- **Asked the system's way.**
+  - Android: its own prompts, one at a time and each waited for until the
+    app is back in front: "Nearby devices" (which Bluetooth's dialog
+    needs), Bluetooth's *Allow* dialog (`ACTION_REQUEST_ENABLE`), the
+    location settings (Android 11 and earlier), the Wi-Fi panel
+    (Android 10 and later; earlier, Wi-Fi is turned on directly).
+  - Computers: one system alert for all that is off (*Turn On Bluetooth
+    and Wi-Fi?*, *Turn On* / *Not Now*), then turned on directly as the
+    system's own switches do. Where that is refused, a toast says where
+    to turn it on.
+  - The engine no longer asks by itself (Android's once-in-20-hours
+    Bluetooth dialog is gone): the app is the one place that asks.
+- **When.** When the app comes to the front (launch, or back from the
+  background), when Receive opens, and when Home's *Turn on …* is pressed.
+  A radio the user said no to is not asked for again while the app stays
+  in front (Receive does not ask again either); after the background, or
+  on *Turn on …*, it is. Home shows *Turn on Bluetooth* (or *Wi-Fi*, or
+  both) under the radar while something is off, and hides it while a
+  round of asking is on. Whatever turns on, discovery looks again
+  (`RefreshDiscovery`).
+- **The window's.** The watch runs in the window's content
+  (`shell::shell`), so a computer's alert shows in the window; the asking
+  runs under the window's scope, not the page's or the effect's that
+  asked, as the lifecycle changes while the system's prompt shows.
+- **What the radios check before they start** (unchanged, listed here):
+  Wi-Fi Aware needs `FEATURE_WIFI_AWARE` and `isAvailable()`; Wi-Fi
+  Direct `FEATURE_WIFI_DIRECT`; Bluetooth `FEATURE_BLUETOOTH_LE`, the
+  permissions, and the adapter on. A phone whose Bluetooth cannot
+  advertise (`isMultipleAdvertisementSupported`) now still scans and
+  hands over to the others rather than giving up Bluetooth, as Windows
+  already did.
+- **Tested** headless with a fake (`radios::set_backend`,
+  `app/tests/radios.rs`): a phone's prompts in order; a computer's one
+  alert; a radio said no to asked again only after the background or on
+  *Turn on …*; a missing one never. The prompts themselves, and the
+  Windows, Linux and Mac switches, are checked on the devices.
+
+## ADR-022: A computer's presence — the menu-bar panel, login, quitting, a global key, paste
+
+Status: accepted (2026-12-05). DexDrop on a computer receives in the
+background (the menu-bar extra, ADR-006); this finishes it with what NSH
+0.8.1 offers natively.
+
+- **The menu-bar panel.** A press on the icon opens a popup window
+  (`WindowKind::Popup`: no frame, floating, not in the taskbar, closed by
+  Escape and when it loses the focus) at the icon's frame the system
+  reports (`TrayClickEvent::bounds`): centred under it when the icon is in
+  the upper half of its display (macOS's menu bar), above it otherwise
+  (Windows' taskbar), 6 pt away, kept on the display's usable area
+  (`tray::panel_position`). It shows this device's status, what moves now
+  (3 at most), the devices nearby (5 at most), Open, Send Files… and
+  Receive (`panel.rs`). Every action closes it, shows the window (opened
+  again if it was closed) and goes on there. Linux reports no frame: a
+  press opens the window, as before. The icon's menu (secondary click) is
+  unchanged.
+- **Open at login.** Settings › This computer › Open at login sets the
+  system's login item (`set_launch_at_login`: `SMAppService` on macOS, the
+  `Run` key on Windows, an autostart entry on Linux). The system keeps it,
+  and the user can remove it there, so the switch reads it
+  (`launch_at_login`, again when the app comes to the front) rather than a
+  setting of DexDrop's. macOS may wait for the user to allow it: the app
+  says where. NSH says nothing of being launched at login, so the window
+  opens as on any launch.
+- **Logout and shutdown.** The app answers the system's quit requests as
+  its own (`QuitRequestOptions::system(true)`); NSH cannot tell them apart,
+  so the words are the same. The alert shows in the window, brought
+  forward first (the panel and the menu-bar extra keep the app running
+  without one).
+- **The window's scope.** Alerts and tasks started from the app's root
+  (the quit guard, the radios, the tray, the global key) run in the
+  window's scope (`ui::in_window`, set by `shell::shell`): from the root's,
+  an alert would belong to the invisible app host (`main_window`).
+- **A global key.** ⌥⇧⌘D on a Mac, Ctrl+Alt+Shift+D on Windows and Linux,
+  opens DexDrop at Send from any app (`register_global_shortcut`). It is a
+  setting (`Settings::shortcut`, `Command::SetShortcut`): Off, the default
+  or ⌥⇧⌘X / Ctrl+Alt+Shift+X, in Settings › This computer. It is
+  registered in an effect's run, so a change lets the old one go; when
+  another app holds it, Settings says so. Linux's desktop portal may ask
+  the user, or answer no without a portal.
+- **Paste.** Cmd+V / Ctrl+V anywhere in the window (not while a text
+  field has the focus, which NSH leaves the key to, nor with a sheet up)
+  adds the clipboard's files (`clipboard_files`, copied in Finder,
+  Explorer or a file manager) where they are; without files, its image
+  (`clipboard_image`, a screenshot) is saved in the staging folder as
+  "Pasted image <date> at <time>.png" (or its own format) and added. Send
+  opens, as for files dropped on the window. Headless runs cannot fake
+  those reads, so tests set the clipboard through
+  `dexdrop_app::set_clipboard_for_tests`.
+- **Tested** headless: `tests/paste.rs`, `tests/tray.rs` (the panel's
+  place, its actions, Linux's fallback, dispatching the tray's click event
+  as a platform does), `tests/desktop.rs` (the login item with a fake
+  `LoginItemBackend`, the global key's registration, press, Off and
+  refusal, quitting while a send runs). The panel under a real menu bar,
+  the login item after a restart, logging out with a transfer running and
+  the key from another app are checked on the computers.
+
+## ADR-023: Sounds, songs, History side by side, iOS bar buttons
+
+Status: accepted (2026-12-05). Roadmap items 2.1 to 2.4, with what NSH
+0.8.1 offers natively.
+
+- **Sounds** (`sounds.rs`). Two short chimes, synthesized for DexDrop
+  (`assets/sounds/request.wav`, `done.wav`, about 50 KB each): a request
+  coming in, a transfer finished (sent or received, completed or with
+  issues). In front, NSH's audio engine plays them (`load_sound`, loaded
+  once from the bytes built into the app, so no asset file needs reading;
+  `Sound::play` at 0.8); the system's notification is then silent. In the
+  background the notification plays the bundled file (`Notification::sound`,
+  which `nsh package` copies where each system reads sounds), so one
+  plays, never both. Settings › Receiving › Sounds (`Settings::sounds`,
+  `Command::SetSounds`, on by default) turns both off. Android's
+  background notifications come from its service and keep the system's
+  sound.
+- **Songs in the viewer** (`viewer.rs`). Files named as audio
+  (`files::is_audio`) open in the viewer, as videos and photos do: their
+  kind large on the media backdrop, a seek bar (`ui::seek_bar`, NSH's
+  `Slider` in the app's tokens) with the position and length, and a round
+  Play/Pause. NSH's `audio_player` streams the file; its events (load,
+  progress, playing, paused, ended, failed) drive the page, dragging the
+  thumb holds the shown position until it is let go, then seeks; it
+  pauses while its tab is away and closes with the page. A song chosen
+  to send plays from its row.
+- **History side by side** (`shell::history_split`). With room for both
+  (`state::history_split`: the desktop layout and a window 960 pt or
+  wider: an iPad in landscape, a computer), History's stack is NSH's
+  `split_view`: its list as the sidebar column, the details of the
+  transfer chosen as the detail column (`state::past_shown`), or a line
+  saying to choose one. A press shows it there instead of pushing, and
+  the row stays marked (selected, to screen readers too). On iPadOS the
+  split is a `UISplitViewController`; elsewhere columns the user resizes.
+  Narrower, History pushes the details as before.
+- **iOS bar buttons** (`pages::header_items`). On iOS, pages give UIKit's
+  own navigation-bar buttons (`header_right_items`, Liquid Glass on iOS
+  26): Transfer, Pause or Resume/Retry and More with Stop Transfer
+  (asking first); History, More with Clear History (the page's own Clear
+  button is for the other platforms); a past transfer, More with Remove
+  from History. Each runs when the platform reports its id. The other
+  platforms keep the page's own controls.
+- **Tested** headless: `tests/sounds.rs` (the chimes, in order, with an
+  engine sending; none with Sounds off; NSH's fake speaker),
+  `tests/viewer.rs` (Play, Pause, a drag that seeks, the end),
+  `tests/split.rs` (side by side and marked on a wide window, pushed on a
+  narrow one), `tests/header.rs` (the bar items read from the screens'
+  configuration; choosing Clear History and Remove from History asks; a
+  Mac keeps its Clear button).
+
+
+## ADR-024: Universal Clipboard — copy on one trusted device, paste on another
+
+Status: accepted (2026-12-06). The Universal Clipboard spec: what is
+copied on one device is pasted on another with the normal paste, with as
+little to do as each system allows.
+
+- **Who.** Trusted devices only (the trust a transfer already made),
+  opt-in: Settings › Universal Clipboard (`ClipboardSettings`, off by
+  default: what is copied can be private), Images too, and each trusted
+  device's *Share clipboard* (`TrustedPeer::clipboard`, on unless turned
+  off). The receiver decides: an item from a device not trusted, turned
+  off, of a kind or size not allowed, or older than
+  `ClipboardSettings::expire_secs` (120 s) is refused.
+- **The rules** (`dexdrop_core::clipboard`, the part every device shares).
+  An item is text, text with its HTML, or an image (`ClipContent`),
+  hashed (BLAKE3) for comparing; nothing is logged with its content
+  (`Debug` shows kind and size) or kept on disk. `ClipState` decides what
+  a copy here and an arrival become: a copy already sent, or one that came
+  from a device (for 15 s), does not go out, so nothing echoes back; an
+  arrival is compared by **age** (the sender measures how long ago it was
+  copied when it sends, so the devices' clocks need not agree): a later
+  one wins, never an older one over a newer copy; two within 250 ms are a
+  race the larger device ID wins, the same on both; one device's own items
+  follow each other, however quick.
+- **The wire** (`dexdrop_net::clip`). The same mutual-TLS connection a
+  transfer uses (the peer's identity proven by its certificate), with a
+  first message that says it is a clipboard's (`Message::Clip`: the item's
+  ID, age, kind and length; its bytes follow raw, so an image is not held
+  to a message's size), answered by `Message::ClipAck` (Applied, Ignored,
+  Refused). Never through an invitation or from a browser. One channel
+  per device keeps its connection 90 s for the next copy; a newer copy
+  replaces one not yet sent; a broken kept connection is made again at
+  once, an unreachable device tried again after 1, 2, 4… s up to 30 s, and
+  again as soon as it is back in sight (Wi-Fi or Bluetooth) while the item
+  is fresh.
+- **The best way there, per item:**
+  1. **The network in common** (Wi-Fi, Ethernet): where discovery lists
+     the device, else where it answered last this run (`Ctx::reached`;
+     multicast is blocked on many office networks). The fastest and
+     cheapest, for any size.
+  2. **Bluetooth**, for a text of up to 320 bytes (`clip::BLE_MAX`) when
+     the device is in Bluetooth range and on no network in common: two
+     exchanges on the handover characteristic (ADR-018), so no platform's
+     Bluetooth code changed: the sender asks with a fresh X25519 key
+     (`DXC1`); the device answers a single-use key sealed to it and signed
+     by its identity (as a handover's invitation, which proves it is the
+     device trusted); the sender writes the item (`DXC2`) sealed
+     (ChaCha20-Poly1305) with that key and signed by its own identity,
+     which the device checks against the sender's peer ID; the answer is
+     `DXC3` and the outcome. All of it fits one GATT value (512 bytes).
+  3. **The internet** (direct or through the relay), when both have it.
+
+  Never a direct link (Wi-Fi Direct or Aware) for a clipboard: bringing
+  one up takes seconds and may ask the user, for a few bytes.
+- **Noticing a copy** (`app/src/clipboard.rs`; NSH has no clipboard
+  change event): Windows' `GetClipboardSequenceNumber` and macOS's
+  `NSPasteboard.changeCount` (`dexdrop_net::clipwatch`), read every
+  400 ms with the window open or closed, the clipboard read (through NSH)
+  only when they move; Linux compares its text every second (an image
+  copied over an image is not noticed there); Android compares its text
+  while DexDrop is in front (the only time Android lets an app read it),
+  so a copy made elsewhere goes when DexDrop opens; iOS reads
+  `UIPasteboard.changeCount`, which asks nothing, and offers *Send what you
+  copied* on Home, the read following the tap (iOS may ask to allow the
+  paste). Text goes first, then an image; files copied in a file manager
+  do not (that is a transfer).
+- **Arriving** (`Event::Clipboard`): written with NSH's `set_clipboard`,
+  `set_clipboard_item` (text with HTML) or `set_clipboard_image` (a
+  `data:` URI; not on Android, whose clipboard carries text, so Android
+  turns Images too off), with "Copied from Mac." while the window shows.
+  The change that write makes is not taken for a copy (1.5 s, and the
+  engine's 15 s). The hub keeps the latest item for a screen made again
+  (Android), which writes it only if under a minute old.
+- **Tested**: `dexdrop-core` unit tests (the rules: no echo, a late item
+  never over a newer one, a race settled once, quick copies on one
+  device), `dexdrop-net` `clip` unit test (a Bluetooth item opens with its
+  key and sender only, and fits a GATT value), `tests/clipboard.rs` (two
+  engines: text and a 600 KB image over one kept connection, a copy read
+  twice goes once, the newest replaces one not sent, a device turned off
+  or Universal Clipboard off refuses; over loopback Bluetooth with no
+  network: a short text goes, a long one waits, no echo, the reply comes
+  back), app `tests/clipboard.rs` (a Mac and an engine: the link lands on
+  the Mac's clipboard with its toast, the Mac's copy goes with no button,
+  Settings and Share clipboard off refusing) and
+  `tests/clipboard_phone.rs` (the iPhone's offer and its tap; Android's
+  Settings).

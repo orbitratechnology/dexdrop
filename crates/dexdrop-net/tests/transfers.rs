@@ -662,7 +662,8 @@ async fn code_guesses_are_limited_even_when_the_guesser_hangs_up() {
         drop(stream);
     }
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    // Now even the right code is refused: the code closed.
+    // Now even the right code is refused to this device: it used its
+    // attempts (each sender has its own, `MAX_CODE_FAILURES`).
     let tcp = tokio::net::TcpStream::connect(b.addr()).await.unwrap();
     let (mut stream, _) = tls::connect(&ctx, tls::tcp_link(tcp)).await.unwrap();
     let (_, msg) = pairing::start(&code);
@@ -1393,6 +1394,48 @@ async fn a_receive_rate_cap_slows_the_transfer() {
         std::fs::read(b.downloads().join("capped.bin")).unwrap(),
         std::fs::read(src.path().join("capped.bin")).unwrap()
     );
+}
+
+/// Free space that accepted transfers still have to fill is spoken for: a
+/// second transfer that would fit only were the first not under way is
+/// refused, saying why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn accepted_transfers_reserve_their_space() {
+    let a = Node::start("Alice").await;
+    let mut b = Node::start_with("Bob", |c| {
+        c.max_receive_rate = Some(300_000);
+        c.free_space = Some(5_000_000);
+    })
+    .await;
+    let src = tempfile::tempdir().unwrap();
+    write_file(&src.path().join("first.bin"), 4_000_000, 1);
+    write_file(&src.path().join("second.bin"), 4_000_000, 2);
+    a.send(Command::SendFiles {
+        target: b.target(),
+        paths: vec![src.path().join("first.bin")],
+    });
+    let first = b.wait_request().await;
+    b.send(accept(first.id));
+    b.wait_state("first under way", |s| *s == TransferState::Transferring)
+        .await;
+    a.send(Command::SendFiles {
+        target: b.target(),
+        paths: vec![src.path().join("second.bin")],
+    });
+    let second = b.wait_request().await;
+    b.send(accept(second.id));
+    let why = b
+        .wait("the second refused", |e| match e {
+            Event::Transfer(t) if t.id == second.id => match &t.state {
+                TransferState::Failed(why) => Some(why.clone()),
+                TransferState::Transferring => panic!("accepted without the space"),
+                _ => None,
+            },
+            _ => None,
+        })
+        .await;
+    assert!(why.contains("space"), "{why}");
+    b.send(Command::Cancel(first.id));
 }
 
 /// By default the engine listens on IPv4 and IPv6 alike: discovery

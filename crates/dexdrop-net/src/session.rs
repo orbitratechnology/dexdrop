@@ -164,11 +164,21 @@ pub struct ReceivedOffer {
 pub async fn read_offer<R: AsyncRead + Unpin>(
     r: &mut R,
 ) -> Result<Result<ReceivedOffer, RejectReason>, SessionError> {
+    let first = wire::read_msg_within(r, Duration::from_secs(30)).await?;
+    read_offer_from(r, first).await
+}
+
+/// [`read_offer`] once its first message (`first`) was read: the receiver
+/// reads it to tell an offer from a clipboard item (ADR-024).
+pub async fn read_offer_from<R: AsyncRead + Unpin>(
+    r: &mut R,
+    first: Message,
+) -> Result<Result<ReceivedOffer, RejectReason>, SessionError> {
     // The whole offer must arrive in time, not just each frame: a peer
     // trickling pages cannot hold a connection (and memory) open.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
     let limit = Duration::from_secs(30);
-    let offer = match wire::read_msg_within(r, limit).await? {
+    let offer = match first {
         Message::Offer(offer) => offer,
         Message::Cancel(_) => return Err(SessionError::Wire(WireError::Closed)),
         other => {
@@ -351,7 +361,7 @@ where
             }
         })
     };
-    let _reader = AbortOnDrop(reader);
+    let reader = AbortOnDrop(reader);
 
     let mut counted: HashMap<u32, u64> = HashMap::new();
     // Per file: requested by the receiver, resolved (skipped or reported).
@@ -368,12 +378,12 @@ where
                     Control::Run => continue,
                     Control::Pause => {
                         let _ = wire::send(&mut wr, &Message::Pause).await;
-                        let _ = wr.shutdown().await;
+                        hang_up_when_peer_stops(wr, rx, reader);
                         return Ok(SessionEnd::Paused { by_peer: false });
                     }
                     Control::Cancel => {
                         let _ = wire::send(&mut wr, &Message::Cancel(CancelReason::User)).await;
-                        let _ = wr.shutdown().await;
+                        hang_up_when_peer_stops(wr, rx, reader);
                         return Ok(SessionEnd::Cancelled { by_peer: false });
                     }
                 }
@@ -1622,8 +1632,8 @@ fn is_no_space(err: &std::io::Error) -> bool {
         || matches!(err.raw_os_error(), Some(28) | Some(112) | Some(39))
 }
 
-/// How long a receiver that paused or cancelled waits for the sender to
-/// hang up.
+/// How long a side that paused or cancelled waits for the other to hang
+/// up.
 const DRAIN: Duration = Duration::from_secs(3);
 
 /// After telling the sender to stop: keep reading (and dropping) what it
@@ -1641,6 +1651,31 @@ async fn drain_until_closed<R: AsyncRead + Unpin>(rd: &mut R) {
         }
     })
     .await;
+}
+
+/// The sender's side of [`drain_until_closed`], once it told the receiver
+/// to stop: closes its writing side, then keeps taking (and dropping) what
+/// the receiver still sends, its requests for the next files above all,
+/// until it hangs up or stops itself, or [`DRAIN`], and only then lets the
+/// connection go. Dropping it at once would close the socket with those
+/// requests unread: TCP resets it, and on Windows the receiver then loses
+/// the Pause or Cancel it had not read yet and sees the link dropped (os
+/// error 10053) instead. In the background: the session ends (and the
+/// transfer shows paused, ready to resume) at once.
+fn hang_up_when_peer_stops<W>(
+    mut wr: W,
+    mut rx: mpsc::Receiver<Result<Message, WireError>>,
+    reader: AbortOnDrop<()>,
+) where
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let _ = wr.shutdown().await;
+        let _ =
+            tokio::time::timeout(DRAIN, async { while let Some(Ok(_)) = rx.recv().await {} }).await;
+        drop(reader);
+        drop(wr);
+    });
 }
 
 impl Receiver<'_> {
@@ -2348,6 +2383,49 @@ mod tests {
         assert!(chunks >= 1, "no chunk arrived");
         assert!(chunks < 4, "the pause did not stop the file");
         assert_eq!(sent, chunks * u64::from(CHUNK));
+    }
+
+    /// A sender that pauses keeps the connection until the receiver hangs
+    /// up: what the receiver still sends is read, not left unread for TCP
+    /// to reset the link with (Windows then drops the Pause it carried).
+    /// The session itself ends at once.
+    #[tokio::test]
+    async fn a_sender_that_pauses_lets_the_receiver_hang_up_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.bin");
+        std::fs::write(&path, vec![7u8; 1024]).unwrap();
+        let manifest = Arc::new(Manifest::build(std::slice::from_ref(&path)).unwrap());
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let (pause, control) = watch::channel(Control::Run);
+        let session = tokio::spawn(run_sender(
+            ours,
+            manifest,
+            64 * 1024,
+            LiveCell::default(),
+            control,
+            None,
+        ));
+        pause.send(Control::Pause).unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(1), session)
+            .await
+            .expect("the session ends at once")
+            .unwrap()
+            .unwrap();
+        assert_eq!(ended, SessionEnd::Paused { by_peer: false });
+        let (mut rd, mut wr) = tokio::io::split(theirs);
+        assert!(matches!(wire::read_msg(&mut rd).await, Ok(Message::Pause)));
+        // A request sent before the receiver read the Pause still lands.
+        wire::send(
+            &mut wr,
+            &Message::Want {
+                index: 0,
+                offset: 0,
+            },
+        )
+        .await
+        .expect("the sender is still there");
+        // And the sender has finished writing.
+        assert!(wire::read_msg(&mut rd).await.is_err());
     }
 
     /// Bytes written but not flushed must not wait while the sender waits

@@ -111,6 +111,20 @@ pub fn radar(side: f32, center: impl IntoElement) -> View {
         .child(center)
 }
 
+/// The play mark over a video's picture (a tile, a thumbnail): a dark
+/// round chip, `side` across, with the play glyph, legible over any frame.
+pub fn play_mark(side: f32) -> View {
+    view()
+        .size(px(side))
+        .rounded(px(radius::FULL))
+        .items_center()
+        .justify_center()
+        .bg(media_chip)
+        .accessible(false)
+        // The glyph's weight sits left of its box: nudged to look centered.
+        .child(icon(Icon::Play, side * 0.46, on_media).ml(px(side * 0.06)))
+}
+
 /// A small turning indicator: work in progress without a known end. A
 /// faint ring with a bright arc going round it (pulsing instead with
 /// reduced motion).
@@ -154,16 +168,28 @@ pub fn spinner(side: f32) -> View {
 }
 
 /// A placeholder in the shape of what is loading, gently pulsing (still
-/// with reduced motion).
+/// with reduced motion): one shape on its own. Several shapes standing for
+/// one thing go in a [`skeleton_of`], which pulses them together.
 pub fn skeleton(width: Option<f32>, height: f32, radius: f32) -> View {
+    pulsing(bone(width, height, radius))
+}
+
+/// One shape of a placeholder, still: the muted color, `width` (`None`:
+/// what is left), `height`, `radius`.
+pub fn bone(width: Option<f32>, height: f32, radius: f32) -> View {
     let v = view()
         .h(px(height))
         .rounded(px(radius))
-        .bg(move || theme().muted);
-    let v = match width {
+        .bg(move || theme().muted)
+        .accessible(false);
+    match width {
         Some(w) => v.w(px(w)),
         None => v.flex_1(),
-    };
+    }
+}
+
+/// `v` pulsing gently, once for all its shapes (still with reduced motion).
+fn pulsing(v: View) -> View {
     if reduce_motion() {
         v
     } else {
@@ -175,30 +201,151 @@ pub fn skeleton(width: Option<f32>, height: f32, radius: f32) -> View {
     }
 }
 
-/// `n` rows of skeletons: a rounded square and two lines, as a list of
-/// apps or files shows while it loads.
-pub fn skeleton_rows(n: usize) -> View {
-    group().children((0..n).map(|_| {
+/// What is loading, drawn in its own shape (`content`, made of [`bone`]s
+/// in the layout of what comes), pulsing as one; `label` to screen readers
+/// ("Loading apps"), as one element.
+pub fn skeleton_of(label: &'static str, content: View) -> View {
+    pulsing(
+        view()
+            .label(label)
+            .role(AccessibilityRole::Progressbar)
+            .child(content),
+    )
+}
+
+/// A line of text standing in for words of `size` (`ui::size`): a bar of
+/// the words' height in a box of the line's, so rows keep their height.
+/// `share`: how much of the room it takes (names differ in length).
+pub fn text_bone(size: f32, share: f32) -> View {
+    let line = (size * 1.3).round();
+    let share = share.clamp(0.1, 1.0);
+    view()
+        .h(px(line))
+        .flex_row()
+        .items_center()
+        .child(
+            bone(None, (size * 0.72).round(), (size * 0.36).round())
+                .flex_grow(share)
+                .basis(px(0.0)),
+        )
+        .child(view().flex_grow(1.0 - share).basis(px(0.0)))
+}
+
+/// What a row of a list looks like while it loads, as the rows it stands
+/// for draw it.
+#[derive(Clone, Copy, Debug)]
+pub struct RowShape {
+    /// The picture's side and its corners' radius.
+    pub picture: f32,
+    pub picture_radius: f32,
+    /// The row's least height and its side padding.
+    pub min_h: f32,
+    pub inset: f32,
+    /// The name's size and the line's under it (`ui::size`).
+    pub title: f32,
+    pub detail: f32,
+    /// A tick at the row's end (rows that are chosen).
+    pub tick: bool,
+}
+
+/// How much of the room each placeholder name takes, row after row, so
+/// they read as different names.
+const NAME_SHARES: [f32; 5] = [0.62, 0.45, 0.74, 0.52, 0.68];
+const DETAIL_SHARES: [f32; 5] = [0.38, 0.5, 0.3, 0.44, 0.34];
+
+/// One row in `shape`, the `i`th (its name's length varies).
+pub fn skeleton_row(shape: RowShape, i: usize) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(space::M))
+        .px(px(shape.inset))
+        .py(px(space::S))
+        .min_h(px(shape.min_h))
+        .child(bone(
+            Some(shape.picture),
+            shape.picture,
+            shape.picture_radius,
+        ))
+        .child(
+            view()
+                .flex_1()
+                .gap(px(2.0))
+                .child(text_bone(shape.title, NAME_SHARES[i % NAME_SHARES.len()]))
+                .child(text_bone(
+                    shape.detail,
+                    DETAIL_SHARES[i % DETAIL_SHARES.len()],
+                )),
+        )
+        .children(shape.tick.then(|| {
+            view()
+                .size(px(26.0))
+                .rounded(px(radius::FULL))
+                .border_2()
+                .border_color(move || theme().muted)
+        }))
+}
+
+/// `n` rows in `shape`, separated as the list separates them (`separator`:
+/// the inset of the line between rows; `None`: none).
+pub fn skeleton_rows(shape: RowShape, n: usize, separator: Option<f32>) -> Vec<View> {
+    let mut rows = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        if i > 0
+            && let Some(inset) = separator
+        {
+            rows.push(super::separator(inset));
+        }
+        rows.push(skeleton_row(shape, i));
+    }
+    rows
+}
+
+/// A grid of square tiles loading: `rows` rows of `columns` tiles of
+/// `side`, `gap` apart, as a photo grid draws them.
+pub fn skeleton_tiles(columns: u32, rows: u32, side: f32, gap: f32) -> View {
+    view().gap(px(gap)).children((0..rows).map(|_| {
         view()
             .flex_row()
+            .gap(px(gap))
+            .children((0..columns).map(|_| bone(Some(side), side, 0.0)))
+    }))
+}
+
+/// A QR code loading: a square of `side` with the three corner marks
+/// every QR code has, so what comes is plain before it is drawn.
+pub fn skeleton_qr(side: f32) -> View {
+    let mark = (side * 0.2).round();
+    let ring = (mark / 7.0).max(2.0);
+    let corner = |top: bool, left: bool| {
+        let v = view()
+            .absolute()
+            .size(px(mark))
+            .rounded(px(mark * 0.22))
+            .border(px(ring))
+            .border_color(move || theme().muted_foreground.opacity(0.22))
             .items_center()
-            .gap(px(space::M))
-            .px(px(space::L))
-            .py(px(space::M))
-            .child(skeleton(Some(40.0), 40.0, 10.0))
+            .justify_center()
             .child(
                 view()
-                    .flex_1()
-                    .gap(px(6.0))
-                    .child(
-                        view()
-                            .flex_row()
-                            .child(skeleton(None, 12.0, 6.0))
-                            .child(view().w(px(60.0))),
-                    )
-                    .child(skeleton(Some(90.0), 10.0, 5.0)),
-            )
-    }))
+                    .size(px(mark * 0.42))
+                    .rounded(px(mark * 0.1))
+                    .bg(move || theme().muted_foreground.opacity(0.22)),
+            );
+        let inset = px(side * 0.07);
+        let v = if top { v.top(inset) } else { v.bottom(inset) };
+        if left { v.left(inset) } else { v.right(inset) }
+    };
+    skeleton_of(
+        "Loading the QR code",
+        view()
+            .size(px(side))
+            .rounded(px(radius::lg()))
+            .bg(move || theme().muted)
+            .child(corner(true, true))
+            .child(corner(true, false))
+            .child(corner(false, true)),
+    )
 }
 
 /// A QR code drawn dark on light whatever the appearance (`qr-dark` on

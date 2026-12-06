@@ -59,6 +59,27 @@ impl Node {
         }
     }
 
+    /// Stops the engine and starts it again from its saved state (its
+    /// identity, trust and settings; nothing it learned while running).
+    pub async fn restart(self, name: &str, tweak: impl FnOnce(&mut EngineConfig)) -> Node {
+        let Node {
+            engine, dir, _done, ..
+        } = self;
+        engine.send(Command::Shutdown);
+        let _ = _done.await;
+        let mut config = EngineConfig::new(
+            dir.path().join("state"),
+            dir.path().join("Downloads"),
+            "linux",
+        );
+        config.discovery = false;
+        config.listen = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        config.key_storage = dexdrop_core::keystore::KeyStorage::File;
+        config.default_device_name = name.to_owned();
+        tweak(&mut config);
+        Self::start_in(dir, config).await
+    }
+
     pub fn addr(&self) -> SocketAddr {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.status.port)
     }

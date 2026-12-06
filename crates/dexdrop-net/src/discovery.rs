@@ -169,7 +169,7 @@ pub fn local_addrs() -> Vec<IpAddr> {
     let mut out: Vec<(u8, IpAddr)> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
-        .filter(|i| !i.is_loopback())
+        .filter(|i| !i.is_loopback() && !link_interface(&i.name))
         .map(|i| (rank(&i.name, i.ip(), primary), i.ip()))
         .filter(|(_, ip)| match ip {
             IpAddr::V4(v4) => !v4.is_link_local() && !v4.is_unspecified(),
@@ -180,6 +180,28 @@ pub fn local_addrs() -> Vec<IpAddr> {
     let mut addrs: Vec<IpAddr> = out.into_iter().map(|(_, ip)| ip).collect();
     addrs.dedup();
     addrs
+}
+
+/// An interface of a network made for one transfer: Android's Wi-Fi
+/// Direct group (`p2p-wlan0-0`, `p2p0`) or Wi-Fi Aware data path
+/// (`aware_data0`, `nan0`). Its address is reached only through that link,
+/// whose own invitation carries it: in a QR code or a code's advertisement
+/// it sent senders to an address that answers no one, or another device
+/// (Android numbers every group 192.168.49.x).
+pub(crate) fn link_interface(name: &str) -> bool {
+    ["p2p", "aware", "nan"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+/// Whether interface number `index` (an IPv6 address's scope) is one of
+/// the links a phone makes for one transfer ([`link_interface`]).
+pub(crate) fn link_interface_index(index: u32) -> bool {
+    index != 0
+        && if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .iter()
+            .any(|i| i.index == Some(index) && link_interface(&i.name))
 }
 
 /// The address this device's default route leaves from: a UDP socket
@@ -225,8 +247,20 @@ fn rank(interface: &str, ip: IpAddr, primary: Option<IpAddr>) -> u8 {
 
 #[cfg(test)]
 mod rank_tests {
-    use super::rank;
+    use super::{link_interface, rank};
     use std::net::IpAddr;
+
+    /// A Wi-Fi Direct group's or Wi-Fi Aware data path's interface is not
+    /// one of the device's own networks; Wi-Fi and Ethernet are.
+    #[test]
+    fn links_made_for_one_transfer_are_not_the_devices_networks() {
+        for name in ["p2p-wlan0-0", "p2p0", "aware_data0", "nan0"] {
+            assert!(link_interface(name), "{name}");
+        }
+        for name in ["wlan0", "eth0", "en0", "rmnet_data0", "Wi-Fi"] {
+            assert!(!link_interface(name), "{name}");
+        }
+    }
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()

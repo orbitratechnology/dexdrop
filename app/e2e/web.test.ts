@@ -1,4 +1,5 @@
-// NSH 0.8.0: its web runner sees nothing on screen in any app's page, so
+// NSH 0.8.0: its web runner sees nothing on screen in any app's page (0.8.1
+// lists no fix for it), so
 // CI runs these same two checks in Playwright (e2e/web-browser.cjs); this
 // file stays for when `nsh test --target web` works again.
 //
