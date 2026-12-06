@@ -270,6 +270,7 @@ pub async fn spawn(
     let (internal_tx, internal_rx) = mpsc::unbounded_channel();
     let (done_tx, done_rx) = oneshot::channel();
 
+    let me = identity.peer_id();
     let ctx = Arc::new(Ctx {
         identity,
         tls,
@@ -287,6 +288,7 @@ pub async fn spawn(
         direct: config.direct_link.clone(),
         radio: config.radio.clone(),
         ble_peers: Mutex::new(HashMap::new()),
+        reached: Mutex::new(HashMap::new()),
         asking: Mutex::new(HashSet::new()),
         hosting_for: Mutex::new(HashSet::new()),
         joining: Mutex::new(HashMap::new()),
@@ -437,6 +439,12 @@ pub async fn spawn(
         ble_offers: Vec::new(),
         bluetooth_waits: std::collections::HashSet::new(),
         awaiting_offers: HashMap::new(),
+        clip: dexdrop_core::clipboard::ClipState::new(me),
+        clip_epoch: Instant::now(),
+        clip_channels: HashMap::new(),
+        clip_latest: None,
+        clip_nudged: HashMap::new(),
+        clip_tickets: HashMap::new(),
         handover_hosted: None,
         hosting_aware: false,
     };
@@ -595,6 +603,10 @@ pub(crate) struct Ctx {
     /// Devices in Bluetooth range, by peer ID: their cards and how to
     /// reach them.
     pub ble_peers: Mutex<HashMap<PeerId, crate::ble::InRange>>,
+    /// The network address each device was last reached at, for this run:
+    /// Universal Clipboard tries it when discovery does not list the device
+    /// (multicast blocked on the network, an announcement not yet heard).
+    pub reached: Mutex<HashMap<PeerId, std::net::SocketAddr>>,
     /// Devices this one is asking over Bluetooth right now (a handover
     /// waiting for its answer): one that asks back meanwhile is tie-broken
     /// (ADR-020).
@@ -747,6 +759,14 @@ pub(crate) enum Internal {
         token: [u8; 16],
         why: String,
     },
+    /// A clipboard item came in from a device (ADR-024).
+    ClipArrived(Box<crate::clip::ClipArrived>),
+    /// A device answered for a clipboard item sent to it.
+    ClipDelivered {
+        peer: PeerId,
+        item_id: [u8; 16],
+        outcome: dexdrop_core::clipboard::ClipOutcome,
+    },
 }
 
 /// An invitation to write to a device over Bluetooth once this device
@@ -856,6 +876,21 @@ impl RateMeter {
 }
 
 struct Actor {
+    /// Universal Clipboard (ADR-024): what the clipboard holds, as the
+    /// rules that keep the devices agreeing see it; their clock's start.
+    clip: dexdrop_core::clipboard::ClipState,
+    clip_epoch: Instant,
+    /// Each device's channel (its kept connection), by device.
+    clip_channels: HashMap<PeerId, mpsc::UnboundedSender<crate::clip::ClipItem>>,
+    /// The latest item copied here, and the devices that have it: one that
+    /// comes back in sight gets it while it is fresh.
+    clip_latest: Option<(crate::clip::ClipItem, std::collections::HashSet<PeerId>)>,
+    /// When each device was last given the latest item on coming in sight
+    /// (a radio reports a device often: at most every few seconds).
+    clip_nudged: HashMap<PeerId, Instant>,
+    /// The single-use key each device asking over Bluetooth was given for
+    /// its item, and when.
+    clip_tickets: HashMap<PeerId, ([u8; 32], Instant)>,
     config: EngineConfig,
     ctx: Arc<Ctx>,
     events: mpsc::UnboundedSender<Event>,
@@ -1422,6 +1457,17 @@ impl Actor {
             Command::SetMenuBar(on) => self.update_settings(|s| s.menu_bar = on),
             Command::SetShortcut(keys) => self.update_settings(|s| s.shortcut = keys),
             Command::SetSounds(on) => self.update_settings(|s| s.sounds = on),
+            Command::SetClipboard(clipboard) => {
+                let off = !clipboard.enabled;
+                self.update_settings(|s| s.clipboard = clipboard);
+                if off {
+                    // Off: nothing more goes out, the connections go.
+                    self.clip_channels.clear();
+                    self.clip_latest = None;
+                }
+            }
+            Command::SetPeerClipboard { peer_id, on } => self.set_peer_clipboard(peer_id, on),
+            Command::ShareClipboard(content) => self.share_clipboard(content),
             Command::SetBackground(on) => self.update_settings(|s| s.background = on),
             Command::SetPeerAutoAccept {
                 peer_id,
@@ -1498,6 +1544,221 @@ impl Actor {
             }
             Command::Shutdown => {}
         }
+    }
+
+    // ------------------------------------------------ Universal Clipboard
+
+    /// This device's milliseconds for the clipboard's rules.
+    fn clip_now(&self) -> u64 {
+        self.clip_epoch.elapsed().as_millis() as u64
+    }
+
+    /// The trusted devices Universal Clipboard is on for.
+    fn clip_peers(&self) -> Vec<PeerId> {
+        let me = self.ctx.identity.peer_id();
+        self.trust
+            .peers
+            .iter()
+            .filter(|t| t.clipboard && t.peer_id != me)
+            .map(|t| t.peer_id)
+            .collect()
+    }
+
+    /// This device's clipboard changed: a new copy goes to every device
+    /// Universal Clipboard is on for; what this device just put there, or
+    /// what it held already, does not.
+    fn share_clipboard(&mut self, content: dexdrop_core::clipboard::ClipContent) {
+        let settings = lock(&self.ctx.settings).clipboard.clone();
+        if !settings.allows(&content) {
+            return;
+        }
+        let now = self.clip_now();
+        if !self.clip.local(content.hash(), now) {
+            return;
+        }
+        let item = crate::clip::ClipItem {
+            id: dexdrop_core::random_bytes(),
+            copied: Instant::now(),
+            content: Arc::new(content),
+        };
+        self.clip_latest = Some((item.clone(), std::collections::HashSet::new()));
+        for peer in self.clip_peers() {
+            self.clip_send(peer, item.clone());
+        }
+    }
+
+    /// Hands `item` to `peer`'s channel, starting it (again) when needed.
+    fn clip_send(&mut self, peer: PeerId, item: crate::clip::ClipItem) {
+        if let Some(tx) = self.clip_channels.get(&peer)
+            && tx.send(item.clone()).is_ok()
+        {
+            return;
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        let _ = tx.send(item);
+        tokio::spawn(crate::clip::channel(self.ctx.clone(), peer, rx));
+        self.clip_channels.insert(peer, tx);
+    }
+
+    /// `peer` is in sight again: it gets the latest item if it has not and
+    /// the item is fresh.
+    fn clip_nudge(&mut self, peer: PeerId) {
+        let settings = lock(&self.ctx.settings).clipboard.clone();
+        let Some((item, sent)) = self.clip_latest.clone() else {
+            return;
+        };
+        if !settings.enabled
+            || sent.contains(&peer)
+            || item.copied.elapsed() > Duration::from_secs(settings.expire_secs)
+            || !self.clip_peers().contains(&peer)
+            || self
+                .clip_nudged
+                .get(&peer)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        self.clip_nudged.insert(peer, Instant::now());
+        self.clip_send(peer, item);
+    }
+
+    /// A trusted device in Bluetooth range asks to send a short text: it
+    /// gets a single-use key, sealed to its fresh one and signed by this
+    /// device (as a handover's invitation).
+    fn clip_ble_ask(&mut self, id: u64, from: PeerId, key: [u8; 32]) {
+        let enabled = lock(&self.ctx.settings).clipboard.enabled;
+        if !enabled || !self.trust.get(&from).is_some_and(|t| t.clipboard) {
+            self.respond_ble(id, crate::ble::refusal("Universal Clipboard is off."));
+            return;
+        }
+        self.clip_tickets
+            .retain(|_, (_, at)| at.elapsed() < crate::ble::HANDOVER_TIMEOUT);
+        let ticket: [u8; 32] = dexdrop_core::random_bytes();
+        self.clip_tickets.insert(from, (ticket, Instant::now()));
+        let request = crate::ble::Request {
+            from,
+            need_direct: false,
+            aware: false,
+            hosts: false,
+            hosting: false,
+            key,
+        };
+        let sealed = crate::ble::seal_answer(
+            &self.ctx.identity,
+            &request,
+            &Ok(dexdrop_core::hex(&ticket)),
+        );
+        self.respond_ble(id, sealed);
+    }
+
+    /// The item a device asked for a key for: opened with that key, checked
+    /// as one that came over the network, answered.
+    fn clip_ble_item(&mut self, id: u64, from: PeerId, sealed: &[u8]) {
+        let opened = self
+            .clip_tickets
+            .remove(&from)
+            .filter(|(_, at)| at.elapsed() < crate::ble::HANDOVER_TIMEOUT)
+            .and_then(|(key, _)| crate::clip::open_ble(&key, &from, sealed));
+        let Some((header, content)) = opened else {
+            self.respond_ble(id, crate::ble::refusal("An unreadable item."));
+            return;
+        };
+        let (answer, mut outcome) = tokio::sync::oneshot::channel();
+        let name = lock(&self.ctx.ble_peers)
+            .get(&from)
+            .map(|r| r.card.name.clone())
+            .unwrap_or_default();
+        self.clip_arrived(crate::clip::ClipArrived {
+            peer_id: from,
+            peer_name: name,
+            header,
+            content,
+            answer,
+        });
+        let outcome = outcome
+            .try_recv()
+            .unwrap_or(dexdrop_core::clipboard::ClipOutcome::Refused);
+        self.respond_ble(id, crate::ble::clip_taken(outcome));
+    }
+
+    fn clip_delivered(
+        &mut self,
+        peer: PeerId,
+        item_id: [u8; 16],
+        outcome: dexdrop_core::clipboard::ClipOutcome,
+    ) {
+        tracing::debug!(
+            "clipboard: {:?} at {}",
+            outcome,
+            dexdrop_core::hex(&peer.0[..4])
+        );
+        self.emit(Event::ClipboardSent {
+            peer_id: peer,
+            outcome,
+        });
+        if let Some((item, sent)) = &mut self.clip_latest
+            && item.id == item_id
+        {
+            sent.insert(peer);
+        }
+    }
+
+    /// An item copied on a device came in: for this device's clipboard
+    /// when the device is trusted and turned on, its kind and size allowed,
+    /// it is fresh, and nothing newer is on the clipboard.
+    fn clip_arrived(&mut self, arrived: crate::clip::ClipArrived) {
+        use dexdrop_core::clipboard::{Arrival, ClipOutcome};
+        let settings = lock(&self.ctx.settings).clipboard.clone();
+        let turned_on = self
+            .trust
+            .get(&arrived.peer_id)
+            .is_some_and(|t| t.clipboard);
+        let fresh = arrived.header.age_ms <= settings.expire_secs.saturating_mul(1000);
+        let outcome = if !turned_on || !fresh || !settings.allows(&arrived.content) {
+            ClipOutcome::Refused
+        } else {
+            let now = self.clip_now();
+            match self.clip.arrived(
+                arrived.peer_id,
+                arrived.content.hash(),
+                arrived.header.age_ms,
+                now,
+            ) {
+                Arrival::Apply => {
+                    let name = self
+                        .trust
+                        .get(&arrived.peer_id)
+                        .map(|t| t.name.clone())
+                        .unwrap_or(arrived.peer_name);
+                    self.emit(Event::Clipboard(dexdrop_core::api::ClipArrival {
+                        item_id: arrived.header.item_id,
+                        from: arrived.peer_id,
+                        from_name: name,
+                        content: arrived.content,
+                        received_ms: std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0),
+                    }));
+                    ClipOutcome::Applied
+                }
+                Arrival::Duplicate | Arrival::Stale => ClipOutcome::Ignored,
+            }
+        };
+        let _ = arrived.answer.send(outcome);
+    }
+
+    /// Universal Clipboard with one trusted device, or not.
+    fn set_peer_clipboard(&mut self, peer_id: PeerId, on: bool) {
+        let Some(peer) = self.trust.peers.iter_mut().find(|t| t.peer_id == peer_id) else {
+            return;
+        };
+        peer.clipboard = on;
+        let _ = self.trust.save(&self.ctx.state.trusted());
+        if !on {
+            self.clip_channels.remove(&peer_id);
+        }
+        self.emit(Event::Trusted(self.trust.peers.clone()));
     }
 
     fn update_settings(&mut self, f: impl FnOnce(&mut Settings)) {
@@ -1771,6 +2032,9 @@ impl Actor {
                 auto_accept: true,
                 added: unix_now(),
                 avatar: request.peer_avatar.clone(),
+                // Universal Clipboard with it unless it was turned off for
+                // it before (ADR-024).
+                clipboard: self.trust.get(&request.peer_id).is_none_or(|t| t.clipboard),
             });
             let _ = self.trust.save(&self.ctx.state.trusted());
             self.emit(Event::Trusted(self.trust.peers.clone()));
@@ -2146,6 +2410,10 @@ impl Actor {
                 RadioEvent::Request { id, request, .. } => {
                     if crate::ble::read_offer(&request).is_some() {
                         self.take_offer(id, &request);
+                    } else if let Some((from, key)) = crate::ble::read_clip_ask(&request) {
+                        self.clip_ble_ask(id, from, key);
+                    } else if let Some((from, sealed)) = crate::ble::read_clip_item(&request) {
+                        self.clip_ble_item(id, from, sealed);
                     } else {
                         self.handover(id, &request);
                     }
@@ -2160,6 +2428,8 @@ impl Actor {
         // starts again.
         for peer in found {
             self.nudge(Some(peer));
+            // And the latest clipboard item, while it is fresh.
+            self.clip_nudge(peer);
         }
     }
 
@@ -2635,6 +2905,12 @@ impl Actor {
 
     fn internal(&mut self, message: Internal) {
         match message {
+            Internal::ClipArrived(arrived) => self.clip_arrived(*arrived),
+            Internal::ClipDelivered {
+                peer,
+                item_id,
+                outcome,
+            } => self.clip_delivered(peer, item_id, outcome),
             Internal::Discovery(event) => self.discovery_event(event),
             Internal::Offer(arrived) => self.offer_arrived(*arrived),
             Internal::PairingUsed { code, by } => {
@@ -2918,6 +3194,8 @@ impl Actor {
                 // Back in sight: a send to it that stopped for want of a
                 // link starts again now, not when someone taps Retry.
                 self.nudge(Some(peer));
+                // And the latest clipboard item, while it is fresh.
+                self.clip_nudge(peer);
             }
             DiscoveryEvent::Lost(id) => {
                 if lock(&self.ctx.peers).contains_key(&id) {

@@ -24,6 +24,15 @@ pub fn page() -> impl IntoElement {
             view()
                 .gap(px(space::XXL))
                 .child(status())
+                // iPhones and iPads: something copied elsewhere, sent with
+                // one tap (ADR-024).
+                .child(when(
+                    || {
+                        crate::clipboard::offer().get().0
+                            && engine::settings().with(|s| s.0.clipboard.enabled)
+                    },
+                    clipboard_offer,
+                ))
                 .child(when(
                     move || {
                         engine::transfers().with(|engine::Transfers(transfers)| {
@@ -38,6 +47,20 @@ pub fn page() -> impl IntoElement {
                 .child(view().h(move || -> Length { px(actions_height()).into() })),
         ))
         .child(actions())
+}
+
+/// iOS: "Send what you copied", while something new is on the clipboard
+/// and Universal Clipboard is on; the read follows the tap.
+fn clipboard_offer() -> impl IntoElement {
+    ui::group().child(
+        ui::nav_row(
+            ui::glyph(Icon::Copy, 30.0),
+            "Send what you copied",
+            "To your devices",
+            crate::clipboard::send_offered,
+        )
+        .test_id("clipboard-send"),
+    )
 }
 
 /// The height the floating actions take: both side by side, or one above

@@ -33,6 +33,9 @@ struct Present {
     requests: BTreeMap<TransferId, IncomingRequest>,
     invitation: Option<InvitationView>,
     code: Option<Event>,
+    /// The latest clipboard item from a device (ADR-024): a screen made
+    /// after it came puts it on the clipboard while it is fresh.
+    clip: Option<Event>,
     stopped: bool,
 }
 
@@ -66,7 +69,8 @@ impl Present {
             Event::PairingUsed { code: true, .. } => self.code = None,
             Event::PairingUsed { code: false, .. } => self.invitation = None,
             Event::Stopped => self.stopped = true,
-            Event::Notice { .. } | Event::Diagnostics(_) => {}
+            Event::Clipboard(_) => self.clip = Some(event.clone()),
+            Event::Notice { .. } | Event::Diagnostics(_) | Event::ClipboardSent { .. } => {}
         }
     }
 
@@ -88,6 +92,7 @@ impl Present {
         out.extend(self.requests.values().cloned().map(Event::Request));
         out.extend(self.invitation.clone().map(Event::Invitation));
         out.extend(self.code.clone());
+        out.extend(self.clip.clone());
         if self.stopped {
             out.push(Event::Stopped);
         }

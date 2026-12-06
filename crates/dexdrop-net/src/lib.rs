@@ -12,6 +12,8 @@ pub mod assets;
 pub mod background;
 pub mod ble;
 mod browser;
+mod clip;
+pub mod clipwatch;
 pub mod direct;
 pub mod discovery;
 pub mod engine;

@@ -38,6 +38,7 @@ pub fn page() -> impl IntoElement {
             .child(device())
             .child(receiving())
             .child(internet())
+            .child(universal_clipboard())
             .child(trust())
             .child(when(desktop_platform, menu_bar))
             .child(when(|| os() == nsh_core::platform::Os::Android, background))
@@ -367,6 +368,79 @@ fn internet() -> impl IntoElement {
         )
 }
 
+/// Universal Clipboard (ADR-024): copy on one trusted device, paste on
+/// another. Off until turned on (what is copied can be private); images
+/// too where the clipboard carries them (not Android); which devices on
+/// Trusted devices.
+fn universal_clipboard() -> impl IntoElement {
+    let android = os() == nsh_core::platform::Os::Android;
+    let on = move || settings().clipboard.enabled;
+    let footer = match os() {
+        nsh_core::platform::Os::Android => {
+            "Text you copy goes to your trusted devices, and theirs comes here: paste as usual. \
+            Android lets DexDrop read the clipboard only while it is open, so what you copy \
+            elsewhere goes when you open DexDrop."
+        }
+        nsh_core::platform::Os::Ios => {
+            "What your trusted devices copy comes here: paste as usual. What you copy in other \
+            apps goes with one tap on Home, as iOS asks before DexDrop reads it."
+        }
+        _ => {
+            "Text and images you copy go to your trusted devices, and theirs come here: paste as \
+            usual. Over Wi-Fi, Bluetooth for short text, or the internet; encrypted, and never \
+            kept. Choose the devices in Trusted devices."
+        }
+    };
+    view()
+        .gap(px(space::S))
+        .child(ui::section("Universal Clipboard"))
+        .child(
+            ui::group()
+                .child(
+                    ui::switch_row(
+                        g(Icon::Copy),
+                        "Copy here, paste there",
+                        on,
+                        move |enabled| {
+                            let mut clipboard = settings().clipboard;
+                            clipboard.enabled = enabled;
+                            // Android's clipboard carries text only.
+                            if android {
+                                clipboard.images = false;
+                            }
+                            let saved = clipboard.clone();
+                            set(|s| s.clipboard = saved, Command::SetClipboard(clipboard));
+                        },
+                    )
+                    .test_id("clipboard"),
+                )
+                .child(when(
+                    move || on() && !android,
+                    || {
+                        view().child(ui::separator(58.0)).child(
+                            ui::switch_row(
+                                g(Icon::Photo),
+                                "Images too",
+                                move || settings().clipboard.images,
+                                |images| {
+                                    let mut clipboard = settings().clipboard;
+                                    clipboard.images = images;
+                                    let saved = clipboard.clone();
+                                    set(|s| s.clipboard = saved, Command::SetClipboard(clipboard));
+                                },
+                            )
+                            .test_id("clipboard-images"),
+                        )
+                    },
+                )),
+        )
+        .child(
+            muted(footer)
+                .px(px(space::L))
+                .text_size(px(ui::size::CAPTION)),
+        )
+}
+
 /// Computers: DexDrop's icon in the menu bar (macOS), the notification
 /// area (Windows) or the panel (Linux); closing the window then leaves it
 /// running there, receiving (`tray`).
@@ -684,7 +758,8 @@ pub fn trusted_page() -> impl IntoElement {
                 }))
                 .child(
                     muted(
-                        "“Accept without asking” works while “Auto-accept trusted devices” is on.",
+                        "“Accept without asking” works while “Auto-accept trusted devices” is on. \
+                     “Share clipboard” chooses the devices Universal Clipboard is on for.",
                     )
                     .px(px(space::L))
                     .text_size(px(ui::size::CAPTION)),
@@ -727,6 +802,23 @@ fn trusted_row(peer: ReadSignal<TrustedPeer>) -> impl IntoElement {
                     peer_id: peer.with_untracked(|p| p.peer_id),
                     auto_accept: on,
                 })
+            },
+        ))
+        // Universal Clipboard with this device (ADR-024), while it is on.
+        .child(when(
+            move || settings().clipboard.enabled,
+            move || {
+                ui::switch_row(
+                    view().w(px(40.0)),
+                    "Share clipboard",
+                    move || p().clipboard,
+                    move |on| {
+                        bridge::send(Command::SetPeerClipboard {
+                            peer_id: peer.with_untracked(|p| p.peer_id),
+                            on,
+                        })
+                    },
+                )
             },
         ))
 }

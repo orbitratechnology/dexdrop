@@ -157,6 +157,19 @@ every action, and the platform's own controls where NSH has them.
 - **iOS bar buttons:** Transfer has Pause/Resume and More (Stop) as
   UIKit's own navigation-bar buttons, History More (Clear History), a
   past transfer More (Remove from History) (ADR-023, `tests/header.rs`).
+- **Universal Clipboard** (ADR-024): copy on a trusted device, paste on
+  another with the normal paste. Opt-in (Settings › Universal Clipboard,
+  Images too, each trusted device's Share clipboard). Computers notice
+  copies themselves (Windows' and macOS's change counters, Linux's text),
+  window open or closed; Android while DexDrop is open; iPhones with one
+  tap on Home. Text, text with formatting, images (not Android); the best
+  way per item: the network in common, Bluetooth for short text with no
+  network, the internet. No echo, newest wins, stale items refused,
+  nothing kept (`tests/clipboard.rs` in dexdrop-net and the app,
+  `tests/clipboard_phone.rs`). Not yet: files, rich text read from the
+  clipboard (NSH reads plain text and images), Android in the background
+  (Android forbids it), and a check on real devices of each system's
+  counter and Bluetooth path.
 - **App icon:** the project's artwork (a blue rounded square, two white
   arrows) per platform as NSH's packaging guide asks: transparent on
   Windows, Linux, Android and the web, on Apple's 824 px grid on macOS,

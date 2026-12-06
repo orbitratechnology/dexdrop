@@ -342,6 +342,15 @@ pub enum Message {
         index: u32,
         hash: Option<[u8; 32]>,
     },
+    /// Universal Clipboard (ADR-024), instead of an offer: an item copied
+    /// on the sender, followed by its `len` bytes. More may follow on the
+    /// same connection, which the sender keeps a while.
+    Clip(crate::clipboard::ClipHeader),
+    /// Receiver: what became of the item.
+    ClipAck {
+        item_id: [u8; 16],
+        outcome: crate::clipboard::ClipOutcome,
+    },
 }
 
 /// Errors decoding a frame.
@@ -406,6 +415,8 @@ impl Message {
             Message::PairingConfirm(_) => "PairingConfirm",
             Message::Probe { .. } => "Probe",
             Message::FileHash { .. } => "FileHash",
+            Message::Clip(_) => "Clip",
+            Message::ClipAck { .. } => "ClipAck",
         }
     }
 }

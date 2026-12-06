@@ -16,7 +16,9 @@
 //!
 //! The sender then dials that invitation as it dials a scanned one: the
 //! network in common, the direct link, the internet. Bluetooth carries a
-//! few hundred bytes, never the files.
+//! few hundred bytes, never the files: besides handovers, only a short
+//! text copied on a trusted device with no network in common (Universal
+//! Clipboard, ADR-024), sealed and signed on the same characteristic.
 //!
 //! The platform's radio implements [`Radio`]; [`Loopback`] stands in for
 //! it in tests, connecting the radios of one process.
@@ -716,10 +718,81 @@ pub fn read_offer(bytes: &[u8]) -> Option<([u8; 8], &[u8])> {
     (sealed.len() == len).then_some((from, sealed))
 }
 
-/// Whether what a device wrote so far is a whole message (a request, or an
-/// offer with all its bytes): a radio's server hands it to the engine then.
+/// Whether what a device wrote so far is a whole message (a request, an
+/// offer or a clipboard item with all its bytes): a radio's server hands it
+/// to the engine then.
 pub fn is_whole(bytes: &[u8]) -> bool {
-    Request::decode(bytes).is_some() || read_offer(bytes).is_some()
+    Request::decode(bytes).is_some()
+        || read_offer(bytes).is_some()
+        || read_clip_ask(bytes).is_some()
+        || read_clip_item(bytes).is_some()
+}
+
+// ------------------------------------------------- Universal Clipboard
+
+// A short text copied on a trusted device in Bluetooth range and on no
+// network in common goes over Bluetooth itself (ADR-024): no network to
+// bring up for a few hundred bytes. Two exchanges on the handover
+// characteristic: the sender asks with a fresh key, and the device answers
+// a single-use key sealed to it and signed ([`seal_answer`], as a
+// handover's invitation); the sender then writes the item sealed with that
+// key and signed with its identity (`clip::seal_ble`).
+
+const CLIP_ASK: &[u8; 4] = b"DXC1";
+const CLIP_ITEM: &[u8; 4] = b"DXC2";
+const CLIP_TAKEN: &[u8; 4] = b"DXC3";
+
+/// A clipboard item's ask: `DXC1`, the sender's peer ID (32), its fresh
+/// key (32).
+pub fn clip_ask(from: &PeerId, key: &[u8; 32]) -> Vec<u8> {
+    [CLIP_ASK.as_slice(), &from.0, key].concat()
+}
+
+/// A [`clip_ask`]'s sender and key.
+pub fn read_clip_ask(bytes: &[u8]) -> Option<(PeerId, [u8; 32])> {
+    let rest = bytes.strip_prefix(CLIP_ASK).filter(|r| r.len() == 64)?;
+    Some((
+        PeerId(rest[..32].try_into().ok()?),
+        rest[32..].try_into().ok()?,
+    ))
+}
+
+/// The item itself: `DXC2`, the sender's peer ID (32), the length (2,
+/// big-endian), the sealed item.
+pub fn clip_item(from: &PeerId, sealed: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(sealed.len()).unwrap_or(u16::MAX);
+    [CLIP_ITEM.as_slice(), &from.0, &len.to_be_bytes(), sealed].concat()
+}
+
+/// A [`clip_item`]'s sender and sealed item, once all of it came.
+pub fn read_clip_item(bytes: &[u8]) -> Option<(PeerId, &[u8])> {
+    let rest = bytes.strip_prefix(CLIP_ITEM)?;
+    let from = PeerId(rest.get(..32)?.try_into().ok()?);
+    let len = u16::from_be_bytes(rest.get(32..34)?.try_into().ok()?) as usize;
+    let sealed = rest.get(34..)?;
+    (sealed.len() == len).then_some((from, sealed))
+}
+
+/// What a device answers an item: `DXC3` and what it made of it.
+pub fn clip_taken(outcome: dexdrop_core::clipboard::ClipOutcome) -> Vec<u8> {
+    use dexdrop_core::clipboard::ClipOutcome;
+    let byte = match outcome {
+        ClipOutcome::Applied => 0,
+        ClipOutcome::Ignored => 1,
+        ClipOutcome::Refused => 2,
+    };
+    [CLIP_TAKEN.as_slice(), &[byte]].concat()
+}
+
+/// What a [`clip_taken`] answer says.
+pub fn read_clip_taken(bytes: &[u8]) -> Option<dexdrop_core::clipboard::ClipOutcome> {
+    use dexdrop_core::clipboard::ClipOutcome;
+    match bytes.strip_prefix(CLIP_TAKEN)? {
+        [0] => Some(ClipOutcome::Applied),
+        [1] => Some(ClipOutcome::Ignored),
+        [2] => Some(ClipOutcome::Refused),
+        _ => None,
+    }
 }
 
 /// Why a device refused an offer, from its answer.

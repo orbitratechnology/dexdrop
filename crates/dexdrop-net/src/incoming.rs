@@ -250,7 +250,29 @@ where
         Via::Internet(conn) => Some(conn.clone()),
         _ => None,
     };
-    receive(ctx, stream, peer, hello, route, invited, internet).await
+    // An offer, or a clipboard item from a device (ADR-024), never one that
+    // came through an invitation or a browser: the engine checks the
+    // device is trusted.
+    let first = wire::read_msg_within(&mut stream, Duration::from_secs(30)).await?;
+    if let Message::Clip(header) = first {
+        if invited != Invited::No || matches!(via, Via::Web(_)) {
+            return Err(SessionError::Protocol(
+                "a clipboard item through an invitation".into(),
+            ));
+        }
+        return crate::clip::serve(ctx, stream, peer, hello, header).await;
+    }
+    receive(
+        ctx,
+        stream,
+        peer,
+        hello,
+        route,
+        invited,
+        internet,
+        Some(first),
+    )
+    .await
 }
 
 /// Whether an offer came through one of this device's invitations.
@@ -266,7 +288,9 @@ enum Invited {
 
 /// Receives from a device that sent `hello` (its offer, the user's answer,
 /// the files), whichever side dialed: a device that dialed a sender's
-/// invitation ([`take`]) receives the same way.
+/// invitation ([`take`]) receives the same way. `first` is the message
+/// already read when the connection was told from a clipboard's.
+#[allow(clippy::too_many_arguments)]
 async fn receive<S>(
     ctx: Arc<Ctx>,
     mut stream: S,
@@ -275,11 +299,16 @@ async fn receive<S>(
     route: Route,
     invited: Invited,
     internet: Option<iroh::endpoint::Connection>,
+    first: Option<Message>,
 ) -> Result<(), SessionError>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let offer = match session::read_offer(&mut stream).await? {
+    let read = match first {
+        Some(first) => session::read_offer_from(&mut stream, first).await?,
+        None => session::read_offer(&mut stream).await?,
+    };
+    let offer = match read {
         Ok(offer) => offer,
         Err(reason) => {
             wire::send(&mut stream, &Message::Reject(reason)).await?;
@@ -411,6 +440,7 @@ pub(crate) async fn take(ctx: Arc<Ctx>, text: String) -> Result<(), String> {
         route,
         Invited::No,
         internet.clone(),
+        None,
     )
     .await;
     if let Some(conn) = internet {

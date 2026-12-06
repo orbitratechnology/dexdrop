@@ -20,6 +20,7 @@
 pub mod api;
 pub mod asset;
 pub mod avatar;
+pub mod clipboard;
 pub mod format;
 pub mod fsutil;
 pub mod identity;

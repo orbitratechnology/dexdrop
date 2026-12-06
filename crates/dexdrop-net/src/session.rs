@@ -164,11 +164,21 @@ pub struct ReceivedOffer {
 pub async fn read_offer<R: AsyncRead + Unpin>(
     r: &mut R,
 ) -> Result<Result<ReceivedOffer, RejectReason>, SessionError> {
+    let first = wire::read_msg_within(r, Duration::from_secs(30)).await?;
+    read_offer_from(r, first).await
+}
+
+/// [`read_offer`] once its first message (`first`) was read: the receiver
+/// reads it to tell an offer from a clipboard item (ADR-024).
+pub async fn read_offer_from<R: AsyncRead + Unpin>(
+    r: &mut R,
+    first: Message,
+) -> Result<Result<ReceivedOffer, RejectReason>, SessionError> {
     // The whole offer must arrive in time, not just each frame: a peer
     // trickling pages cannot hold a connection (and memory) open.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
     let limit = Duration::from_secs(30);
-    let offer = match wire::read_msg_within(r, limit).await? {
+    let offer = match first {
         Message::Offer(offer) => offer,
         Message::Cancel(_) => return Err(SessionError::Wire(WireError::Closed)),
         other => {

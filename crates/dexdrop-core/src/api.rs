@@ -96,6 +96,17 @@ pub enum Command {
     SetShortcut(Option<String>),
     /// Sounds for requests and finished transfers.
     SetSounds(bool),
+    /// Universal Clipboard's settings (ADR-024).
+    SetClipboard(crate::clipboard::ClipboardSettings),
+    /// Universal Clipboard with one trusted device, or not.
+    SetPeerClipboard {
+        peer_id: PeerId,
+        on: bool,
+    },
+    /// This device's clipboard changed: send it to the trusted devices
+    /// Universal Clipboard is on for (the engine decides whether it is a
+    /// new copy: not one it just put there itself).
+    ShareClipboard(crate::clipboard::ClipContent),
     /// Phones: stay reachable while the app is closed ([`Settings::background`]).
     SetBackground(bool),
     SetAllowMetered(bool),
@@ -545,12 +556,33 @@ pub enum RadioState {
     Unavailable(String),
 }
 
+/// An item copied on another device, to put on this one's clipboard.
+#[derive(Clone, Debug)]
+pub struct ClipArrival {
+    pub item_id: [u8; 16],
+    pub from: PeerId,
+    pub from_name: String,
+    pub content: crate::clipboard::ClipContent,
+    /// When it came (Unix milliseconds): a screen made later puts it on
+    /// the clipboard only while it is fresh.
+    pub received_ms: u64,
+}
+
 /// What the engine reports.
 #[derive(Clone, Debug)]
 pub enum Event {
     /// The radio started, stopped or could not start (only where there is
     /// one).
     Radio(RadioState),
+    /// An item copied on a trusted device, for this device's clipboard
+    /// (Universal Clipboard, ADR-024).
+    Clipboard(ClipArrival),
+    /// A device answered for an item copied here: what it made of it
+    /// (diagnostics, tests; nothing shows).
+    ClipboardSent {
+        peer_id: PeerId,
+        outcome: crate::clipboard::ClipOutcome,
+    },
     Status(Status),
     Settings(Settings),
     Peers(Vec<PeerInfo>),

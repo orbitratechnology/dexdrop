@@ -673,6 +673,53 @@ async fn wait_for_run(control: &mut watch::Receiver<Control>) -> Control {
     }
 }
 
+/// A trusted device's authenticated connection for something small (a
+/// clipboard item, ADR-024) on the network in common: where discovery
+/// lists it, and where it answered last. Never a Bluetooth hand-over or a direct link, which are for
+/// transfers.
+pub(crate) async fn connect_lan(ctx: &Ctx, id: PeerId) -> Result<Connected, String> {
+    let mut addrs = lock(&ctx.peers)
+        .get(&id)
+        .map(|p| p.addrs.clone())
+        .unwrap_or_default();
+    // Where it answered last, when discovery does not list it there.
+    if let Some(addr) = lock(&ctx.reached).get(&id).copied()
+        && !addrs.contains(&addr)
+    {
+        addrs.push(addr);
+    }
+    if addrs.is_empty() {
+        return Err("The device is not on this network.".into());
+    }
+    connect_raced(ctx, addrs, Some(id), None)
+        .await
+        .map_err(|err| describe(&err))
+}
+
+/// A light connection to a trusted device over the internet (its key from
+/// when it was last seen), for Universal Clipboard (ADR-024).
+pub(crate) async fn connect_internet(ctx: &Ctx, id: PeerId) -> Result<Connected, String> {
+    let remote = lock(&ctx.known).get(&id).map(|k| (k.key, k.relay.clone()));
+    let (Some(endpoint), Some((key, relay))) = (ctx.remote.as_ref(), remote) else {
+        return Err("The device cannot be reached over the internet.".into());
+    };
+    let route = route_of(&Target::Peer(id))?;
+    connect_remote(ctx, endpoint, &key, relay.as_deref(), &route)
+        .await
+        .map_err(|err| describe(&err))
+}
+
+/// What went wrong reaching a device, in a few words (no contents).
+fn describe(err: &ConnectError) -> String {
+    match err {
+        ConnectError::Rejected(reason) => format!("refused ({reason:?})"),
+        ConnectError::Unreachable(why) | ConnectError::Gone(why) => why.clone(),
+        ConnectError::WrongPeer => "another device answered".into(),
+        ConnectError::Cancelled => "cancelled".into(),
+        ConnectError::WillDial { .. } => "it would dial in".into(),
+    }
+}
+
 async fn connect(ctx: &Ctx, route: &mut Route) -> Result<Connected, ConnectError> {
     let result = connect_once(ctx, route).await;
     // What a hand-over gave did not reach the device (its link stopped, its
@@ -1147,6 +1194,7 @@ async fn connect_raced(
         match handshake(ctx, tls::tcp_link(tcp), pinned, proof.clone()).await {
             Ok(mut c) => {
                 c.addr = Some(addr);
+                lock(&ctx.reached).insert(c.session.peer_id, addr);
                 return Ok(c);
             }
             Err(err @ ConnectError::Rejected(_)) => return Err(err),

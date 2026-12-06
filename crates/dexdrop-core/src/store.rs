@@ -107,6 +107,8 @@ pub struct Settings {
     /// A sound when a request comes in and when a transfer finishes (and
     /// the system's notifications with DexDrop's sounds); off: silent.
     pub sounds: bool,
+    /// Universal Clipboard (ADR-024): off until the user turns it on.
+    pub clipboard: crate::clipboard::ClipboardSettings,
     /// Phones (Android): DexDrop stays reachable while it is closed: a
     /// foreground service, with its notification, keeps the engine running
     /// and receiving (docs/BACKGROUND.md). Transfers keep going after the
@@ -131,6 +133,7 @@ impl Default for Settings {
             menu_bar: false,
             shortcut: Some(DEFAULT_SHORTCUT.to_owned()),
             sounds: true,
+            clipboard: crate::clipboard::ClipboardSettings::default(),
             background: true,
         }
     }
@@ -221,6 +224,14 @@ pub struct TrustedPeer {
     /// Its avatar when last seen.
     #[serde(default)]
     pub avatar: Option<String>,
+    /// Universal Clipboard with it (ADR-024), while the global switch is
+    /// on: on for a trusted device unless turned off for it.
+    #[serde(default = "yes")]
+    pub clipboard: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// The trusted devices.
@@ -397,6 +408,7 @@ mod tests {
             auto_accept: false,
             added: 0,
             avatar: None,
+            clipboard: true,
         };
         list.trust(peer.clone());
         list.trust(TrustedPeer {

@@ -1866,3 +1866,90 @@ Status: accepted (2026-12-05). Roadmap items 2.1 to 2.4, with what NSH
   configuration; choosing Clear History and Remove from History asks; a
   Mac keeps its Clear button).
 
+
+## ADR-024: Universal Clipboard — copy on one trusted device, paste on another
+
+Status: accepted (2026-12-06). The Universal Clipboard spec: what is
+copied on one device is pasted on another with the normal paste, with as
+little to do as each system allows.
+
+- **Who.** Trusted devices only (the trust a transfer already made),
+  opt-in: Settings › Universal Clipboard (`ClipboardSettings`, off by
+  default: what is copied can be private), Images too, and each trusted
+  device's *Share clipboard* (`TrustedPeer::clipboard`, on unless turned
+  off). The receiver decides: an item from a device not trusted, turned
+  off, of a kind or size not allowed, or older than
+  `ClipboardSettings::expire_secs` (120 s) is refused.
+- **The rules** (`dexdrop_core::clipboard`, the part every device shares).
+  An item is text, text with its HTML, or an image (`ClipContent`),
+  hashed (BLAKE3) for comparing; nothing is logged with its content
+  (`Debug` shows kind and size) or kept on disk. `ClipState` decides what
+  a copy here and an arrival become: a copy already sent, or one that came
+  from a device (for 15 s), does not go out, so nothing echoes back; an
+  arrival is compared by **age** (the sender measures how long ago it was
+  copied when it sends, so the devices' clocks need not agree): a later
+  one wins, never an older one over a newer copy; two within 250 ms are a
+  race the larger device ID wins, the same on both; one device's own items
+  follow each other, however quick.
+- **The wire** (`dexdrop_net::clip`). The same mutual-TLS connection a
+  transfer uses (the peer's identity proven by its certificate), with a
+  first message that says it is a clipboard's (`Message::Clip`: the item's
+  ID, age, kind and length; its bytes follow raw, so an image is not held
+  to a message's size), answered by `Message::ClipAck` (Applied, Ignored,
+  Refused). Never through an invitation or from a browser. One channel
+  per device keeps its connection 90 s for the next copy; a newer copy
+  replaces one not yet sent; a broken kept connection is made again at
+  once, an unreachable device tried again after 1, 2, 4… s up to 30 s, and
+  again as soon as it is back in sight (Wi-Fi or Bluetooth) while the item
+  is fresh.
+- **The best way there, per item:**
+  1. **The network in common** (Wi-Fi, Ethernet): where discovery lists
+     the device, else where it answered last this run (`Ctx::reached`;
+     multicast is blocked on many office networks). The fastest and
+     cheapest, for any size.
+  2. **Bluetooth**, for a text of up to 320 bytes (`clip::BLE_MAX`) when
+     the device is in Bluetooth range and on no network in common: two
+     exchanges on the handover characteristic (ADR-018), so no platform's
+     Bluetooth code changed: the sender asks with a fresh X25519 key
+     (`DXC1`); the device answers a single-use key sealed to it and signed
+     by its identity (as a handover's invitation, which proves it is the
+     device trusted); the sender writes the item (`DXC2`) sealed
+     (ChaCha20-Poly1305) with that key and signed by its own identity,
+     which the device checks against the sender's peer ID; the answer is
+     `DXC3` and the outcome. All of it fits one GATT value (512 bytes).
+  3. **The internet** (direct or through the relay), when both have it.
+
+  Never a direct link (Wi-Fi Direct or Aware) for a clipboard: bringing
+  one up takes seconds and may ask the user, for a few bytes.
+- **Noticing a copy** (`app/src/clipboard.rs`; NSH has no clipboard
+  change event): Windows' `GetClipboardSequenceNumber` and macOS's
+  `NSPasteboard.changeCount` (`dexdrop_net::clipwatch`), read every
+  400 ms with the window open or closed, the clipboard read (through NSH)
+  only when they move; Linux compares its text every second (an image
+  copied over an image is not noticed there); Android compares its text
+  while DexDrop is in front (the only time Android lets an app read it),
+  so a copy made elsewhere goes when DexDrop opens; iOS reads
+  `UIPasteboard.changeCount`, which asks nothing, and offers *Send what you
+  copied* on Home, the read following the tap (iOS may ask to allow the
+  paste). Text goes first, then an image; files copied in a file manager
+  do not (that is a transfer).
+- **Arriving** (`Event::Clipboard`): written with NSH's `set_clipboard`,
+  `set_clipboard_item` (text with HTML) or `set_clipboard_image` (a
+  `data:` URI; not on Android, whose clipboard carries text, so Android
+  turns Images too off), with "Copied from Mac." while the window shows.
+  The change that write makes is not taken for a copy (1.5 s, and the
+  engine's 15 s). The hub keeps the latest item for a screen made again
+  (Android), which writes it only if under a minute old.
+- **Tested**: `dexdrop-core` unit tests (the rules: no echo, a late item
+  never over a newer one, a race settled once, quick copies on one
+  device), `dexdrop-net` `clip` unit test (a Bluetooth item opens with its
+  key and sender only, and fits a GATT value), `tests/clipboard.rs` (two
+  engines: text and a 600 KB image over one kept connection, a copy read
+  twice goes once, the newest replaces one not sent, a device turned off
+  or Universal Clipboard off refuses; over loopback Bluetooth with no
+  network: a short text goes, a long one waits, no echo, the reply comes
+  back), app `tests/clipboard.rs` (a Mac and an engine: the link lands on
+  the Mac's clipboard with its toast, the Mac's copy goes with no button,
+  Settings and Share clipboard off refusing) and
+  `tests/clipboard_phone.rs` (the iPhone's offer and its tap; Android's
+  Settings).

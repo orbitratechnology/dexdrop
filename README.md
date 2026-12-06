@@ -49,6 +49,10 @@ the transport decision.
   devices") and invitation links work from any network, on a direct path
   when hole punching succeeds and through a relay otherwise; the app always
   says which. Local transfers stay on the local network.
+- Universal Clipboard (opt-in): copy on one trusted device, paste on
+  another. Computers send their copies by themselves, Android while
+  DexDrop is open, iPhones with one tap; over the network in common,
+  Bluetooth for short text, or the internet; nothing kept.
 - On-device settings, trusted devices, history and anonymized diagnostics.
 
 On loopback the full pipeline (TLS + hashing + disk) runs at roughly

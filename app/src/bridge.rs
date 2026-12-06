@@ -477,6 +477,8 @@ fn apply(event: Event) {
         }
         Event::Invitation(view) => engine::invitation().set(engine::Invitation(Some(view))),
         Event::Code { code, expires } => engine::code().set(engine::Code(Some((code, expires)))),
+        Event::Clipboard(item) => crate::clipboard::arrived(item),
+        Event::ClipboardSent { .. } => {}
         Event::PairingUsed { code, by } => {
             if code {
                 engine::code().set(engine::Code(None));

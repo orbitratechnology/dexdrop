@@ -256,6 +256,15 @@ remaining check.
 | Sounds (Receiving) | A switch: a chime for a request and for a finished transfer, played in front; the notification's in the background | — |
 | This computer (desktops) | Keep in the menu bar, Open at login (switches; the login item's state read from the system), Shortcut to send (Off and two keys as a segmented control under its title; "In use by another app: choose another" in the destructive color when refused) | — |
 
+### Universal Clipboard (ADR-024)
+
+| Change | Motion | Reduced |
+|---|---|---|
+| Settings › Universal Clipboard | A group: *Copy here, paste there* (switch, `Copy` glyph), then *Images too* (switch, `Photo` glyph) once it is on (not on Android); a caption under it says what goes, how, and each platform's limit | — |
+| Trusted devices | Each device gets *Share clipboard* under *Accept without asking* while Universal Clipboard is on | Instant |
+| An item arrives | A toast: "Copied from Mac." ("Link copied…", "Image copied…"), on computers only while the window shows; nothing else moves (the clipboard is the result) | Same |
+| Home on iPhones and iPads | *Send what you copied* (a navigation row in a group, `Copy` glyph, "To your devices") under the status while something new is on the clipboard; it appears and goes as rows do, without motion; the tap sends and says so in a toast | Same |
+
 ### Viewer: a song
 
 | Change | Motion | Reduced |

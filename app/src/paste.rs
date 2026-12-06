@@ -37,6 +37,38 @@ pub fn set_clipboard_for_tests(clipboard: Option<(Vec<String>, Option<ImageBytes
         clipboard.map(|(files, image)| Clipboard { files, image });
 }
 
+/// What a test put on the clipboard (its files and image), while it is set.
+pub(crate) fn fake() -> Option<(Vec<String>, Option<ImageBytes>)> {
+    FAKE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .map(|c| (c.files, c.image))
+}
+
+/// Tests: an image written to the clipboard (Universal Clipboard) goes on
+/// the test's clipboard while it is set: `true` then.
+pub(crate) fn set_fake_image(content: &dexdrop_core::clipboard::ClipContent) -> bool {
+    let mut fake = FAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(fake), dexdrop_core::clipboard::ClipContent::Image { mime, bytes }) =
+        (fake.as_mut(), content)
+    else {
+        return false;
+    };
+    fake.files.clear();
+    fake.image = Some((mime.clone(), bytes.clone()));
+    true
+}
+
+/// Tests: the image on the test's clipboard (what [`set_clipboard_for_tests`]
+/// put there, or what came from a device since).
+#[doc(hidden)]
+pub fn clipboard_image_for_tests() -> Option<ImageBytes> {
+    FAKE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|c| c.image.clone())
+}
+
 /// Adds what the clipboard holds to the selection and opens Send; says so
 /// when there is nothing to send on it. Runs in the window's scope: the
 /// reads outlive the key press.
