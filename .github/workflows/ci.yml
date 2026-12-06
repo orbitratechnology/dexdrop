@@ -752,6 +752,8 @@ jobs:
           gh release view native-sim-build >/dev/null 2>&1 ||
             gh release create native-sim-build --title "native-sim builds" --prerelease --latest=false \
               --notes "DexDrop simulator builds for native-sim sessions, published by CI from the development branch. Not for installing: see the latest release. Safe to delete."
+          # One made before it was a pre-release becomes one.
+          gh release edit native-sim-build --prerelease --latest=false >/dev/null || true
           for try in 1 2 3; do
             gh release upload native-sim-build DexDrop.app.tar.gz --clobber && exit 0
             sleep $((try * 20))
