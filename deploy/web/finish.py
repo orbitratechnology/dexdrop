@@ -12,7 +12,7 @@ previews do not run. This adds, in the files themselves:
   screen in the app's colors with its icon;
 - manifest.webmanifest: the description, the colors, categories, and a
   maskable icon, so a phone's launcher can shape it;
-- og.png, icon-maskable-512.png, robots.txt and sitemap.xml beside them.
+- og.png, icon-maskable-512.png, privacy.html, robots.txt and sitemap.xml beside them.
 
 No service worker and no cache of its own: the page is always the one
 deployed (vercel.json: index.html and the manifest are never cached).
@@ -192,6 +192,7 @@ def main() -> None:
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
         f"  <url><loc>{html.escape(site)}</loc></url>\n"
+        f"  <url><loc>{html.escape(site)}privacy.html</loc></url>\n"
         "</urlset>\n"
     )
 

@@ -298,17 +298,27 @@ name. A package whose checks fail publishes nothing. The
 `native-sim-build` release is the simulator app for native-sim sessions,
 a pre-release that is never the latest.
 
+**Google Play** (docs/PLAY.md). With the keystore's secrets set, the
+Android job also writes the App Bundle (`dexdrop-android-play` artifact,
+with its native debug symbols) on `main`, `v*` tags and when Run workflow
+names a Play track; the **Google Play** job uploads it with `nsh publish
+android`, after the Android job and its emulator checks passed, on every
+`v*` tag (to `PLAY_TRACK`, internal by default) and on Run workflow's
+`play` choice. Without `PLAY_SERVICE_ACCOUNT_JSON` it says so and does
+nothing.
+
 A run does only what it needs. Its first job, **Plan**
 (`scripts/ci-plan.sh`, whose rules check themselves first with
 `--self-test`), decides which jobs run and says why in the run's summary:
 
-- **Everything** on a push to `main`, on every pull request, and when the
+- **Everything** on a push to `main`, on a `v*` tag, on every pull request, and when the
   workflow, `Cargo.lock`, `Cargo.toml`, `app/nsh.json`, `app/Cargo.toml`,
   `app/e2e/` or a path no rule knows changes.
 - **Run workflow** (Actions › CI): choose `platforms` (`android`, `apple`,
   `windows`, `linux`, `web`, `engine`, `app`, `all`) and `checks`; with
   checks off only that package is built and uploaded (its artifact, about
-  10 minutes for Android).
+  10 minutes for Android); `play` names a Google Play track to upload the
+  checked App Bundle to (`android` or `all`, checks on).
 - **A commit message tag**, in the subject line or on a line of its own
   (a tag quoted inside a sentence is not one): `[ci android]`,
   `[ci apple windows]`, `[ci all]`, `[ci none]`; `build` in it skips the

@@ -96,7 +96,8 @@
     }
   },
   "android": {
-    "targetSdk": 35,
+    "targetSdk": 36,
+    "allowBackup": false,
     "permissions": [
       "REQUEST_INSTALL_PACKAGES"
     ],

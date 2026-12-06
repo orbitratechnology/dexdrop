@@ -76,6 +76,17 @@ local network can; every transfer still needs the receiver's consent unless
 the receiver trusts that sender and allows auto-accept. Turning off
 "Send over the internet" closes the internet endpoint entirely.
 
+## Backups
+
+Android keeps DexDrop's data out of cloud backups and device-to-device
+transfers (`android.allowBackup: false`, ADR-025): a backup could carry
+the sealed key without the Keystore key that opens it, and the
+certificate and trust lists with it, so a restored phone would claim
+another phone's identity or fail to open its key. A new phone is a new
+device. Desktop backups (Time Machine, File History) copy the state
+directory as any other files; the key itself is in the OS credential store
+there, except where the table above says the file holds it.
+
 ## Other local data
 
 `trusted-devices.json`, `known-devices.json` (devices this one exchanged

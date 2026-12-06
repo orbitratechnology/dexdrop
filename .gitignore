@@ -28,3 +28,12 @@ rustc-ice-*.txt
 /dist/
 __pycache__/
 app/e2e-shots/
+
+# Release credentials never go in the repository (docs/PLAY.md,
+# docs/PACKAGING.md): the Android upload keystore, the Google Play service
+# account's key, NSH signing keys.
+*.jks
+*.keystore
+play-*.json
+*play*service*account*.json
+*.secret

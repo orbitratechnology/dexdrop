@@ -16,6 +16,11 @@ on:
         description: "Run the tests and device checks (off: build the package only)"
         type: boolean
         default: true
+      play:
+        description: "Upload the Android App Bundle to this Google Play track (none: do not; needs platforms all or android)"
+        type: choice
+        default: none
+        options: [none, internal, alpha, beta, production]
 
 # A newer push to the same branch cancels the run still going for the older
 # commit, so packaging is not repeated for outdated commits. Manual runs are
@@ -431,7 +436,7 @@ jobs:
       # The runner image ships the Android SDK; add what NSH packages with.
       - run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.1" "platform-tools" "ndk;${NDK_VERSION}"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;${NDK_VERSION}"
       - run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - name: Install NSH
         run: |
@@ -447,20 +452,49 @@ jobs:
       # Chromebooks. The manifest's permissions and queries, the adaptive
       # icon and the Java bridges come from nsh.json and dexdrop-net's
       # Cargo.toml ([package.metadata.nsh]).
-      - name: Package the APK
+      #
+      # Google Play takes an App Bundle signed with the upload key
+      # (docs/PLAY.md): built beside the APK, from the same build, with the
+      # same version code, on main, on release tags and when "Run workflow"
+      # asks for a Play track, once the keystore's secrets are set (the
+      # debug key's bundle Play refuses, so none is made without them).
+      # Its native debug symbols (symbols/<abi>/libnsh.so) are zipped for
+      # Play Console's crash stacks.
+      - name: Package the APK (and the App Bundle for Google Play)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}
+          BUNDLE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || (inputs.play != '' && inputs.play != 'none') }}
         run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
           signing=()
           if [ -n "$KEYSTORE_BASE64" ]; then
             export ANDROID_KEYSTORE="$RUNNER_TEMP/release.jks"
-            echo "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE"
+            (umask 077 && echo "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE")
             signing=(--keystore "$ANDROID_KEYSTORE" --key-alias "$ANDROID_KEY_ALIAS")
           fi
           nsh package app --target android --abi arm64-v8a,armeabi-v7a,x86_64 --build ${{ github.run_number }} "${signing[@]}" -o dist/android
-          rm -f "$RUNNER_TEMP/release.jks"
+          if [ "$BUNDLE" = true ] && [ -n "$KEYSTORE_BASE64" ]; then
+            nsh package app --target android --format aab --abi arm64-v8a,armeabi-v7a,x86_64 --build ${{ github.run_number }} "${signing[@]}" -o dist/android-play
+            symbols=$(find dist/android-play app/.nsh -type d -name symbols 2>/dev/null | head -1)
+            if [ -n "$symbols" ]; then
+              (cd "$symbols" && zip -qr "$GITHUB_WORKSPACE/dist/android-play/native-debug-symbols.zip" .)
+            else
+              echo "::warning::nsh package wrote no native debug symbols"
+            fi
+            ls -l dist/android-play
+          elif [ "$BUNDLE" = true ]; then
+            echo "::notice::No Android keystore secrets, so no App Bundle for Google Play (docs/PLAY.md)."
+          fi
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('dist/android-play/*.aab') != ''
+        with:
+          name: dexdrop-android-play
+          path: |
+            dist/android-play/*.aab
+            dist/android-play/native-debug-symbols.zip
       # What the package must declare, read back from the APK.
       - name: Check the APK's manifest and icon
         run: |
@@ -936,3 +970,83 @@ jobs:
             gh release create "$tag" release/* --target "$GITHUB_SHA" --title "$title" \
               --notes-file notes.md --generate-notes --latest
           fi
+
+  # Google Play (docs/PLAY.md): the App Bundle the Android job built and
+  # checked goes to a Play track with `nsh publish android`, on every v*
+  # tag (the track in the PLAY_TRACK repository variable, internal testing
+  # by default) and when "Run workflow" names a track. The release notes
+  # and, with PLAY_LISTING=true, the listing come from app/store/. Until
+  # the app's first release is made in Play Console, Play takes drafts
+  # only: PLAY_DRAFT=true (a repository variable) uploads one, rolled out
+  # in Play Console; remove it afterwards. Without the service account's
+  # key (secret PLAY_SERVICE_ACCOUNT_JSON) the job says so and does
+  # nothing. The `google-play` environment lets the repository require an
+  # approval before an upload (Settings › Environments).
+  play:
+    name: Google Play
+    needs: [plan, package-android]
+    if: >-
+      needs.plan.outputs.checks == 'true' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.play != 'none'))
+    runs-on: ubuntu-24.04
+    environment: google-play
+    concurrency:
+      group: google-play
+      cancel-in-progress: false
+    env:
+      PLAY_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      TRACK: ${{ github.event_name == 'workflow_dispatch' && inputs.play || vars.PLAY_TRACK || 'internal' }}
+      DRAFT: ${{ vars.PLAY_DRAFT }}
+      LISTING: ${{ vars.PLAY_LISTING }}
+      ROLLOUT: ${{ vars.PLAY_ROLLOUT }}
+    steps:
+      - if: env.PLAY_KEY == ''
+        run: echo "::notice::No PLAY_SERVICE_ACCOUNT_JSON secret, so nothing was uploaded to Google Play (docs/PLAY.md)."
+      - if: env.PLAY_KEY != ''
+        uses: actions/checkout@v4
+      - if: env.PLAY_KEY != ''
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: dexdrop-android-play
+          path: dist/android-play
+      - name: Find the bundle
+        if: env.PLAY_KEY != ''
+        run: |
+          aab=$(ls dist/android-play/*.aab 2>/dev/null | head -1)
+          [ -n "$aab" ] || { echo "::error::No App Bundle: set the Android keystore secrets (docs/PLAY.md)"; exit 1; }
+          echo "AAB=$GITHUB_WORKSPACE/$aab" >> "$GITHUB_ENV"
+      # The CLI describes the app with a native helper, which links GTK.
+      - if: env.PLAY_KEY != ''
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      - name: Install NSH
+        if: env.PLAY_KEY != ''
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Upload to Google Play
+        if: env.PLAY_KEY != ''
+        working-directory: app
+        run: |
+          set -euo pipefail
+          export NSH_PLAY_CREDENTIALS="$RUNNER_TEMP/play.json"
+          (umask 077 && printf '%s' "$PLAY_KEY" > "$NSH_PLAY_CREDENTIALS")
+          trap 'rm -f "$NSH_PLAY_CREDENTIALS"' EXIT
+          # Read-only first: the key, the package name, the store directory
+          # and the service account's access to the app.
+          nsh publish doctor android
+          flags=(--track "$TRACK")
+          [ "$DRAFT" = true ] && flags+=(--draft)
+          [ "$LISTING" = true ] && flags+=(--listing)
+          [ -n "$ROLLOUT" ] && [ "$TRACK" = production ] && flags+=(--rollout "$ROLLOUT")
+          nsh publish android "$AAB" "${flags[@]}" | tee "$RUNNER_TEMP/publish.txt"
+          {
+            if [ "$DRAFT" = true ]; then echo "### Google Play: $TRACK (a draft: roll it out in Play Console)"; else echo "### Google Play: $TRACK"; fi
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/publish.txt"
+            echo '```'
+            echo
+            echo "Native debug symbols: the dexdrop-android-play artifact's native-debug-symbols.zip (Play Console › the bundle › Downloads)."
+          } >> "$GITHUB_STEP_SUMMARY"

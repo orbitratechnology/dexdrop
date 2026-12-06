@@ -40,7 +40,7 @@ if [ -d "$src/res" ]; then
   link=("$work/res.zip")
 fi
 "$tools/aapt2" link -I "$platform/android.jar" --manifest "$src/AndroidManifest.xml" \
-  --min-sdk-version 26 --target-sdk-version 35 --non-final-ids \
+  --min-sdk-version 26 --target-sdk-version 36 --non-final-ids \
   --output-text-symbols "$work/R.txt" -o "$work/check.apk" "${link[@]}"
 
 mkdir -p "$work/aar"

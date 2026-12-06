@@ -107,3 +107,10 @@ state changes, update `docs/STATUS.md`; when a design decision changes,
   `lastWindowClosed` (`docs/ARCHITECTURE.md` ADR-006).
 - Icons are SVG assets (`asset!("icons/…")`, `app/assets/icons`); `cargo run`
   lays them out for the desktop runner (`dev_assets`).
+- Google Play (`docs/PLAY.md`, ADR-025): CI's Android job also builds the
+  App Bundle and the `play` job uploads it on `v*` tags; the listing is
+  `app/store/en-US/`, the privacy policy `deploy/web/static/privacy.html`.
+  A feature that changes what leaves the device, or adds a permission,
+  updates the policy and PLAY.md's Data safety and declaration answers.
+  `targetSdk` is 36 and `allowBackup` false; keystores and the service
+  account's key never go in the repository.

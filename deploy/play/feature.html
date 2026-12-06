@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- Google Play's feature graphic (1024 × 500): the social image
+     (deploy/web/images/og.html) laid out for Play, in the app's tokens
+     (app/theme.json). Play may crop its edges and lays its own buttons
+     over the bottom, so the words keep to the middle. Rendered by
+     deploy/play/render.js. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --page: #f6f7f9; --card: #ffffff; --fg: #141414; --muted: #6b6f76;
+    --from: #1a8cff; --to: #0039e6; --success: #16a34a;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1024px; height: 500px; }
+  body {
+    font-family: Inter, system-ui, sans-serif; color: var(--fg); overflow: hidden;
+    background:
+      radial-gradient(900px 520px at 100% 0%, rgb(26 140 255 / 0.16), transparent 60%),
+      radial-gradient(700px 420px at 0% 100%, rgb(0 57 230 / 0.10), transparent 60%),
+      var(--page);
+    display: grid; grid-template-columns: 560px 1fr; align-items: center;
+    padding: 0 64px;
+  }
+  .brand { display: flex; align-items: center; gap: 20px; }
+  .brand img { width: 72px; height: 72px; }
+  .brand span { font-size: 54px; font-weight: 800; letter-spacing: -1.5px; }
+  h1 { margin-top: 26px; font-size: 40px; line-height: 1.12; font-weight: 700; letter-spacing: -1px; text-wrap: balance; }
+  p { margin-top: 16px; font-size: 22px; line-height: 1.4; color: var(--muted); }
+  .phone {
+    justify-self: end; width: 300px; height: 420px; border-radius: 40px; transform: translateY(40px); background: var(--page);
+    box-shadow: 0 30px 80px rgb(0 40 140 / 0.22), 0 0 0 10px #ffffff;
+    padding: 26px 20px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .mini-brand { display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 700; font-size: 22px; }
+  .mini-brand img { width: 30px; height: 30px; }
+  .pill { background: var(--card); border-radius: 999px; padding: 12px 18px; display: flex; align-items: center; gap: 10px;
+    font-size: 16px; color: var(--muted); font-weight: 500; }
+  .dot { width: 9px; height: 9px; border-radius: 3px; background: var(--success); }
+  .card { background: var(--card); border-radius: 24px; flex: 1; display: grid; place-items: center; }
+  .radar { position: relative; width: 140px; height: 140px; display: grid; place-items: center; }
+  .radar i { position: absolute; border-radius: 50%; border: 2px solid rgb(0 0 0 / var(--a)); }
+  .face { width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 30px;
+    background: linear-gradient(135deg, #6d6af7, #4f46e5); }
+  .actions { display: flex; gap: 12px; }
+  .hero { flex: 1; height: 52px; border-radius: 999px; display: flex; align-items: center; justify-content: center; gap: 8px;
+    font-size: 18px; font-weight: 600; box-shadow: 0 10px 24px rgb(0 0 0 / 0.10); }
+  .hero.send { color: #fff; background: linear-gradient(135deg, var(--from), var(--to)); }
+  .hero.receive { background: var(--card); }
+  .hero svg { width: 22px; height: 22px; }
+</style>
+</head>
+<body>
+  <main>
+    <div class="brand"><img src="icon.png" alt=""><span>DexDrop</span></div>
+    <h1>Send files between your phone, computer and browser.</h1>
+    <p>Direct, encrypted end to end, no account.</p>
+  </main>
+  <div class="phone">
+    <div class="mini-brand"><img src="icon.png" alt="">DexDrop</div>
+    <div class="pill"><span class="dot"></span>Visible as Pixel</div>
+    <div class="card">
+      <div class="radar">
+        <i style="inset: 0; --a: .05"></i><i style="inset: 20px; --a: .08"></i><i style="inset: 40px; --a: .14"></i>
+        <div class="face">D</div>
+      </div>
+    </div>
+    <div class="actions">
+      <div class="hero send"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/></svg>Send</div>
+      <div class="hero receive"><svg viewBox="0 0 24 24" fill="none" stroke="#141414" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/></svg>Receive</div>
+    </div>
+  </div>
+</body>
+</html>

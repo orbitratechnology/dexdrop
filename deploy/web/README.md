@@ -23,8 +23,9 @@ It is safe to run twice. It adds:
 - to `manifest.webmanifest`: the description, the colors, `lang`,
   categories, and a maskable icon (`icon-maskable-512.png`: the Android
   foreground on the adaptive icon's white, the arrows in the safe zone);
-- `og.png`, `icon-maskable-512.png`, `robots.txt` and `sitemap.xml`
-  beside `index.html`.
+- `og.png`, `icon-maskable-512.png`, `privacy.html` (the privacy policy
+  Google Play's listing links: docs/PLAY.md), `robots.txt` and
+  `sitemap.xml` beside `index.html`.
 
 The page stays a plain installable site: `display: standalone`, no service
 worker, nothing cached by the page itself (`deploy/vercel/vercel.json`

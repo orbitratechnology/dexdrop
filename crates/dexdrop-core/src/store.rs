@@ -384,6 +384,25 @@ mod tests {
         assert_eq!(Settings::load(&state.settings()).device_name, "Desk");
     }
 
+    /// What another version wrote still reads (ADR-025): fields an older
+    /// version did not write take their defaults, and fields a newer one
+    /// added are ignored, rather than every setting going back to its
+    /// default.
+    #[test]
+    fn settings_from_another_version_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateDir::new(dir.path());
+        std::fs::write(
+            state.settings(),
+            r#"{"device_name":"Desk","visible":false,"a_later_setting":{"on":true}}"#,
+        )
+        .unwrap();
+        let settings = Settings::load(&state.settings());
+        assert_eq!(settings.device_name, "Desk");
+        assert!(!settings.visible);
+        assert!(settings.internet, "a field not written takes its default");
+    }
+
     #[test]
     fn the_global_shortcut_defaults_and_can_be_turned_off() {
         let dir = tempfile::tempdir().unwrap();

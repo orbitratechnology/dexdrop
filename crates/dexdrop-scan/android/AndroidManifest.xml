@@ -13,11 +13,24 @@
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <application>
-        <!-- The live scanner: full screen, upright, not exported. -->
+        <!-- The live scanner: full screen, upright, not exported.
+             Targeting Android 16 (API 36, Google Play's level since
+             August 2026), two defaults change for it: Back no longer calls
+             onBackPressed (predictive back), which closes the scan, and on
+             large screens (600 dp and wider) the system ignores the
+             orientation, while the camera's preview is drawn upright only.
+             enableOnBackInvokedCallback="false" and the compatibility
+             property keep both as on every phone (Android 16's documented
+             opt-outs; the property goes with API 37: the preview must
+             follow the display's rotation by then). -->
         <activity android:name="dev.dexdrop.scan.ScannerActivity"
             android:exported="false"
             android:screenOrientation="portrait"
+            android:enableOnBackInvokedCallback="false"
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"/>
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+            <property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+                android:value="true"/>
+        </activity>
     </application>
 </manifest>

@@ -946,6 +946,7 @@ decisions; the commits carry the details.
   zero-size stacks that check misses).
 - *`android.targetSdk` stays 35*, NSH's documented default; Google Play's
   yearly requirement is checked before a Play release (PACKAGING).
+  Superseded by ADR-025: 36.
 - *One test binary for the app's tests* (docs/testing's `tests/app/main.rs`)
   waits for settings passed per app (`Root::new` props) instead of the
   environment variables the tests set now, which conflict within one
@@ -1966,3 +1967,73 @@ little to do as each system allows.
   Settings and Share clipboard off refusing) and
   `tests/clipboard_phone.rs` (the iPhone's offer and its tap; Android's
   Settings).
+
+## ADR-025: Delivery — Google Play first, one signed native app, no OTA
+
+Status: accepted (2026-12-06). Following nsh.dev's Packaging, Publishing,
+Signed Packages, OTA Updates, App Updates, Sandbox and Capabilities and
+Backward Compatibility guides (NSH 0.8), for the first store release.
+
+- **Google Play takes the App Bundle CI builds** (docs/PLAY.md): the
+  Android job also writes `--format aab` signed with the upload key (Play
+  App Signing re-signs what phones install), on `main`, `v*` tags and on
+  request; the `play` job uploads it with `nsh publish android` after the
+  emulator checks pass, to `PLAY_TRACK` (internal by default), behind the
+  `google-play` environment. A `v*` tag plans every job (`ci-plan.sh`), so
+  a release is always the full build with every check. The listing lives
+  in `app/store/en-US/` (NSH's `store/` beside `nsh.json`), the images
+  rendered from the web page's look (`deploy/play/render.js`), the privacy
+  policy beside the web page (`deploy/web/static/privacy.html`).
+  Credentials only in repository secrets, never `nsh.json` (NSH's rule).
+- **`android.targetSdk` 36** (supersedes ADR-013's 35): Google Play
+  requires Android 16 for new apps and updates since 31 August 2026. Two
+  defaults change for the scanner activity, the one activity of DexDrop's
+  that holds an orientation and handles Back itself: predictive back no
+  longer calls `onBackPressed`, and screens of 600 dp and wider ignore
+  `portrait`. `crates/dexdrop-scan`'s manifest opts out of both
+  (`enableOnBackInvokedCallback="false"`,
+  `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY`) until the preview
+  follows the display's rotation, which Android 17 (API 37) will require.
+- **`android.allowBackup` false**: the identity's private key is sealed by
+  an Android Keystore key that a backup cannot carry; restoring the rest
+  on another phone would give it another phone's certificate and trust,
+  or a key it cannot open. NSH's data-extraction rules keep device-to-device
+  transfers out as well. A new phone is a new device, trusted again with
+  one accept (docs/SECURITY.md). `usesCleartextTraffic` stays off: no
+  plain HTTP is used.
+- **No signed packages and no OTA updates.** Both carry an app's TSX
+  (`nsh publish` builds the TSX bundle; OTA replaces it). DexDrop is
+  Rust only (`"rust": "."`, `"root": "App"`), and every change is native
+  code, which OTA cannot carry ("The app's Rust code … New app build").
+  Updates come from the stores and from Releases, so there are no root,
+  release or update keys to keep. If DexDrop ever has TSX screens, OTA's
+  keys and `updater.packages.roots` come with them.
+- **No self-updates yet** on the desktops. `nsh-updater` would serve them
+  for Rust apps through `Config::check` / `Download` /
+  `Installation::install`, over a transport the app supplies, with a
+  signed manifest (`nsh update-manifest --key`) on GitHub Releases. It
+  waits for signed desktop builds (Developer ID, Windows signing): an
+  update path that installs unsigned builds is not worth one more key to
+  keep.
+- **No `capabilities` in `nsh.json`.** An app without them may do
+  everything, which suits a standalone app whose code is all its own.
+  Capabilities restrict the calls into NSH's services that a host app
+  grants to code it did not write. DexDrop's networking is its own engine
+  (TLS, Iroh), outside NSH's `network` checks, and a missing capability
+  fails silently (logged once), which would break features without a
+  test noticing.
+- **Compatibility between versions**, DexDrop's counterpart to NSH's
+  promise that a built app keeps running. Devices on different versions
+  meet every day, so the wire protocol carries `PROTOCOL_VERSION` and
+  `MIN_PROTOCOL_VERSION` and negotiates the highest both speak
+  (`dexdrop_core::protocol`, tested). A change that an older device
+  cannot read raises the version and keeps the older form until
+  `MIN_PROTOCOL_VERSION` is raised on purpose. Stored files carry their own versions
+  (`identity.json` 1 → 2 is migrated on load), and settings take a
+  default for a field not written and ignore one they do not know, so an
+  update reads what the last version wrote and the reverse
+  (`a_version_1_file_still_loads`, `settings_from_another_version_still_load`). The
+  app's `id` never changes (its data lives under it); `build`
+  (versionCode) only grows, from CI's run number; NSH is pinned
+  (`"nsh": ">=0.8.1, <0.9"`, CI's `NSH_VERSION`), so a new minor version
+  of NSH is adopted deliberately (ADR-013).
