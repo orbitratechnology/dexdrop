@@ -19,6 +19,7 @@ use nsh_core::{
     time::{Instant, now},
 };
 
+use crate::ui::Edge as _;
 use crate::{
     bridge,
     device::{Buzz, buzz},
@@ -242,6 +243,7 @@ fn undo_card(
         .rounded(px(ui::radius::lg()))
         .bg(ui::surface)
         .shadow_lg()
+        .edge()
         .px(px(space::L))
         .py(px(space::M))
         .gap(px(space::S))

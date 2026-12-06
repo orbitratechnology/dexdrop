@@ -54,10 +54,25 @@ pub fn side_scroll(row: View) -> impl IntoElement {
 }
 
 /// A soft shadow under a card: in light, cards and the page are both
-/// white; no borders anywhere.
+/// white; no borders anywhere. In dark, where a shadow barely shows, its
+/// hairline edge ([`Edge`]) lifts it instead.
 pub fn edged(v: View) -> View {
-    v.shadow_md()
+    v.shadow_md().edge()
 }
+
+/// The hairline of a raised surface (a card, sheet, dialog, menu or toast):
+/// in dark a 1 pt light line inside its edge (`edge`, white at 6%), as a
+/// lighter fill alone barely parts near-black surfaces; nothing in light,
+/// where the shadow does it. Drawn inside, it takes no space and nothing
+/// that clips cuts it.
+pub trait Edge: Styled {
+    fn edge(self) -> Self {
+        self.inset_ring(px(1.0))
+            .inset_ring_color(move || token("edge", theme().border.opacity(0.0)))
+    }
+}
+
+impl<T: Styled> Edge for T {}
 
 /// A tile: a rounded card.
 pub fn tile() -> View {
@@ -67,6 +82,7 @@ pub fn tile() -> View {
         .rounded(px(radius::xl()))
         .bg(surface)
         .shadow_md()
+        .edge()
 }
 
 /// A row of a [`group`]: leading view, a title with a detail line under it
@@ -138,6 +154,7 @@ pub fn flat_group() -> View {
     view()
         .rounded(px(radius::lg()))
         .bg(surface)
+        .edge()
         .overflow_hidden()
 }
 

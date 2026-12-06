@@ -44,6 +44,7 @@ use dexdrop_nfc::{ReadError, State};
 use nsh_base::theme;
 use nsh_core::{platform::Lifecycle, prelude::*};
 
+use crate::ui::Edge as _;
 use crate::{
     bridge,
     pages::send,
@@ -574,6 +575,7 @@ pub fn overlay() -> impl IntoElement {
             .mb(px(if ui::mobile() { 0.0 } else { space::XL }))
             .bg(move || theme().card)
             .shadow_lg()
+            .edge()
             .child(ui::radar(
                 160.0,
                 ui::soft_glyph(Icon::Nfc, Tone::Accent, 56.0),

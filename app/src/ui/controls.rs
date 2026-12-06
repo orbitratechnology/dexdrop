@@ -904,6 +904,7 @@ fn segments<T: Copy + PartialEq + 'static>(
                         .rounded(px(radius::FULL))
                         .bg(move || theme().card)
                         .shadow_sm()
+                        .edge()
                         .accessible(false)
                         .bind_translate_x(&x),
                 )

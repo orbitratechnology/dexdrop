@@ -32,9 +32,9 @@ HERE = Path(__file__).resolve().parent
 # The app's tokens (app/theme.json): the page's background, light and dark,
 # and the primary color, in hex for the browser's UI.
 LIGHT_BACKGROUND = "#f6f7f9"
-DARK_BACKGROUND = "#070707"
+DARK_BACKGROUND = "#0a0a0c"
 LIGHT_FOREGROUND = "#141414"
-DARK_FOREGROUND = "#f4f3ee"
+DARK_FOREGROUND = "#e6e6ea"
 PRIMARY = "#0c5cf5"
 
 TITLE = "DexDrop: send files to your phone or computer from a browser"

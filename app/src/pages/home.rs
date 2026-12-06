@@ -10,6 +10,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::state::engine;
+use crate::ui::Edge as _;
 use crate::{
     bridge,
     pages::{body, send, transfer},
@@ -181,6 +182,7 @@ fn actions() -> impl IntoElement {
                                     .rounded(px(ui::radius::FULL))
                                     .bg(ui::surface)
                                     .shadow_md()
+                                    .edge()
                                     .child(
                                         text(chosen_count_label)
                                             .number_of_lines(1)
@@ -479,6 +481,7 @@ fn me() -> impl IntoElement {
         .rounded(px(ui::radius::FULL))
         .bg(ui::surface)
         .shadow_md()
+        .edge()
         .accessible(false)
         .child(ui::avatar(name, platform, crate::state::my_avatar, 56.0))
 }

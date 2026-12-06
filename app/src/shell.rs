@@ -13,6 +13,7 @@ use nsh_core::{
 };
 
 use crate::state::engine;
+use crate::ui::Edge as _;
 use crate::{
     bridge, pages,
     state::{Route, Sheet, Tab, pop, set_tab, sheet, stack, tab, toasts, truncate, wide},
@@ -294,6 +295,7 @@ fn drop_hint() -> impl IntoElement {
         .rounded(px(ui::radius::xxl()))
         .bg(move || theme().card.opacity(0.92))
         .shadow_xl()
+        .edge()
         .items_center()
         .justify_center()
         .gap(px(space::M))
@@ -1210,6 +1212,7 @@ pub(crate) fn toast_stack() -> impl IntoElement {
                         .rounded(px(ui::radius::lg()))
                         .bg(move || theme().popover)
                         .shadow_lg()
+                        .edge()
                         .transition_all()
                         .duration(ui::motion::FAST)
                         .starting_class(if phone {

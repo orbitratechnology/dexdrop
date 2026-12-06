@@ -13,6 +13,7 @@ use nsh_core::prelude::*;
 use nsh_extra::share::{ShareRequest, show as share};
 
 use crate::state::engine;
+use crate::ui::Edge as _;
 use crate::{
     bridge,
     pages::body,
@@ -1179,6 +1180,7 @@ fn request_sheet(r: IncomingRequest) -> impl IntoElement {
         .mb(px(if ui::mobile() { 0.0 } else { space::XL }))
         .bg(move || theme().card)
         .shadow_lg()
+        .edge()
         .child(
             view()
                 .items_center()

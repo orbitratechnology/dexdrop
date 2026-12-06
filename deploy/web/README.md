@@ -16,7 +16,7 @@ It is safe to run twice. It adds:
   description, the home-screen names, structured data (a
   `WebApplication`), and `lang`/`dir`;
 - the app's colors for the browser's UI: `theme-color` is the page's
-  background in light (`#f6f7f9`) and dark (`#070707`), from
+  background in light (`#f6f7f9`) and dark (`#0a0a0c`), from
   `app/theme.json`, and the loading screen before the app draws is that
   background with the app's icon over the spinner, as the apps' launch
   screens;

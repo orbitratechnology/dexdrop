@@ -44,6 +44,13 @@ The colors come from `theme.json`. Code reads them through `theme()` and
 - **OS marks:** `os-windows`, `os-android`, `os-linux`.
 - **QR code:** `qr-dark` on `qr-light`, the same in both appearances, so
   scanners read it.
+- **Dark (ADR-026):** a calm near-black. The page `#0A0A0C`, cards
+  `#141418`, raised surfaces (`popover`) `#1E1E24`, fills on a card
+  (`muted`) `#222228`; text the soft off-white `#E6E6EA` and quieter
+  `#9A9AA4`, never pure white. Depth comes from lightness and a hairline,
+  not shadows: every raised surface calls `.edge()` (`ui::Edge`), a 1 pt
+  line inside its edge in `edge` (white at 6 % in dark, none in light).
+  Dividers are `border` (white at 8 %). The blue stays for actions.
 
 Documented exceptions: the avatar gradients (`ui::AVATAR`) are data. A
 device chooses one by index and tells its peers, so they stay with the

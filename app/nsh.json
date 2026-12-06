@@ -50,7 +50,7 @@
     "launchScreen": {
       "background": {
         "light": "#fbfaf8",
-        "dark": "#070707"
+        "dark": "#0a0a0c"
       },
       "image": "launch.png"
     },
@@ -103,7 +103,7 @@
     "launchScreen": {
       "background": {
         "light": "#fbfaf8",
-        "dark": "#070707"
+        "dark": "#0a0a0c"
       },
       "image": "launch.png"
     }

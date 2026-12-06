@@ -2029,3 +2029,42 @@ once and then just work.
   clipboard with no file sent; Add a device looking nearby and a code
   that no device shows; Remove asked first), with headless pictures in
   `target/shots/mine`.
+
+## ADR-026: Dark is a calm near-black, raised by lightness and a hairline
+
+Status: accepted (2026-12-06). Dark was neutral greys (oklch 0.13 page,
+0.185 cards, text 0.97). Three directions were weighed: a pure-black OLED
+page with white text (the starkest contrast; white glares and halos on
+black, and OLED pixels switching fully off smear while scrolling), a
+charcoal page with an amber or ice-blue accent (calm, but it gives up the
+icon's blue that the main action carries), and an obsidian page with slate
+surfaces. DexDrop takes the obsidian one, the calmest that keeps its blue:
+
+- **Surfaces step up by lightness, a hint of cool:** the page `#0A0A0C`,
+  the sidebar `#101013`, cards and groups `#141418`, sheets' menus and
+  toasts (`popover`, `secondary`) `#1E1E24`, fills on a card (fields,
+  tracks, quiet buttons: `muted`) `#222228`, their hover (`accent`)
+  `#2A2A31`. Not pure black, so the step to a card stays visible and
+  nothing smears.
+- **Soft off-white text:** `#E6E6EA` (about 16:1 on the page), quieter
+  text `#9A9AA4` (over 6:1 on a card). Pure white is left to text on a
+  colored fill (`on-color`) and over media.
+- **Hairlines, not shadows:** a shadow barely shows on near-black, so a
+  raised surface (cards, groups, tiles, sheets, dialogs, menus, toasts,
+  discs) draws a 1 pt line inside its edge, the `edge` token: white at 6 %
+  in dark, transparent in light, where the shadow still does the work
+  (`ui::Edge`, `.edge()`; NSH's `inset_ring`, which takes no space and is
+  not cut by what clips). Dividers (`border`) are white at 8 %, fields'
+  outlines (`input`) at 10 %.
+- **Accents stay scarce:** the blue (`primary`) only on actions, selection
+  and focus; status and file-kind colors as before (each kept at 3:1 on a
+  card).
+- The launch screens (`nsh.json`) and the web page's head
+  (`deploy/web/finish.py`) use the new page color, so opening shows no
+  step.
+
+Light is unchanged. Tested by a unit test that `theme.json` reads whole
+and keeps these rules (`ui::tokens` `the_theme_reads_whole`); the headless
+pictures in dark (`tests/library.rs`, `tests/passes.rs`) show the
+surfaces, though not the hairlines (the headless renderer draws no
+shadows or rings).

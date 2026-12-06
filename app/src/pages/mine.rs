@@ -18,6 +18,7 @@ use dexdrop_core::{
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use crate::ui::Edge as _;
 use crate::{
     bridge,
     state::engine,
@@ -466,6 +467,7 @@ pub fn request_sheet() -> impl IntoElement {
                     .mb(px(if ui::mobile() { 0.0 } else { space::XL }))
                     .bg(move || theme().card)
                     .shadow_lg()
+                    .edge()
                     .child(ui::avatar(
                         move || who.with(|r| r.name.clone()),
                         move || who.with(|r| r.platform.clone()),

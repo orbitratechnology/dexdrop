@@ -203,3 +203,31 @@ pub fn tone_color(tone: Tone) -> AdaptiveColor {
         Tone::Danger => theme().destructive,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Every color of `theme.json` reads (the runtime would only log one it
+    /// leaves out), and dark is the calm near-black of ADR-026: depth from
+    /// lightness, hairlines of white at a few percent, no pure white text.
+    #[test]
+    fn the_theme_reads_whole() {
+        let (theme, ignored) =
+            nsh_base::Theme::from_json_lenient(include_str!("../../theme.json")).unwrap();
+        assert!(ignored.is_empty(), "left out: {ignored:?}");
+        let dark = |name: &str| theme.color(name).unwrap().dark;
+        let page = dark("background").l;
+        assert!(page < 0.05, "near-black page, not pure black: {page}");
+        assert!(page > 0.0);
+        assert!(dark("card").l > page && dark("popover").l > dark("card").l);
+        assert!(dark("foreground").l < 0.95, "off-white text");
+        for (name, alpha) in [("border", 0.08), ("edge", 0.06)] {
+            let a = dark(name).a;
+            assert!((a - alpha).abs() < 0.01, "{name} at {a}");
+        }
+        assert_eq!(
+            theme.color("edge").unwrap().light.a,
+            0.0,
+            "no edge in light"
+        );
+    }
+}

@@ -80,6 +80,7 @@ pub fn badge_disc(side: f32, child: impl IntoElement) -> View {
         .rounded(px(side / 2.0))
         .bg(surface)
         .shadow_md()
+        .edge()
         .items_center()
         .justify_center()
         .child(child)

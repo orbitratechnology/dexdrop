@@ -114,6 +114,7 @@ pub fn panel_sheet(
             .mb(px(if phone { 0.0 } else { space::XL }))
             .bg(move || theme().card)
             .shadow_lg()
+            .edge()
             // The handle: says the card can be swiped down.
             .child(
                 view()
@@ -193,6 +194,7 @@ pub fn dialog(
                         .rounded(px(radius::xxl()))
                         .bg(move || theme().card)
                         .shadow_lg()
+                        .edge()
                         .child(content),
                 ),
         )
@@ -264,6 +266,7 @@ pub fn context_menu(trigger: impl IntoElement, actions: Vec<Action>) -> impl Int
                 .rounded(px(radius::lg()))
                 .bg(move || theme().popover)
                 .shadow_lg()
+                .edge()
                 .transition_all()
                 .duration(motion::SLOW)
                 .ease_out()

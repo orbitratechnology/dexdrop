@@ -14,7 +14,7 @@ it runs.
 | `version` | `0.1.0` | `CFBundleShortVersionString`, Android `versionName`; raise it for each release |
 | `build` | `1`, CI passes `--build <run number>` | `CFBundleVersion`, Android `versionCode`: grows with every build, so a newer APK installs over an older one |
 | `icon` | one file per platform (below) | |
-| `ios.launchScreen`, `android.launchScreen` | off-white `#fbfaf8` / near-black `#070707` (the theme's backgrounds), the icon at 96 pt | On Android the window's background from the tap on, and the system splash screen (Android 12+) |
+| `ios.launchScreen`, `android.launchScreen` | off-white `#fbfaf8` / near-black `#0a0a0c` (the theme's backgrounds), the icon at 96 pt | On Android the window's background from the tap on, and the system splash screen (Android 12+) |
 | `application.quitMode` | `lastWindowClosed` | Closing the window quits on every computer, macOS included (ADR-006) |
 | `singleInstance` | `true` | Windows and Linux: launching DexDrop again hands the running app its command line (`next_second_instance`) and exits, so one engine owns the identity and the data; files named on it go to Send. macOS activates the running app itself |
 | `fileTypes` | one type, any file (`mimeTypes: ["*/*"]`, `contentTypes: ["public.data"]`) | Android's share sheet, macOS's Open With and Dock icon, iOS's "Open in": the files go to Send (FR-035). Windows and Linux match file types by extension, and this type lists none, so Open With does not offer DexDrop there |
