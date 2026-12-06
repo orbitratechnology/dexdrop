@@ -5,7 +5,7 @@
 The first DexDrop for Google Play and on GitHub Releases: file transfer
 between your own devices, direct and encrypted end to end, with no
 account and no cloud. Google Play's text is
-`app/store/en-US/release_notes.txt`.
+`deploy/play/store/en-US/release_notes.txt`.
 
 ### What works
 

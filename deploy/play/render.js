@@ -1,5 +1,5 @@
 // Renders Google Play's listing images (docs/PLAY.md) into
-// app/store/en-US/android/, where `nsh publish android --listing` reads
+// deploy/play/store/en-US/android/, where `nsh publish android --listing` reads
 // them: the feature graphic (1024 × 500, from feature.html, 24-bit PNG)
 // and the store icon (512 × 512, 32-bit PNG, a full square: Play rounds
 // the corners itself).
@@ -12,7 +12,7 @@ const path = require('path');
 
 const here = __dirname;
 const root = path.join(here, '..', '..');
-const out = path.join(root, 'app', 'store', 'en-US', 'android');
+const out = path.join(here, 'store', 'en-US', 'android');
 
 (async () => {
   const browser = await chromium.launch();

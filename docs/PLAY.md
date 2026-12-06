@@ -12,7 +12,7 @@ take, once each, in order.
 |---|---|---|
 | The App Bundle | `.github/workflows/ci.yml`, *Package Android* | Next to the APK, `nsh package app --target android --format aab`, signed with the upload key, on `main`, on `v*` tags, and when *Run workflow* names a Play track. It holds arm64-v8a, armeabi-v7a and x86_64, and its versionCode is the CI run number, which always grows. Artifact: `dexdrop-android-play` (the `.aab` and `native-debug-symbols.zip`). No bundle is made without the keystore's secrets, because Play refuses the debug key's. |
 | The upload | `ci.yml`, *Google Play* (`play` job) | After the Android job and its emulator checks pass, `nsh publish doctor android`, then `nsh publish android <aab>` to the track. It runs on every `v*` tag (the `PLAY_TRACK` variable, `internal` by default) and on *Run workflow* with *play* set to a track. It runs in the `google-play` environment, so the repository can require an approval. |
-| The listing | `app/store/en-US/` | `name.txt` (30 characters at most), `short_description.txt` (80), `description.txt` (4000), `release_notes.txt` (500, sent with every release), `privacy_policy_url.txt`, `support_url.txt`, `marketing_url.txt`, `android/icon/1.png` (512 × 512) and `android/featureGraphic/1.png` (1024 × 500), rendered by `deploy/play/render.js`. Texts and images go to Play only with `PLAY_LISTING=true` (`--listing`); the release notes always go. |
+| The listing | `deploy/play/store/en-US/` (NSH's store directory, passed with `--store`; not beside `nsh.json`, where the Linux package would take Play's images for its screenshots) | `name.txt` (30 characters at most), `short_description.txt` (80), `description.txt` (4000), `release_notes.txt` (500, sent with every release), `privacy_policy_url.txt`, `support_url.txt`, `marketing_url.txt`, `android/icon/1.png` (512 × 512) and `android/featureGraphic/1.png` (1024 × 500), rendered by `deploy/play/render.js`. Texts and images go to Play only with `PLAY_LISTING=true` (`--listing`); the release notes always go. |
 | The privacy policy | `deploy/web/static/privacy.html` | Served at https://dexdrop.vercel.app/privacy.html by the web deploy. |
 | The manifest | `app/nsh.json` and the crates' `[package.metadata.nsh.android]` | `targetSdk` 36: Google Play has required Android 16 for new apps and updates since 31 August 2026. `allowBackup: false`: the device's identity stays on the device (below). The permissions, each with its reason, are in docs/PACKAGING.md. CI fails the package if a declaration goes missing. |
 
@@ -96,14 +96,14 @@ keystore (`.gitignore` lists `*.jks`, `*.keystore` and `play-*.json`).
    section must be complete before a closed or production release. The
    answers are below.
 7. **Finish the store listing** (Grow › Store presence › Main store listing):
-   - Paste the texts from `app/store/en-US/`, or set `PLAY_LISTING=true`
+   - Paste the texts from `deploy/play/store/en-US/`, or set `PLAY_LISTING=true`
      and let the next upload send them with the icon and feature graphic.
    - Add **phone screenshots**: 2 to 8, PNG or JPEG without transparency,
      each side 320 to 3840 px, the long side at most twice the short one. For
      example 1080 × 1920 from a phone, cropped from a 20:9 screen. Take them
      on a real phone with real devices nearby: Home with devices, a
      request with the verification number, a transfer in progress, the
-     media browser. Put them in `app/store/en-US/android/phoneScreenshots/`
+     media browser. Put them in `deploy/play/store/en-US/android/phoneScreenshots/`
      (`1.png`, `2.png`, …) to keep them with the listing; a tablet set can go
      in `sevenInchScreenshots` and `tenInchScreenshots`.
    - Under Store settings, choose category *Tools* (or *Productivity*) and
@@ -196,7 +196,7 @@ a `<queries>` intent, which needs no declaration.
 1. Raise `version` in `app/nsh.json` (semver; it is the `versionName`
    users see). `build` needs no change, because CI's run number is the
    versionCode and only ever grows.
-2. Write `app/store/en-US/release_notes.txt` (500 characters at most) and
+2. Write `deploy/play/store/en-US/release_notes.txt` (500 characters at most) and
    add the release to `docs/RELEASE_NOTES.md`.
 3. Commit to `main`, then tag: `git tag v0.2.0 && git push origin v0.2.0`.
    The tag's CI run packages and checks everything. The release job publishes

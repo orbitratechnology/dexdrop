@@ -1981,7 +1981,9 @@ Backward Compatibility guides (NSH 0.8), for the first store release.
   emulator checks pass, to `PLAY_TRACK` (internal by default), behind the
   `google-play` environment. A `v*` tag plans every job (`ci-plan.sh`), so
   a release is always the full build with every check. The listing lives
-  in `app/store/en-US/` (NSH's `store/` beside `nsh.json`), the images
+  in `deploy/play/store/en-US/` (NSH's store directory, passed with
+  `--store`: beside `nsh.json` the Linux package took Play's images for its
+  AppStream screenshots, at a doubled path, and failed: CI run 236), the images
   rendered from the web page's look (`deploy/play/render.js`), the privacy
   policy beside the web page (`deploy/web/static/privacy.html`).
   Credentials only in repository secrets, never `nsh.json` (NSH's rule).

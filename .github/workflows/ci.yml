@@ -975,7 +975,7 @@ jobs:
   # checked goes to a Play track with `nsh publish android`, on every v*
   # tag (the track in the PLAY_TRACK repository variable, internal testing
   # by default) and when "Run workflow" names a track. The release notes
-  # and, with PLAY_LISTING=true, the listing come from app/store/. Until
+  # and, with PLAY_LISTING=true, the listing come from deploy/play/store/. Until
   # the app's first release is made in Play Console, Play takes drafts
   # only: PLAY_DRAFT=true (a repository variable) uploads one, rolled out
   # in Play Console; remove it afterwards. Without the service account's
@@ -1035,8 +1035,11 @@ jobs:
           trap 'rm -f "$NSH_PLAY_CREDENTIALS"' EXIT
           # Read-only first: the key, the package name, the store directory
           # and the service account's access to the app.
-          nsh publish doctor android
-          flags=(--track "$TRACK")
+          # The listing is not beside nsh.json (docs/PLAY.md): --store.
+          store="$GITHUB_WORKSPACE/deploy/play/store"
+          nsh publish doctor android --store "$store" ||
+            echo "::warning::nsh publish doctor reported a problem (above); the upload says what Google Play refuses."
+          flags=(--track "$TRACK" --store "$store")
           [ "$DRAFT" = true ] && flags+=(--draft)
           [ "$LISTING" = true ] && flags+=(--listing)
           [ -n "$ROLLOUT" ] && [ "$TRACK" = production ] && flags+=(--rollout "$ROLLOUT")

@@ -165,7 +165,7 @@ yet.
    `androiddebugkey`).
 3. iOS and macOS: the signing above, once there is an Apple developer
    account.
-4. Update `docs/RELEASE_NOTES.md` and `app/store/en-US/release_notes.txt`.
+4. Update `docs/RELEASE_NOTES.md` and `deploy/play/store/en-US/release_notes.txt`.
 5. Push a `v*` tag: CI builds and checks everything, publishes the GitHub
    release and uploads the App Bundle to Google Play (docs/PLAY.md,
    "Every release").
