@@ -172,7 +172,8 @@ every action, and the platform's own controls where NSH has them.
   window open or closed; Android while DexDrop is open; iPhones with one
   tap on Home. Text, text with formatting, images (not Android); the best
   way per item: the network in common, Bluetooth for short text with no
-  network, the internet. No echo, newest wins, stale items refused,
+  network, the internet. A link that arrives opens from its toast in one
+  tap (Open). No echo, newest wins, stale items refused,
   nothing kept (`tests/clipboard.rs` in dexdrop-net and the app,
   `tests/clipboard_phone.rs`). Not yet: files, rich text read from the
   clipboard (NSH reads plain text and images), Android in the background

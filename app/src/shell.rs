@@ -1068,16 +1068,16 @@ fn diagnostics(report: String) -> impl IntoElement {
 /// Send and Receive), the bottom right on computers. Escape and Android's
 /// back dismiss the newest while there are any.
 pub(crate) fn toast_stack() -> impl IntoElement {
+    use crate::state::ToastAction;
     use nsh_base::{
         Anchor, SwipeDirection, ToastManager, ToastMotion, ToastOptions, ToastStackState,
         ToastTransitionStatus, toast, toast_stack,
     };
     use nsh_core::time::now;
-    type Item = (u64, (NoticeKind, String), ToastTransitionStatus);
+    type Value = (NoticeKind, String, Option<ToastAction>);
+    type Item = (u64, Value, ToastTransitionStatus);
 
-    let manager = stored(ToastManager::<u64, (NoticeKind, String)>::new(
-        ToastMotion::sonner(),
-    ));
+    let manager = stored(ToastManager::<u64, Value>::new(ToastMotion::sonner()));
     let shown = signal(Vec::<Item>::new());
     let state = ToastStackState::new();
     let sync = move || {
@@ -1098,11 +1098,11 @@ pub(crate) fn toast_stack() -> impl IntoElement {
         }
         toasts().update(|t| t.items.clear());
         manager.with(|m| {
-            for (id, kind, text) in asked {
+            for (id, kind, text, action) in asked {
                 // "Received …" takes the place of its "Receiving …".
                 let old: Vec<u64> = m
                     .iter()
-                    .filter(|(_, (_, t), s)| {
+                    .filter(|(_, (_, t, _), s)| {
                         *s != ToastTransitionStatus::Ending && crate::state::supersedes(&text, t)
                     })
                     .map(|(i, ..)| *i)
@@ -1110,13 +1110,15 @@ pub(crate) fn toast_stack() -> impl IntoElement {
                 for o in old {
                     m.dismiss(&o, now());
                 }
+                // A button needs time to be reached.
                 let timeout = match kind {
+                    _ if action.is_some() => 8,
                     NoticeKind::Error => 8,
                     _ => 4,
                 };
                 m.push(
                     id,
-                    (kind, text),
+                    (kind, text, action),
                     ToastOptions::timeout(Some(std::time::Duration::from_secs(timeout))),
                     now(),
                 );
@@ -1191,19 +1193,35 @@ pub(crate) fn toast_stack() -> impl IntoElement {
                 |(id, ..): &Item| *id,
                 move |item, _| {
                     let kind = item.with_untracked(|i| i.1.0);
+                    let link = item.with_untracked(|i| i.1.2.is_some());
                     let (i, tone) = match kind {
+                        _ if link => (Icon::Link, Tone::Neutral),
                         NoticeKind::Error => (Icon::Alert, Tone::Danger),
                         NoticeKind::Success => (Icon::Check, Tone::Success),
                         NoticeKind::Info => (Icon::Info, Tone::Neutral),
                     };
-                    toast()
+                    let dismiss = move || {
+                        manager.with(|m| m.dismiss(&item.get_untracked().0, now()));
+                        sync();
+                    };
+                    let action = item.with_untracked(|i| i.1.2.clone()).map(|a| match a {
+                        ToastAction::OpenLink(url) => {
+                            let tip = format!("Open {}", link_host(&url));
+                            ui::small_btn("Open", Variant::Secondary)
+                                .test_id("toast-open")
+                                .accessibility_label("Open link")
+                                .tooltip(ui::tooltip(tip))
+                                .on_press(move || {
+                                    open_link(url.clone());
+                                    dismiss();
+                                })
+                        }
+                    });
+                    let shown = toast()
                         .transition_status(move || item.get().2)
                         .accessibility_label(move || Some(SharedString::from(item.get().1.1)))
                         .swipe_direction(Some(swipe))
-                        .on_dismiss_request(move || {
-                            manager.with(|m| m.dismiss(&item.get_untracked().0, now()));
-                            sync();
-                        })
+                        .on_dismiss_request(dismiss)
                         .flex_row()
                         .items_center()
                         .gap(px(space::S))
@@ -1227,8 +1245,35 @@ pub(crate) fn toast_stack() -> impl IntoElement {
                                 .flex_1()
                                 .text_size(px(ui::size::SMALL))
                                 .font_weight(FontWeight::MEDIUM),
-                        )
+                        );
+                    match action {
+                        Some(button) => shown.child(button),
+                        None => shown,
+                    }
                 },
             )),
     )
+}
+
+/// Opens a link outside the app; says so if nothing could.
+fn open_link(url: String) {
+    let opened = open_url(url);
+    spawn(async move {
+        if !opened.await {
+            crate::state::toast(NoticeKind::Error, "Could not open the link.");
+        }
+    });
+}
+
+/// Where a link goes, for its button's tooltip: a web address's host
+/// (`github.com`), else the link without its scheme (an email address, a
+/// phone number).
+pub(crate) fn link_host(url: &str) -> &str {
+    match url.split_once("://") {
+        Some((_, rest)) => {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+            host.rsplit('@').next().unwrap_or(host)
+        }
+        None => url.split_once(':').map_or(url, |(_, rest)| rest),
+    }
 }

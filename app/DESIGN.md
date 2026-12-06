@@ -278,7 +278,7 @@ remaining check.
 |---|---|---|
 | Settings › Universal Clipboard | A group: *Copy here, paste there* (switch, `Copy` glyph), then *Images too* (switch, `Photo` glyph) once it is on (not on Android); a caption under it says what goes, how, and each platform's limit | — |
 | Trusted devices | Each device gets *Share clipboard* under *Accept without asking* while Universal Clipboard is on | Instant |
-| An item arrives | A toast: "Copied from Mac." ("Link copied…", "Image copied…"), on computers only while the window shows; nothing else moves (the clipboard is the result) | Same |
+| An item arrives | A toast: "Copied from Mac." ("Link copied…", "Image copied…"), on computers only while the window shows; nothing else moves (the clipboard is the result). A link's toast has the link glyph and **Open** at its end (a small secondary capsule, `toast-open`; tooltip "Open github.com"), stays 8 s, and leaves as it opens the link | Same |
 | Home on iPhones and iPads | *Send what you copied* (a navigation row in a group, `Copy` glyph, "To your devices") under the status while something new is on the clipboard; it appears and goes as rows do, without motion; the tap sends and says so in a toast | Same |
 
 ### Viewer: a song

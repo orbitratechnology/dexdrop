@@ -366,7 +366,16 @@ pub fn sheet() -> Signal<Sheet> {
 pub struct Toasts {
     pub next: u64,
     /// Asked for, not yet in the stack.
-    pub items: Vec<(u64, NoticeKind, String)>,
+    pub items: Vec<(u64, NoticeKind, String, Option<ToastAction>)>,
+}
+
+/// A toast's one button, at its end (NSH's toast: the icon and the words,
+/// then the action).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToastAction {
+    /// Opens a link outside the app (the browser, mail, the phone): one
+    /// that came on the clipboard from another device.
+    OpenLink(String),
 }
 
 pub fn toasts() -> Signal<Toasts> {
@@ -404,11 +413,16 @@ pub fn copy(text: String, done: &'static str) {
 /// Shows a short message: an error 8 s, anything else 4 s (longer while
 /// the pointer or a finger is on the stack; swiped away at once).
 pub fn toast(kind: NoticeKind, text: impl Into<String>) {
+    toast_with(kind, text, None);
+}
+
+/// [`toast`] with a button at its end; it stays 8 s, time to reach it.
+pub fn toast_with(kind: NoticeKind, text: impl Into<String>, action: Option<ToastAction>) {
     let text = text.into();
     toasts().update(|t| {
         let id = t.next;
         t.next += 1;
-        t.items.push((id, kind, text));
+        t.items.push((id, kind, text, action));
     });
 }
 

@@ -1951,6 +1951,11 @@ little to do as each system allows.
   `set_clipboard_item` (text with HTML) or `set_clipboard_image` (a
   `data:` URI; not on Android, whose clipboard carries text, so Android
   turns Images too off), with "Copied from Mac." while the window shows.
+  A link that opens in another app (`http`, `https`, `mailto`, `tel`)
+  says "Link copied from Mac." with its kind's glyph and **Open** at the
+  toast's end (`state::ToastAction::OpenLink`, NSH's `open_url`: the
+  browser, mail or phone app), so it is one tap from the toast; its
+  tooltip on computers names where it goes, and the toast stays 8 s.
   The change that write makes is not taken for a copy (1.5 s, and the
   engine's 15 s). The hub keeps the latest item for a screen made again
   (Android), which writes it only if under a minute old.

@@ -43,7 +43,7 @@ use nsh_core::{
 
 use crate::{
     bridge,
-    state::{desktop_platform, engine, toast},
+    state::{desktop_platform, engine, toast, toast_with},
 };
 
 /// How often the system's change counter is read.
@@ -356,6 +356,8 @@ pub fn arrived(item: ClipArrival) {
         s.own_until = Some(now() + OWN_WRITE);
     });
     offer().set(Offer(false));
+    // A link can be opened from its toast in one tap.
+    let action = openable(&item.content).map(crate::state::ToastAction::OpenLink);
     let words = if item.content.is_image() {
         format!("Image copied from {}.", item.from_name)
     } else if item.content.is_link() {
@@ -385,7 +387,52 @@ pub fn arrived(item: ClipArrival) {
         }
         // Seen while the window shows; on phones the app is in front.
         if !desktop_platform() || crate::tray::window_open() {
-            toast(NoticeKind::Info, words);
+            toast_with(NoticeKind::Info, words, action);
         }
     });
+}
+
+/// The link a copy is, if it is one that opens in another app: a web
+/// address, an email address or a phone number (not `ftp:`, which
+/// browsers no longer open).
+fn openable(content: &ClipContent) -> Option<String> {
+    let ClipContent::Text(text) = content else {
+        return None;
+    };
+    let link = text.trim();
+    let opens = content.is_link()
+        && ["http://", "https://", "mailto:", "tel:"]
+            .iter()
+            .any(|p| link.len() > p.len() && link[..p.len()].eq_ignore_ascii_case(p));
+    opens.then(|| link.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_that_open_elsewhere() {
+        let text = |t: &str| ClipContent::Text(t.into());
+        for (copied, link) in [
+            ("https://dexdrop.dev/a", Some("https://dexdrop.dev/a")),
+            ("  HTTP://example.com\n", Some("HTTP://example.com")),
+            ("mailto:ana@example.com", Some("mailto:ana@example.com")),
+            ("tel:+15551234", Some("tel:+15551234")),
+            ("ftp://files.example.com", None),
+            ("see https://dexdrop.dev", None),
+            ("https://", None),
+            ("Meeting at 4", None),
+        ] {
+            assert_eq!(openable(&text(copied)).as_deref(), link, "{copied}");
+        }
+        assert_eq!(
+            crate::shell::link_host("https://ana@github.com:443/x?y#z"),
+            "github.com:443"
+        );
+        assert_eq!(
+            crate::shell::link_host("mailto:ana@example.com"),
+            "ana@example.com"
+        );
+    }
 }

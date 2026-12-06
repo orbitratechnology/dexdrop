@@ -3,13 +3,17 @@
 //! other and have it on.
 //!
 //! - What Pixel copies lands on the Mac's clipboard, with "Link copied from
-//!   Pixel."; it does not go back.
+//!   Pixel."; it does not go back. The toast's Open (`toast-open`) opens
+//!   the link.
 //! - What is copied on the Mac (its clipboard's change counter moved) goes
 //!   to Pixel, with no button.
 //! - Settings › Universal Clipboard: the switch and Images too; Trusted
 //!   devices › Share clipboard turned off, Pixel's copies are refused.
 //!
 //! One test: the app's port and the fake change counter are process-wide.
+
+#[path = "common/shot.rs"]
+mod shot;
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -144,6 +148,13 @@ fn a_mac_and_a_phone_share_their_clipboard() {
     config.environment.os = Os::MacOs;
     config.environment.platform = Some("macos");
     let mut app = Headless::start(config).unwrap();
+    let camera = shot::Camera::attach(&mut app);
+    let out = std::env::var_os("DEXDROP_SHOTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/shots/clipboard")
+        });
+    std::fs::create_dir_all(&out).unwrap();
     app.wait_for("Nearby").unwrap();
 
     // Pixel, which finds the Mac on the network.
@@ -193,6 +204,16 @@ fn a_mac_and_a_phone_share_their_clipboard() {
     app.wait_for_within("text:Link copied from Pixel.", WAIT)
         .unwrap();
     assert_eq!(answer(&mut app, &mut events, mac_id), ClipOutcome::Applied);
+    camera.shoot(&mut app, &out, "link-toast");
+    // One tap on the toast's Open: the link opens outside the app, and the
+    // toast goes.
+    app.press("id:toast-open").unwrap();
+    assert_eq!(
+        app.screen().opened_urls().to_vec(),
+        vec!["https://dexdrop.dev/a".to_string()]
+    );
+    app.wait_for_gone("text:Link copied from Pixel.", WAIT)
+        .unwrap();
     // Writing it moved the Mac's counter: DexDrop's own change, not a copy.
     dexdrop_app::set_clipboard_count_for_tests(Some(2));
 

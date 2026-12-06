@@ -304,7 +304,8 @@ pub fn context_menu(trigger: impl IntoElement, actions: Vec<Action>) -> impl Int
 /// while the pointer rests on it, and with the keyboard's focus
 /// (`nsh_base::tooltip`, drawn in the foreground's color, fading in
 /// `motion::FAST`). Set it with `.tooltip(ui::tooltip(".."))`.
-pub fn tooltip(label: &'static str) -> nsh_base::TooltipElement {
+pub fn tooltip(label: impl Into<SharedString>) -> nsh_base::TooltipElement {
+    let label: SharedString = label.into();
     nsh_base::tooltip()
         .starting_style(|s| s.opacity(0.0))
         .ending_style(|s| s.opacity(0.0))
