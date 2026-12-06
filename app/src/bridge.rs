@@ -172,6 +172,8 @@ mod native {
             Ok("none") => None,
             _ => dexdrop_net::ble::platform(),
         };
+        // The page served to a browser on the local network (ADR-028).
+        config.web_bundle = crate::pages::webshare::page();
         if let Some(port) = std::env::var("DEXDROP_PORT")
             .ok()
             .and_then(|p| p.parse().ok())

@@ -2122,3 +2122,91 @@ pictured) and the app's `tests/request.rs` (360 × 760, light and dark: one
 photo as a card with its picture and name, several as a list of three with
 one picture and the folder's "2 files · 10 B", a long name ending before
 its size, Accept on screen; pictures in `target/shots/request`).
+
+## ADR-028: A browser on this network — the device serves the page (Xender Web style)
+
+Status: accepted (2026-12-06). A browser reached a device only through the
+page on the internet and the device's Iroh relay (ADR-012): both ways
+needed the internet, and a device sent to a browser only once its relay
+was up. Xender Web works offline because the phone itself is the web
+server. DexDrop now does the same, and keeps ADR-012 as the way when there
+is no network in common.
+
+- **The page inside the apps** (`crates/dexdrop-webbundle`). Its build
+  script embeds the finished web build named by `DEXDROP_WEB_BUNDLE`, each
+  file gzipped (Chrome offers Brotli only over HTTPS), with its media type
+  (`.wasm` as `application/wasm`). Without the variable the bundle is
+  empty: development builds and the web build itself cannot share, and the
+  rows that start it are hidden. CI's package jobs take the `dexdrop-web`
+  artifact when the run built it (they wait for Package web; its browser
+  checks moved to a job of their own so they do not), adding about the
+  page's gzipped size to each app.
+- **The engine serves it** (`dexdrop_net::webshare`, hyper 1, which Iroh's
+  relay client already builds). `Command::StartWebShare { paths }` reads the
+  selection, binds port 8080 (then 8081–8089, then any free one: a short
+  address to type) on every address, and serves until
+  `Command::StopWebShare` or 30 minutes with no request. `Event::WebShare`
+  says where to open it (the hosted network's address first, then IPv4
+  before IPv6), what it offers, the browsers that opened it, and the
+  network this device hosts (its name and password, while it does).
+- **Plain HTTP, by choice.** An address cannot have a certificate a
+  browser trusts, and a page over plain HTTP cannot stream an encrypted
+  transfer to disk; Xender's way is what people expect, any size, saved by
+  the browser's own download manager. Files go unencrypted over shared
+  Wi-Fi (the share screen says so); on the device's own network (the direct
+  link, ADR-011) its WPA2 password protects them. The internet page keeps
+  end-to-end encryption.
+- **Routes** (all on one origin): the page; `/dexdrop/hello` (who the
+  device is; whether this browser is let in); `/dexdrop/files`;
+  `/dexdrop/f/{i}/{name}` (a download, `Range` for resume, through
+  `dexdrop_core::source` so a phone's photo is read in place);
+  `/dexdrop/offer` and `/dexdrop/offer/{id}` (an upload offer and its
+  answer, long-polled); `/dexdrop/up/{offer}/{i}` (one file's body).
+- **Consent.** A browser keeps a random id (`?b=`); a new one is put to the
+  device's user (`WebBrowser`, `Command::AllowBrowser`; at most 16 browsers
+  and 3 waiting). What it sends is an ordinary request through
+  `offer_arrived`, with `Route::LocalBrowser`, its name ("Chrome on
+  Windows") and the list (ADR-027), and no verification number or Trust: a
+  browser has no key, and accepting never trusts it.
+- **Saving** reuses the receiver's rules: `pathsafe` components, the
+  journal's "keep both" renames, a partial file (`partial_path`) written
+  under the destination with no link followed, exactly the offered size,
+  then `session::commit`; the journal records what was saved and
+  `IncomingEnded` writes history. No file for 10 minutes, a cancel here, or
+  sharing stopping ends it, removing partial files.
+- **Progress.** What a browser downloads is one outgoing transfer (made at
+  its first download, complete once every file was sent from start to end;
+  stopped with nothing downloaded, it leaves no trace).
+- **Hardening.** The Host header must be an address or `localhost` (a page
+  elsewhere cannot point a name of its own here: DNS rebinding); no CORS
+  headers; 16 connections per address, 64 in all; header timeouts; the
+  page's files and the listed files only.
+- **The page** (`app/src/web_local.rs`) is local when its own address is an
+  IP; otherwise it is the internet page. It waits to be let in, lists the
+  device's files with Download (an `<a download>` to the file: the browser's
+  own download) and Download all, and sends files chosen in the browser's
+  file input with `XMLHttpRequest` (the `File` read from disk as it goes,
+  with progress; NSH's picker and `fetch` would hold it in memory).
+- **The apps**: Send's "A browser on this network" (No internet needed)
+  and Receive's (From a computer, no internet) open the share sheet
+  (`pages::webshare`): the address to type, large, with Copy and a QR code
+  for a phone; each browser asking, as a card with Not now / Allow; "No
+  Wi-Fi in common? Make one", which hosts the direct link and shows its
+  name, password and a Wi-Fi QR code (not on Apple, which cannot host: a
+  Personal Hotspot turned on by hand works, its address listed); the
+  internet page instead (Send); Stop.
+- **CLI**: `dexdrop share [paths] [--allow-all] [--yes]` prints the address
+  and asks about each browser and request on the terminal.
+
+Tested by dexdrop-net `tests/webshare.rs` (the page gzipped; a name as the
+host refused; not let in, nothing listed; allowed, a whole download and one
+from an offset byte-identical and the download complete as one transfer;
+an upload's request, a PUT before the answer refused, accepted with "keep
+both", a browser never trusted, declined with nothing kept; Stop closes the
+port), `dexdrop-webbundle`'s unit tests (with and without a page), the
+app's `tests/webshare.rs` (Send's row, the address and QR, Allow, a
+download and an upload through the request sheet with no number or Trust,
+Stop; Receive on a phone in dark) and `tests/web_local.rs` (the page
+waiting, the list and downloads, choosing and sending), and CI's
+`app/e2e/local-browser.cjs`: headless Chrome against `dexdrop share` with
+no relay, downloading a file and sending one through its file picker.

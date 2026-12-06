@@ -87,6 +87,21 @@ as a PNG; only that PNG is handed to the platform to draw, never the bytes
 that came, so a crafted file never reaches the system's image decoders.
 Nothing is saved.
 
+## A browser on this network
+
+Sharing with a browser on the local network (ADR-028) is plain HTTP, as
+Xender Web is: a page opened by an address cannot have a certificate the
+browser trusts. While the share screen is open (and at most 30 minutes
+without a request), anyone on the same Wi-Fi could capture the files that
+move, and the share screen says so; on the network the device hosts
+itself (the direct link), its random WPA2 password protects them. Nothing
+is served until this device's user lets a browser in, and what a browser
+sends is a request accepted or declined like any other; a browser is never
+trusted. Requests must name the device by its address (blocking DNS
+rebinding), there are no CORS headers, connections are limited per address,
+and only the page's files and the files shared are served. The internet
+page (ADR-012) stays end-to-end encrypted.
+
 ## Other local data
 
 `trusted-devices.json`, `known-devices.json` (devices this one exchanged

@@ -45,6 +45,7 @@ pub mod send;
 pub mod settings;
 pub mod transfer;
 pub mod viewer;
+pub mod webshare;
 
 use nsh_core::prelude::*;
 

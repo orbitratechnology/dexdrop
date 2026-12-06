@@ -78,6 +78,26 @@ enum Cmd {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
     },
+    /// Share with a browser on this network, with no internet (ADR-028):
+    /// prints the address to open (http://…:8080); the browser downloads
+    /// `paths` (none: it only sends here). Each browser is asked about
+    /// first, and what it sends is a request, unless --allow-all / --yes.
+    Share {
+        /// What the browser can download.
+        paths: Vec<PathBuf>,
+        /// Where what a browser sends goes.
+        #[arg(long, short)]
+        dir: Option<PathBuf>,
+        /// Let every browser in without asking (for scripts).
+        #[arg(long)]
+        allow_all: bool,
+        /// Accept what browsers send without asking (for scripts).
+        #[arg(long)]
+        yes: bool,
+        /// The name the browser sees.
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// List devices nearby.
     Peers {
         /// Seconds to listen.
@@ -166,6 +186,13 @@ async fn main() -> Result<()> {
             from,
         } => receive(state, dir, yes, port, name, invite, from).await,
         Cmd::Send { to, paths } => send(state, to, paths).await,
+        Cmd::Share {
+            paths,
+            dir,
+            allow_all,
+            yes,
+            name,
+        } => share(state, paths, dir, allow_all, yes, name).await,
         Cmd::Peers { wait } => peers(state, wait).await,
         Cmd::Id => id(state).await,
         Cmd::Bench {
@@ -183,6 +210,127 @@ static MAX_RATE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
 /// `--local-only` / `--relay`: how to reach devices over the internet.
 static REMOTE: std::sync::OnceLock<Option<dexdrop_net::remote::RemoteConfig>> =
     std::sync::OnceLock::new();
+
+/// Shares with a browser on this network until interrupted (ADR-028).
+async fn share(
+    state: PathBuf,
+    paths: Vec<PathBuf>,
+    dir: Option<PathBuf>,
+    allow_all: bool,
+    yes: bool,
+    name: Option<String>,
+) -> Result<()> {
+    let mut cfg = config(state, dir.unwrap_or_else(default_downloads));
+    cfg.discovery = false;
+    if let Some(name) = name {
+        cfg.default_device_name = name;
+    }
+    let (engine, mut events, _done) = dexdrop_net::spawn(cfg).await?;
+    if !dexdrop_net::webbundle::present() {
+        anyhow::bail!("this build has no browser page (build with DEXDROP_WEB_BUNDLE)");
+    }
+    engine.send(Command::StartWebShare { paths });
+    let (answers_tx, mut answers) = tokio::sync::mpsc::unbounded_channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if answers_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut told = false;
+    let mut answered = std::collections::HashSet::new();
+    let ask = |what: String| {
+        print!("{what} [y/N] ");
+        std::io::stdout().flush().ok();
+    };
+    while let Some(event) = events.recv().await {
+        match event {
+            Event::WebShare(None) if told => {
+                println!("Sharing stopped.");
+                break;
+            }
+            Event::WebShare(Some(s)) => {
+                if !told {
+                    told = true;
+                    println!("Open this in a browser on the same network:");
+                    for url in &s.urls {
+                        println!("  {url}");
+                    }
+                    if s.urls.is_empty() {
+                        println!("  http://<this computer's address>:{}", s.port);
+                    }
+                    if s.files > 0 {
+                        println!(
+                            "  it can download {}",
+                            dexdrop_net::summary(s.files, 0, s.bytes)
+                        );
+                    }
+                }
+                for b in s.browsers.iter().filter(|b| b.allowed.is_none()) {
+                    if !answered.insert(b.id.clone()) {
+                        continue;
+                    }
+                    let allow = if allow_all {
+                        true
+                    } else {
+                        ask(format!("{} ({}) wants to connect. Allow?", b.name, b.addr));
+                        answers
+                            .recv()
+                            .await
+                            .is_some_and(|a| a.trim().eq_ignore_ascii_case("y"))
+                    };
+                    println!(
+                        "{} {}",
+                        b.name,
+                        if allow { "is let in." } else { "is kept out." }
+                    );
+                    engine.send(Command::AllowBrowser {
+                        id: b.id.clone(),
+                        allow,
+                    });
+                }
+            }
+            Event::Request(r) => {
+                let accept = if yes {
+                    true
+                } else {
+                    ask(format!(
+                        "{} wants to send {} — {}. Accept?",
+                        r.peer_name,
+                        r.label,
+                        dexdrop_net::summary(r.files, r.folders, r.total_bytes)
+                    ));
+                    answers
+                        .recv()
+                        .await
+                        .is_some_and(|a| a.trim().eq_ignore_ascii_case("y"))
+                };
+                engine.send(Command::Respond {
+                    id: r.id,
+                    accept,
+                    trust: false,
+                    conflict: ConflictPolicy::KeepBoth,
+                });
+            }
+            Event::Transfer(t) if t.state.is_finished() => {
+                let direction = match t.direction {
+                    dexdrop_core::store::Direction::Outgoing => "Sent",
+                    dexdrop_core::store::Direction::Incoming => "Received",
+                };
+                println!("{direction} {} ({}): {:?}", t.label, t.peer_name, t.state);
+            }
+            Event::Notice {
+                kind: dexdrop_net::NoticeKind::Error,
+                text,
+            } => {
+                eprintln!("{text}");
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
 
 fn config(state: PathBuf, downloads: PathBuf) -> EngineConfig {
     let mut config = EngineConfig::new(state, downloads, platform());
@@ -203,6 +351,7 @@ fn measured(t: &dexdrop_net::TransferSnapshot) -> Option<String> {
         dexdrop_core::api::Route::PeerToPeer => "directly over Wi-Fi",
         dexdrop_core::api::Route::Direct => "over the internet, direct",
         dexdrop_core::api::Route::Relayed => "through a relay",
+        dexdrop_core::api::Route::LocalBrowser => "to a browser on this network",
     };
     let secs = if rate > 0.0 {
         (t.bytes_done as f64 / rate).round() as u64

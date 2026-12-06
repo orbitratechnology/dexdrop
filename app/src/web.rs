@@ -418,7 +418,23 @@ fn side_by_side() -> bool {
 /// name, which browser this is, the device the invitation names (or a
 /// field for the invitation), the files, and Send or Receive floating where
 /// a thumb rests; then, while it runs, one card with its progress.
+/// The page: served by a device on the local network (its address an IP,
+/// ADR-028: [`crate::web_local`]), or the one on the internet (ADR-012).
 pub fn page() -> impl IntoElement {
+    // `None` until the page knows where it is.
+    let served = signal(None::<Option<String>>);
+    spawn(async move {
+        let url = app_url().await.unwrap_or_default();
+        served.set(Some(crate::web_local::served_by_device(&url)));
+    });
+    dynamic(move || match served.get() {
+        None => view().into_element(),
+        Some(Some(origin)) => crate::web_local::page(origin).into_element(),
+        Some(None) => internet_page().into_element(),
+    })
+}
+
+fn internet_page() -> impl IntoElement {
     let entry = signal(String::new());
     let files = signal(Vec::<Held>::new());
     let phase = signal(Phase::Ready);
@@ -613,7 +629,7 @@ fn step_of(phase: &Phase) -> Phase {
 }
 
 /// The app's icon and name, centered, as the apps' Home heads its page.
-fn brand() -> impl IntoElement {
+pub(crate) fn brand() -> impl IntoElement {
     view()
         .test_id("brand")
         .flex_row()

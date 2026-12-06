@@ -43,6 +43,10 @@ the transport decision.
   both expire after 10 minutes, are single-use, and five wrong codes lock them.
 - Mutual TLS 1.3 with per-device Ed25519 identities; peers are pinned by ID and
   both screens show the same 6-digit verification number.
+- A browser on the same network, with no internet (Xender Web style): the
+  app serves its page at `http://<its address>:8080`; the browser downloads
+  what you share and sends you files, each browser allowed first. Over the
+  internet, the web page reaches a device through its relay instead.
 - Receiver consent for every transfer (optional auto-accept for devices you
   explicitly trusted), with keep-both / skip / replace (confirmed) conflict handling.
 - Files and folders (including empty ones), streamed in chunks with bounded
@@ -143,6 +147,7 @@ debug key unless `--keystore` is passed.
 ### Command line
 
 ```sh
+dexdrop share ./photos                       # a browser on this network opens http://…:8080
 dexdrop receive --dir ~/Downloads --invite   # shows a code and an invitation
 dexdrop peers
 dexdrop send "Studio Mac" ./photos ./notes.pdf       # by name, peer-ID prefix,

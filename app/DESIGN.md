@@ -185,6 +185,21 @@ remaining check.
 | Layout | Receive's pass card (`ui::pass`): the avatar, the name, *Waiting for it to be opened…* with a spinner, the QR code and two lines of help; under it Copy browser link (filled, when a browser can open it) and Copy invitation as round icon buttons (`ui::icon_action`, named and with tooltips), the direct-link group, and Cancel | — |
 | A browser opens the invitation | The invitation card gives way to the transfer's progress | Instant |
 
+### Sharing with a browser on this network (ADR-028)
+
+| Change | Motion | Reduced |
+|---|---|---|
+| Opened (Send's or Receive's "A browser on this network") | `ui::panel_sheet` slides up while the scrim fades; a spinner until the engine has its port | Appears at once |
+| Layout | A browser asking first, as a card on `muted` (globe glyph, "Chrome on Windows wants to connect", its address and what it can do, Not now / Allow); "On the computer, open this in a browser:" and the address in bold headline type with Copy (round, tooltip) and a 96 pt QR code for a phone; the network made, as a card (Wi-Fi QR code, its name, password), or "No Wi-Fi in common? Make one"; "Connected: …" with a green dot; the unencrypted note in caption type; the internet instead (Send); Stop sharing | — |
+| A browser asks, is allowed | Its card appears and goes in place (no motion of its own) | Same |
+
+### The page a device serves (ADR-028)
+
+| Change | Motion | Reduced |
+|---|---|---|
+| Layout | The brand, then waiting ("Waiting for Studio", the waiting art) until let in; then "Connected to Studio on this network", "From Studio" with each file (kind glyph, name, size, Download as a small secondary capsule) and Download all, "Send to Studio" with the files chosen, Choose files and Send; how sending goes in a line under them. One column at most 560 pt, centered | — |
+| Download | The browser's own download; a toast for Download all | Same |
+
 ### Library (media browser)
 
 | Change | Motion | Reduced |

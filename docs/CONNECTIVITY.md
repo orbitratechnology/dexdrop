@@ -574,3 +574,10 @@ next link down.
 The session (mutual TLS 1.3, pinned identities, SPAKE2 codes, consent)
 and the transfer (chunks, BLAKE3, resume) stay the same on every link.
 That is what makes the fallbacks safe to add.
+
+A browser has its own chain (ADR-028, ADR-012): on the same network, or
+the network this device hosts, the device serves its page and the files
+over plain HTTP (`http://<address>:8080`, no internet; Apple devices,
+which cannot host, through a Personal Hotspot turned on by hand); on
+another network, the page on the internet through the device's relay,
+end-to-end encrypted.

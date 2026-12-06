@@ -1669,7 +1669,24 @@ pub fn devices_page() -> impl IntoElement {
                                 || send_to(Target::Browser),
                             )
                             .test_id("send-to-browser"),
-                        ),
+                        )
+                        // Xender Web's way, with no internet: this device
+                        // serves the page and the files (ADR-028).
+                        .child(when(crate::pages::webshare::available, || {
+                            ui::separator(56.0)
+                        }))
+                        .child(crate::pages::webshare::row(
+                            "send-to-local-browser",
+                            "No internet needed",
+                            || {
+                                let paths = selection().with_untracked(|s| s.paths.clone());
+                                if paths.is_empty() {
+                                    toast(NoticeKind::Info, "Choose what to send first.");
+                                } else {
+                                    crate::pages::webshare::start(paths);
+                                }
+                            },
+                        )),
                 ),
         ))
         .child(when(sent_any, move || progress_bar(group)))

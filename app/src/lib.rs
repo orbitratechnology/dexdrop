@@ -12,6 +12,8 @@ mod android;
 mod bridge;
 mod clipboard;
 pub use clipboard::set_clipboard_count_for_tests;
+#[cfg(not(target_arch = "wasm32"))]
+pub use pages::webshare::set_web_page_for_tests;
 mod device;
 #[cfg(target_arch = "wasm32")]
 mod entropy;
@@ -28,6 +30,7 @@ mod state;
 mod tray;
 mod ui;
 pub mod web;
+pub mod web_local;
 
 #[doc(hidden)]
 pub use paste::{clipboard_image_for_tests, set_clipboard_for_tests};

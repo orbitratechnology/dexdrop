@@ -3482,7 +3482,11 @@ impl Actor {
                     self.stop_hosting_when_idle();
                 }
             }
-            Internal::DirectHosted(result) => self.direct_hosted(result),
+            Internal::DirectHosted(result) => {
+                self.direct_hosted(result);
+                // Sharing with a browser shows the network to join.
+                self.emit_web();
+            }
             Internal::Ble(events) => self.ble_events(events),
             Internal::RadioStarted(result) => match result {
                 Ok(()) => {
@@ -3514,6 +3518,7 @@ impl Actor {
             }
             Internal::DirectStopped => {
                 self.link_stopping = false;
+                self.emit_web();
                 if lock(&self.ctx.hosted).is_none()
                     && matches!(self.direct_state, DirectState::Hosting { .. })
                 {

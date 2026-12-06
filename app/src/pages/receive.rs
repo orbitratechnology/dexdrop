@@ -154,6 +154,18 @@ pub fn page() -> impl IntoElement {
             ))
             .child(actions())
             .child(link_options())
+            // A computer's browser sends here with no internet (ADR-028).
+            .child(when(super::webshare::available, || {
+                ui::group()
+                    .self_stretch()
+                    .max_w(px(380.0))
+                    .self_center()
+                    .child(super::webshare::row(
+                        "receive-local-browser",
+                        "From a computer, no internet",
+                        || super::webshare::start(Vec::new()),
+                    ))
+            }))
             .child(take_overlay()),
     )
 }

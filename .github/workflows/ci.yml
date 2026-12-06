@@ -156,11 +156,21 @@ jobs:
 
   package-linux:
     name: Package Linux
-    needs: plan
-    if: needs.plan.outputs.linux == 'true'
+    needs: [plan, package-web]
+    if: ${{ !cancelled() && needs.plan.outputs.linux == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      # The browser page inside the app (ADR-028, dexdrop-webbundle), when
+      # this run built it; without it the app cannot share with a browser.
+      - if: needs.package-web.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: dexdrop-web
+          path: ${{ runner.temp }}/web-bundle
+      - if: needs.package-web.result == 'success'
+        shell: bash
+        run: echo "DEXDROP_WEB_BUNDLE=$RUNNER_TEMP/web-bundle" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -294,14 +304,35 @@ jobs:
         with:
           name: dexdrop-web
           path: dist/web/DexDrop
+
+  # The page in a real browser (headless Chrome, Playwright), against the
+  # CLI as the device: over the internet through its relay (ADR-012), and
+  # served by the CLI on this machine's network with no internet (ADR-028).
+  # Apart from package-web, so the app packages that embed its page wait
+  # only for the page itself.
+  web-e2e:
+    name: Web page in a browser
+    needs: [plan, package-web]
+    if: needs.plan.outputs.checks == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: dexdrop-web
+          path: dist/web/DexDrop
+      # The CLI with the page inside (dexdrop-webbundle), which `share`
+      # serves to the browser on this network.
+      - run: cargo build --release -p dexdrop-cli
+        env:
+          DEXDROP_WEB_BUNDLE: ${{ github.workspace }}/dist/web/DexDrop
       # A real browser sends to a device over the internet: the CLI
       # receives (accepting), its invitation goes to app/e2e/web.test.ts in
       # headless Chrome, which writes text and sends it through the CLI's
       # Iroh relay; then the file is checked where the CLI saved it.
-      - if: needs.plan.outputs.checks == 'true'
-        run: cargo build --release -p dexdrop-cli
       - name: A browser sends to and receives from a device (nsh test, headless Chrome)
-        if: needs.plan.outputs.checks == 'true'
         run: |
           out=dist/web-check
           mkdir -p "$out/in"
@@ -353,12 +384,41 @@ jobs:
             && grep -q 'verification number [0-9]' "$out/send.log" \
             || { echo "A connection showed no verification number."; exit 1; }
           echo "Both devices showed a verification number."
-      - if: always() && needs.plan.outputs.checks == 'true'
+      # Offline (ADR-028): the CLI shares a file and receives, accepting;
+      # Chrome opens its address, downloads the file (its own download) and
+      # sends one chosen in its file picker. No relay, no internet.
+      - name: A browser on the network takes and sends files with no internet
+        run: |
+          out=dist/web-check
+          mkdir -p "$out/local-in"
+          cli=./target/release/dexdrop
+          echo "Hello over the local network" > "$out/lan.txt"
+          echo "From a browser on the network" > "$out/upload.txt"
+          $cli --local-only --state "$out/share" share --allow-all --yes --name "CI Desk" \
+            --dir "$out/local-in" "$out/lan.txt" > "$out/share.log" 2>&1 &
+          sharer=$!
+          timeout 60 bash -c "until grep -qE 'http://[0-9.]+:[0-9]+' '$out/share.log'; do sleep 1; done" \
+            || { cat "$out/share.log"; exit 1; }
+          port=$(grep -oE 'http://[0-9.]+:[0-9]+' "$out/share.log" | head -1 | sed 's/.*://')
+          [ -d "$RUNNER_TEMP/pw/node_modules" ] \
+            || npm install --prefix "$RUNNER_TEMP/pw" --no-save --silent playwright-core@1.63.0
+          status=0
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" DEXDROP_CHROME=/usr/bin/google-chrome DEXDROP_SHOTS="$out" \
+            node app/e2e/local-browser.cjs "http://127.0.0.1:$port/" "$out/lan.txt" "$out/upload.txt" \
+            > "$out/e2e-local.log" 2>&1 || status=$?
+          cat "$out/e2e-local.log"
+          kill "$sharer" 2>/dev/null || true
+          cat "$out/share.log"
+          [ "$status" = 0 ] || exit "$status"
+          cmp "$out/upload.txt" "$out/local-in/upload.txt"
+          echo "The CLI saved the browser's file whole."
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: web-check
           path: dist/web-check
           if-no-files-found: ignore
+
 
   # Continuous deployment of the web page (deploy/vercel/README.md): the
   # site package-web built and checked in a real browser, uploaded to
@@ -404,13 +464,23 @@ jobs:
 
   package-android:
     name: Package Android
-    needs: plan
-    if: needs.plan.outputs.android == 'true'
+    needs: [plan, package-web]
+    if: ${{ !cancelled() && needs.plan.outputs.android == 'true' }}
     runs-on: ubuntu-24.04
     env:
       NDK_VERSION: 27.2.12479018
     steps:
       - uses: actions/checkout@v4
+      # The browser page inside the app (ADR-028, dexdrop-webbundle), when
+      # this run built it; without it the app cannot share with a browser.
+      - if: needs.package-web.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: dexdrop-web
+          path: ${{ runner.temp }}/web-bundle
+      - if: needs.package-web.result == 'success'
+        shell: bash
+        run: echo "DEXDROP_WEB_BUNDLE=$RUNNER_TEMP/web-bundle" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
@@ -578,11 +648,21 @@ jobs:
 
   package-windows:
     name: Package Windows
-    needs: plan
-    if: needs.plan.outputs.windows == 'true'
+    needs: [plan, package-web]
+    if: ${{ !cancelled() && needs.plan.outputs.windows == 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # The browser page inside the app (ADR-028, dexdrop-webbundle), when
+      # this run built it; without it the app cannot share with a browser.
+      - if: needs.package-web.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: dexdrop-web
+          path: ${{ runner.temp }}/web-bundle
+      - if: needs.package-web.result == 'success'
+        shell: bash
+        run: echo "DEXDROP_WEB_BUNDLE=$RUNNER_TEMP/web-bundle" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -677,14 +757,24 @@ jobs:
   # membership is needed for either (PRD 1.1, 8.2).
   package-apple:
     name: Package macOS and iOS simulator
-    needs: plan
-    if: needs.plan.outputs.apple == 'true'
+    needs: [plan, package-web]
+    if: ${{ !cancelled() && needs.plan.outputs.apple == 'true' }}
     runs-on: macos-15
     permissions:
       # The simulator build goes to the native-sim-build release.
       contents: write
     steps:
       - uses: actions/checkout@v4
+      # The browser page inside the app (ADR-028, dexdrop-webbundle), when
+      # this run built it; without it the app cannot share with a browser.
+      - if: needs.package-web.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: dexdrop-web
+          path: ${{ runner.temp }}/web-bundle
+      - if: needs.package-web.result == 'success'
+        shell: bash
+        run: echo "DEXDROP_WEB_BUNDLE=$RUNNER_TEMP/web-bundle" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios-sim,aarch64-apple-ios

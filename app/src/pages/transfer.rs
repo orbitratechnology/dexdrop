@@ -1168,7 +1168,10 @@ fn request_sheet(r: IncomingRequest) -> impl IntoElement {
         },
     );
     let enough = r.enough_space();
-    let trusted = r.trusted;
+    // A browser on the local network (ADR-028): no device key, so no number
+    // to compare and nothing to trust.
+    let browser = r.route == dexdrop_core::api::Route::LocalBrowser;
+    let trusted = r.trusted || browser;
     view()
         .w_full()
         .max_w(px(520.0))
@@ -1237,23 +1240,26 @@ fn request_sheet(r: IncomingRequest) -> impl IntoElement {
                     || ui::pill("Not enough space", || Tone::Danger),
                 )),
         )
-        .child(
-            view()
-                .items_center()
-                .gap(px(2.0))
-                .py(px(space::M))
-                .rounded(px(ui::radius::lg()))
-                .bg(move || theme().muted)
-                .child(muted("Same number on both screens?"))
-                .child(
-                    text(r.sas.clone())
-                        .text_size(px(ui::size::HEADLINE))
-                        .font_weight(FontWeight::BOLD)
-                        .letter_spacing(px(3.0))
-                        .text_color(move || theme().foreground)
-                        .label(format!("Verification number {}", r.sas)),
-                ),
-        )
+        .child(when(move || !browser, {
+            let sas = r.sas.clone();
+            move || {
+                view()
+                    .items_center()
+                    .gap(px(2.0))
+                    .py(px(space::M))
+                    .rounded(px(ui::radius::lg()))
+                    .bg(move || theme().muted)
+                    .child(muted("Same number on both screens?"))
+                    .child(
+                        text(sas.clone())
+                            .text_size(px(ui::size::HEADLINE))
+                            .font_weight(FontWeight::BOLD)
+                            .letter_spacing(px(3.0))
+                            .text_color(move || theme().foreground)
+                            .label(format!("Verification number {sas}")),
+                    )
+            }
+        }))
         .child(when(
             move || !trusted,
             move || {
