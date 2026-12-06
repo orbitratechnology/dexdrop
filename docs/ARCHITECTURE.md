@@ -845,8 +845,13 @@ build's page sends to them, and they send to it).
   natively with a link of their own (`web::use_link`). No tabs and no
   engine: a device's invitation, files (NSH's picker hands whole files, up
   to 512 MiB each, shared with the client rather than copied) or written
-  text, the verification number, progress. The browser's name for the
-  device comes from its user agent ("Firefox on Windows").
+  text, the verification number, progress. It is laid out as the apps'
+  Home (the radar, Send and Receive at the bottom) and asks in bottom
+  sheets (`ui::panel_sheet`): Send for what to send, then the invitation
+  when there is no device yet; Receive for the invitation alone. Paste
+  accepts at once, typing on Return, since a partly typed invitation can
+  read as a whole one. The browser's name for the device comes from its
+  user agent ("Firefox on Windows").
 - **An invitation a browser can use carries a relay.** One made before the
   device reached its home relay has none; the engine waits for the relay
   (up to a minute) and makes a new one, which the Receive page and the

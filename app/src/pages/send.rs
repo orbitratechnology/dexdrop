@@ -1038,7 +1038,7 @@ pub fn text_page() -> impl IntoElement {
                     .self_stretch(),
             )
             .child(
-                ui::icon_btn(Icon::Copy, "Paste", Variant::Secondary)
+                ui::icon_btn(Icon::Paste, "Paste", Variant::Secondary)
                     .test_id("paste-text")
                     .on_press(move || {
                         let pasted = clipboard_string();
@@ -2087,7 +2087,7 @@ fn code_form() -> impl IntoElement {
                         .right(px(space::S))
                         .justify_center()
                         .child(
-                            ui::round_btn(Icon::Copy, "Paste", Variant::Secondary, 40.0)
+                            ui::round_btn(Icon::Paste, "Paste", Variant::Secondary, 40.0)
                                 .test_id("code-paste")
                                 .on_press(paste),
                         ),

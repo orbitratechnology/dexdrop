@@ -38,13 +38,13 @@ test("a browser sends text to a device over the internet", async () => {
     clipboard: invitation,
   });
   await app.waitFor("id:web-title");
-  await app.press("id:web-paste");
-  await app.waitFor(`text:To ${device}`);
+  await app.press("id:web-send");
   await app.press("id:web-text");
   await app.type("id:web-text-entry", "Hello from a browser");
   await app.press("id:web-add-text");
-  await app.waitFor("text:Hello from a browser.txt");
-  await app.press("id:web-send");
+  // No device yet: the invitation's sheet comes up next, and Paste sends.
+  await app.waitFor("id:web-paste");
+  await app.press("id:web-paste");
   // The device's answer. The number both screens show (`id:web-sas`) is
   // up only while the device asks: the CLI accepts at once, so it can be
   // gone before a wait sees it (run 145), and CI reads the CLI's log for
@@ -62,10 +62,10 @@ test("a browser receives a file from a device over the internet", async () => {
     clipboard: fromDevice,
   });
   await app.waitFor("id:web-title");
-  await app.press("id:web-paste");
-  // The sending CLI goes by this machine's name.
-  await app.waitFor("text:/^From /");
   await app.press("id:web-receive");
+  // The invitation is to send to a browser: Paste receives at once.
+  await app.waitFor("id:web-paste");
+  await app.press("id:web-paste");
   await app.waitFor("id:web-received", { timeout: 120_000 });
   expect(app.count("text:/^Received 1 file from /")).toBe(1);
   expect(app.count("text:from-the-cli.txt")).toBe(1);

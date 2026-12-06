@@ -403,26 +403,33 @@ impl PartialEq for Running {
 
 /// The column's widest, as the apps' pages on a phone: centered, the rest
 /// of a wide window left to the page's background.
-const COLUMN: f32 = 560.0;
+const COLUMN: f32 = 520.0;
 
-/// The column's widest with the device and the files side by side.
-const WIDE_COLUMN: f32 = 960.0;
-
-/// Whether the window is wide enough for the device and the files side
-/// by side (a computer's, a tablet's across).
-fn side_by_side() -> bool {
-    window().width >= px(WIDE_COLUMN)
+/// Which sheet is up over the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sheet {
+    Closed,
+    /// What to send: files or text.
+    Add,
+    /// The other device's invitation. `then_send`: Send was pressed with
+    /// files chosen, so a usable invitation sends them at once.
+    Invite {
+        then_send: bool,
+    },
 }
 
-/// The page: as the apps' Home, centered and focused. The app's icon and
-/// name, which browser this is, the device the invitation names (or a
-/// field for the invitation), the files, and Send or Receive floating where
-/// a thumb rests; then, while it runs, one card with its progress.
+/// The page: the apps' Home in a browser. The icon and name, which
+/// browser this is, the radar with this browser in its middle and the
+/// device on a ring once its invitation is pasted, the files, and Send and
+/// Receive floating where a thumb rests. What to send and the invitation
+/// come up in sheets, as the apps' *Enter a code* does; a transfer shows
+/// its steps on the page itself, as the apps' transfer page.
 pub fn page() -> impl IntoElement {
     let entry = signal(String::new());
     let files = signal(Vec::<Held>::new());
     let phase = signal(Phase::Ready);
     let running = signal(Running::default());
+    let sheet = signal(Sheet::Closed);
     let pasted = computed(move || entry.with(|e| read_invitation(e, now())));
     let total = move || files.with(|f| f.iter().map(|h| h.0.bytes().len() as u64).sum::<u64>());
 
@@ -523,6 +530,40 @@ pub fn page() -> impl IntoElement {
             }
         }
     });
+    // An invitation that reads, in its sheet: the sheet goes down. A
+    // device's invitation to take its files receives at once (taking it in
+    // was the tap), and so does one taken after Send with files chosen.
+    let accept = move || {
+        let Pasted::Ready(inv) = pasted.get_untracked() else {
+            return;
+        };
+        let Sheet::Invite { then_send } = sheet.get_untracked() else {
+            return;
+        };
+        sheet.set(Sheet::Closed);
+        if inv.for_browser || (then_send && files.with_untracked(|f| !f.is_empty())) {
+            start();
+        }
+    };
+    // It is taken at once when it arrived whole (Paste, or pasted into the
+    // field), not while it is typed: a part of one can read as a shorter
+    // invitation. Typed, Return takes it.
+    let whole = signal(false);
+    effect(move || {
+        if matches!(pasted.get(), Pasted::Ready(_)) && whole.get_untracked() {
+            accept();
+        }
+    });
+    // Send: what to send first, then the device, then it goes.
+    let send = move || {
+        if files.with_untracked(|f| f.is_empty()) {
+            sheet.set(Sheet::Add);
+        } else if !matches!(pasted.get_untracked(), Pasted::Ready(_)) {
+            sheet.set(Sheet::Invite { then_send: true });
+        } else {
+            start();
+        }
+    };
     let cancel = move || {
         if let Some(task) = running.with_untracked(|r| r.0.as_ref().and_then(|c| c.take())) {
             task.cancel();
@@ -532,15 +573,13 @@ pub fn page() -> impl IntoElement {
     };
 
     // Which step the page is on: progress ticks do not change it, so a
-    // step's card is built (and rises in) once.
+    // step's view is built (and rises in) once.
     let step = computed(move || phase.with(step_of));
-    let choosing = computed(move || step.get() == Phase::Ready);
-    // The device's invitation sends to this browser: nothing to choose.
-    let receiving = computed(move || matches!(pasted.get(), Pasted::Ready(inv) if inv.for_browser));
     // The insets as they are now: read in bindings, so rotating a phone or
     // its browser's bars moving keep the page clear of them (docs/safe
     // area); the paddings themselves are NSH's native safe-area styles.
     let insets = nsh_core::element::safe_area;
+    let me = this_browser_name();
 
     view()
         .flex_1()
@@ -549,52 +588,42 @@ pub fn page() -> impl IntoElement {
                 view()
                     .w_full()
                     .max_w(move || -> Length {
-                        let column = if choosing.get() && side_by_side() && !receiving.get() {
-                            WIDE_COLUMN
-                        } else {
-                            COLUMN
-                        };
                         let insets = insets();
-                        px(column + insets.left.0 + insets.right.0).into()
+                        px(COLUMN + insets.left.0 + insets.right.0).into()
                     })
+                    // At least the window's height, so the footer rests at
+                    // its foot, above the actions.
+                    .min_h(move || -> Length { px(window().height.0).into() })
                     .self_center()
                     // The page's main content (`<main>` on the web).
                     .web_element(nsh_core::WebElement::Main)
                     .pl_safe_area_plus(px(space::L))
                     .pr_safe_area_plus(px(space::L))
-                    .pt_safe_area_plus(px(space::XL))
+                    .pt_safe_area_plus(px(space::L))
                     .gap(px(space::XL))
-                    .child(brand())
-                    .child(this_browser())
-                    .child(heading(pasted, phase))
+                    .child(header(me))
                     .child(dynamic(move || match step.get() {
-                        Phase::Ready => {
-                            choose(entry, pasted, files, total, receiving).into_element()
-                        }
+                        Phase::Ready => home(me, pasted, entry, files, total, sheet).into_element(),
                         now => {
                             let all = files.with_untracked(|f| {
                                 f.iter().map(|h| h.0.bytes().len() as u64).sum::<u64>()
                             });
-                            progress(now, all, phase, cancel).into_element()
+                            progress(me, now, all, phase).into_element()
                         }
                     }))
+                    .child(view().flex_1())
                     .child(footer())
-                    // Room for the action floating over the bottom.
+                    // Room for the actions floating over the bottom.
                     .child(view().h(move || -> Length {
-                        let bottom = insets().bottom.0;
-                        px(if choosing.get() {
-                            ui::HERO + 2.0 * space::L + bottom
-                        } else {
-                            space::XXL + bottom
-                        })
-                        .into()
+                        px(actions_height() + space::L + insets().bottom.0).into()
                     })),
             ),
         )
-        .child(when(
-            move || choosing.get(),
-            move || action(pasted, files, receiving, start),
-        ))
+        .child(dynamic(move || {
+            actions(step.get(), pasted, files, phase, send, cancel, sheet).into_element()
+        }))
+        .child(add_sheet(sheet, files, pasted))
+        .child(invite_sheet(sheet, entry, pasted, whole, accept))
 }
 
 /// `phase` without its progress counts: the step the page is on.
@@ -628,6 +657,23 @@ pub const SITE: &str = "https://dexdrop.vercel.app/";
 /// Where DexDrop's source and its apps are.
 pub const SOURCE: &str = "https://github.com/orbitratechnology/dexdrop";
 
+/// This browser's name, as a device will see it ("Chrome on Android"),
+/// held for the page's parts that show it.
+fn this_browser_name() -> ReadSignal<String> {
+    signal(browser_name(&user_agent())).read_only()
+}
+
+/// The page's head, as the apps' Home on a phone: the icon and name
+/// (the page's one `<h1>`), and under it which browser this is, on Home's
+/// status capsule.
+fn header(me: ReadSignal<String>) -> impl IntoElement {
+    view()
+        .items_center()
+        .gap(px(space::M))
+        .child(brand())
+        .child(this_browser(me))
+}
+
 /// The app's icon and name, centered, as the apps' Home heads its page:
 /// the page's one first-level heading (`<h1>` on the web).
 fn brand() -> impl IntoElement {
@@ -653,75 +699,241 @@ fn brand() -> impl IntoElement {
         )
 }
 
-/// "This browser: Firefox on Windows", the name the device sees, on the
-/// capsule Home's "Visible as …" sits on.
-fn this_browser() -> impl IntoElement {
-    let name = browser_name(&user_agent());
+/// "Chrome on Android", the name the device sees, on the capsule Home's
+/// "Visible as …" sits on, as wide as its words.
+fn this_browser(me: ReadSignal<String>) -> impl IntoElement {
     view()
         .test_id("web-browser")
+        .label(format!("This browser: {}", me.get_untracked()))
         .self_center()
-        .w_full()
         .max_w(px(360.0))
-        .min_h(px(ui::hit()))
+        .min_h(px(32.0))
         .flex_row()
         .items_center()
         .gap(px(space::S))
-        .px(px(space::L))
+        .px(px(space::M))
         .rounded(px(ui::radius::FULL))
         .bg(ui::surface)
         .child(ui::dot(|| Tone::Success))
         .child(
-            text(format!("This browser: {name}"))
-                .flex_1()
+            text(move || ui::fit(&me.get()))
+                .flex_shrink(1.0)
                 .number_of_lines(1)
+                .accessible(false)
                 .text_size(px(ui::size::SMALL))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().muted_foreground),
         )
 }
 
-/// What the page does, centered as Home's "Nearby": send to a device, or
-/// receive from one once its invitation says so.
-fn heading(pasted: Memo<Pasted>, phase: Signal<Phase>) -> impl IntoElement {
-    // Receiving: the invitation says so, and the page says so until it is
-    // back to the start (the spent invitation is gone by then).
-    let receiving = computed(move || match phase.get() {
-        Phase::Receiving { .. } | Phase::Received { .. } => true,
-        _ => matches!(pasted.get(), Pasted::Ready(inv) if inv.for_browser),
+/// This browser, in the middle of the radar, as Home's device: its avatar
+/// (its initial, the web's globe on its badge) on a ring of the card's
+/// color.
+fn me_mark(me: ReadSignal<String>) -> impl IntoElement {
+    view()
+        .test_id("web-me")
+        .p(px(4.0))
+        .rounded(px(ui::radius::FULL))
+        .bg(ui::surface)
+        .shadow_md()
+        .accessible(false)
+        .child(ui::avatar(
+            move || me.get(),
+            || "web".to_owned(),
+            || None,
+            56.0,
+        ))
+}
+
+/// The radar of the page: this browser in its middle, the device on its
+/// middle ring once there is one (`device`), the sweep turning while
+/// `looking`.
+fn radar(
+    me: ReadSignal<String>,
+    device: impl Fn() -> Option<String> + 'static,
+    looking: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let side = ui::radar_side();
+    let name = computed(device);
+    ui::radar_field(
+        side,
+        looking,
+        me_mark(me),
+        ui::orbiting(
+            side,
+            ui::ORBITER,
+            move || {
+                name.get().map(|_| ui::Orbit {
+                    ring: 1,
+                    angle: ui::spread(1, 0, 1),
+                })
+            },
+            dynamic(move || match name.get() {
+                Some(name) => view()
+                    .test_id("web-device-mark")
+                    .accessible(false)
+                    .child(ui::face(&name, None, ui::ORBITER))
+                    .into_element(),
+                None => view().into_element(),
+            }),
+        ),
+    )
+}
+
+/// Home, before anything is sent: the radar, what the page does (or the
+/// device the invitation names), and the files chosen.
+fn home(
+    me: ReadSignal<String>,
+    pasted: Memo<Pasted>,
+    entry: Signal<String>,
+    files: Signal<Vec<Held>>,
+    total: impl Fn() -> u64 + Copy + 'static,
+    sheet: Signal<Sheet>,
+) -> impl IntoElement {
+    // The device to send to: only an invitation that reads names one.
+    let device = move || match pasted.get() {
+        Pasted::Ready(inv) if !inv.for_browser => Some(inv.name.clone()),
+        _ => None,
+    };
+    let none = move || device().is_none();
+    view()
+        .gap(px(space::XL))
+        .child(radar(me, device, none))
+        .child(heading(pasted, entry, sheet))
+        .child(when(
+            move || files.with(|f| !f.is_empty()),
+            move || chosen_files(files, total, sheet),
+        ))
+}
+
+/// What the page does, centered under the radar as Home's words are: the
+/// device it sends to (and that only it can read what goes, and a way to
+/// change it), else what to do.
+fn heading(pasted: Memo<Pasted>, entry: Signal<String>, sheet: Signal<Sheet>) -> impl IntoElement {
+    let named = computed(move || match pasted.get() {
+        Pasted::Ready(inv) if !inv.for_browser => Some(inv.name.clone()),
+        _ => None,
     });
     view()
         .items_center()
         .gap(px(space::XS))
         .child(
             ui::title(move || -> SharedString {
-                if receiving.get() {
-                    "Receive from a device".into()
-                } else {
-                    "Send to a device".into()
+                match named.get() {
+                    Some(name) => format!("To {name}").into(),
+                    None => "Send and receive".into(),
                 }
             })
             .test_id("web-title")
             .role(nsh_core::element::AccessibilityRole::Header)
             .accessibility_level(2u32)
+            .number_of_lines(2)
             .text_center(),
         )
+        .child(dynamic(move || match named.get() {
+            Some(_) => view()
+                .items_center()
+                .gap(px(space::M))
+                .child(
+                    view()
+                        .test_id("web-summary")
+                        .web_element(nsh_core::WebElement::P)
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .child(ui::icon(Icon::Lock, 14.0, || ui::tone_color(Tone::Success)))
+                        .child(
+                            text("Encrypted end to end")
+                                .text_size(px(ui::size::SMALL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(|| ui::tone_color(Tone::Success)),
+                        ),
+                )
+                .child(
+                    ui::small_btn("Change", Variant::Secondary)
+                        .test_id("web-change")
+                        .accessibility_label("Change the device")
+                        .on_press(move || {
+                            entry.set(String::new());
+                            sheet.set(Sheet::Invite { then_send: false });
+                        }),
+                )
+                .into_element(),
+            None => muted("With DexDrop on any phone or computer.")
+                .test_id("web-summary")
+                .web_element(nsh_core::WebElement::P)
+                .text_center()
+                .w_full()
+                .max_w(px(320.0))
+                .into_element(),
+        }))
+}
+
+/// The files chosen, as the apps list a selection: each on a row with its
+/// size and Remove, and Add more at the end.
+fn chosen_files(
+    files: Signal<Vec<Held>>,
+    total: impl Fn() -> u64 + Copy + 'static,
+    sheet: Signal<Sheet>,
+) -> impl IntoElement {
+    view()
+        .gap(px(space::M))
         .child(
-            muted(move || -> SharedString {
-                if receiving.get() {
-                    "From a phone or computer with DexDrop, over the internet. Encrypted end to \
-                     end: only this browser can read what it sends."
-                        .into()
-                } else {
-                    "To a phone or computer with DexDrop, over the internet. Encrypted end to \
-                     end: only that device can read what you send."
-                        .into()
-                }
-            })
-            .test_id("web-summary")
-            .web_element(nsh_core::WebElement::P)
-            .text_center()
-            .w_full()
-            .max_w(px(420.0)),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::S))
+                .child(ui::section("Files").flex_1())
+                .child(muted(move || match files.with(|f| f.len()) {
+                    1 => format::bytes(total()),
+                    n => format!("{n} files · {}", format::bytes(total())),
+                })),
+        )
+        .child(
+            ui::group()
+                .test_id("web-files")
+                .child(dynamic(move || {
+                    let held = files.get();
+                    view().children(held.into_iter().enumerate().map(|(i, h)| {
+                        let name = h.0.name.clone();
+                        let len = h.0.bytes().len() as u64;
+                        view()
+                            .child(when(move || i > 0, || ui::separator(64.0)))
+                            .child(ui::row(
+                                ui::file_badge(&name, 36.0),
+                                name.clone(),
+                                move || format::bytes(len),
+                                ui::round_btn(
+                                    Icon::X,
+                                    format!("Remove {name}"),
+                                    Variant::Secondary,
+                                    28.0,
+                                )
+                                .test_id(&format!("web-remove-{i}"))
+                                .on_press(move || {
+                                    files.update(|f| {
+                                        if i < f.len() {
+                                            f.remove(i);
+                                        }
+                                    })
+                                }),
+                            ))
+                    }))
+                }))
+                .child(ui::separator(64.0))
+                .child(
+                    ui::nav_row(
+                        view()
+                            .size(px(36.0))
+                            .items_center()
+                            .justify_center()
+                            .child(ui::icon(Icon::Plus, 20.0, move || theme().primary)),
+                        "Add more",
+                        "",
+                        move || sheet.set(Sheet::Add),
+                    )
+                    .test_id("web-add-more"),
+                ),
         )
 }
 
@@ -740,291 +952,487 @@ fn footer() -> impl IntoElement {
         .child(ui::text_link("DexDrop on GitHub", SOURCE).test_id("source"))
 }
 
-/// The device and the files.
-fn choose(
-    entry: Signal<String>,
+/// The height of the actions at the bottom: one row of hero buttons, or
+/// two above each other with large text.
+fn actions_height() -> f32 {
+    if ui::large_text() {
+        2.0 * ui::HERO + space::M
+    } else {
+        ui::HERO
+    }
+}
+
+/// What the step offers, floating at the bottom where a thumb rests, as
+/// Home's Send and Receive do: Send and Receive before anything is chosen,
+/// then Send alone; Cancel while it runs; Done (and Save) at its end.
+fn actions(
+    step: Phase,
     pasted: Memo<Pasted>,
     files: Signal<Vec<Held>>,
-    total: impl Fn() -> u64 + Copy + 'static,
-    receiving: Memo<bool>,
+    phase: Signal<Phase>,
+    send: impl Fn() + Copy + 'static,
+    cancel: impl Fn() + Copy + 'static,
+    sheet: Signal<Sheet>,
 ) -> impl IntoElement {
-    let rise = motion().entering(MotionPreset::FadeInUp);
-    // Side by side in a wide window, so Send floats under both.
-    let beside = move || side_by_side() && !receiving.get();
-    view()
-        .bind_motion(&rise)
-        .gap(px(space::L))
-        .style_when(beside, |s| s.flex_row().items_start())
-        .child(device_card(entry, pasted).style_when(beside, |s| s.flex_1().min_w(px(0.0))))
-        .child(when(
-            move || !receiving.get(),
-            move || files_card(files, total).style_when(beside, |s| s.flex_1().min_w(px(0.0))),
-        ))
-}
-
-/// The device: the one the invitation names (else the radar and what to
-/// do), and under it the field the invitation goes in, with Paste.
-fn device_card(entry: Signal<String>, pasted: Memo<Pasted>) -> View {
-    // Only whether there is a device decides the picture: what is typed
-    // stays in the field.
-    let named = computed(move || matches!(pasted.get(), Pasted::Ready(_)));
-    ui::tile()
-        .shadow_none()
-        .items_center()
-        .gap(px(space::L))
-        .py(px(space::XL))
-        .child(dynamic(move || {
-            if named.get() {
-                chosen_device(pasted).into_element()
-            } else {
-                no_device(pasted).into_element()
-            }
-        }))
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .items_center()
-                .gap(px(space::S))
-                .style_when(ui::large_text, |s| s.flex_col().items_stretch())
-                .child(
-                    ui::field("Invitation", ui::FieldSize::Regular)
-                        .test_id("web-invitation")
-                        .value(move || entry.get())
-                        .on_change(move |v: &str| entry.set(v.to_owned()))
-                        .placeholder("DEXDROP1:… or a link")
-                        // An invitation, not words.
-                        .auto_correct(false)
-                        .auto_capitalize(AutoCapitalize::None)
-                        .flex_1(),
-                )
-                .child(
-                    ui::icon_btn(Icon::Copy, "Paste", Variant::Primary)
-                        .test_id("web-paste")
-                        .on_press(move || paste(entry)),
-                ),
-        )
-}
-
-/// No device yet: the radar, and what to do, or why the pasted text will
-/// not do.
-fn no_device(pasted: Memo<Pasted>) -> impl IntoElement {
-    let unusable = move || matches!(pasted.get(), Pasted::Unusable(_));
-    view()
-        .w_full()
-        .items_center()
-        .gap(px(space::L))
-        .child(ui::radar(
-            120.0,
-            ui::icon(Icon::Link, 40.0, move || theme().foreground),
-        ))
-        .child(
-            when(unusable, move || {
-                view()
-                    .w_full()
-                    .flex_row()
-                    .justify_center()
-                    .gap(px(space::S))
-                    .child(ui::icon(Icon::Alert, 18.0, move || theme().destructive))
-                    .child(
-                        text(move || match pasted.get() {
-                            Pasted::Unusable(why) => why,
-                            _ => String::new(),
-                        })
-                        .test_id("web-invitation-error")
-                        .max_w(px(380.0))
-                        .text_size(px(ui::size::SMALL))
-                        .text_color(move || theme().destructive),
-                    )
-            })
-            .otherwise(|| {
-                muted(
-                    "Copy an invitation on the device and paste it here: in Receive to send it \
-                     files, or in Send, Show an invitation, to get files from it.",
-                )
-                .text_center()
-                .w_full()
-                .max_w(px(380.0))
-            }),
-        )
-}
-
-/// The clipboard's text into the field.
-fn paste(entry: Signal<String>) {
-    let pasted = clipboard_string();
-    spawn(async move {
-        let text = pasted.await;
-        if text.trim().is_empty() {
-            toast(NoticeKind::Info, "The clipboard has no text.");
-        } else {
-            entry.set(text.trim().to_owned());
+    let again = move || phase.set(Phase::Ready);
+    let buttons: Vec<AnyElement> = match step {
+        Phase::Ready => {
+            let fresh = computed(move || {
+                files.with(|f| f.is_empty()) && !matches!(pasted.get(), Pasted::Ready(_))
+            });
+            vec![
+                dynamic(move || {
+                    let send_btn = ui::hero_btn(Icon::Send, "Send", true)
+                        .test_id("web-send")
+                        .on_press(send);
+                    if fresh.get() {
+                        view()
+                            .flex_1()
+                            .flex_row()
+                            .gap(px(space::M))
+                            .style_when(ui::large_text, |s| s.flex_col())
+                            .child(view().flex_1().child(send_btn))
+                            .child(
+                                view().flex_1().child(
+                                    ui::hero_btn(Icon::Receive, "Receive", false)
+                                        .test_id("web-receive")
+                                        .on_press(move || {
+                                            sheet.set(Sheet::Invite { then_send: false })
+                                        }),
+                                ),
+                            )
+                            .into_element()
+                    } else {
+                        view().flex_1().child(send_btn).into_element()
+                    }
+                })
+                .into_element(),
+            ]
         }
-    });
-}
-
-/// The device the invitation names, as the apps show a device: its
-/// initial on its color, its name, and that only it can read what goes.
-fn chosen_device(pasted: Memo<Pasted>) -> impl IntoElement {
-    let Pasted::Ready(inv) = pasted.get_untracked() else {
-        return view();
+        Phase::Connecting { .. }
+        | Phase::Waiting { .. }
+        | Phase::Sending { .. }
+        | Phase::Receiving { .. } => vec![
+            ui::hero_btn(Icon::X, "Cancel", false)
+                .test_id("web-cancel")
+                .on_press(cancel)
+                .into_element(),
+        ],
+        Phase::Done { .. } => vec![
+            ui::hero_btn(Icon::Check, "Done", false)
+                .test_id("web-again")
+                .on_press(again)
+                .into_element(),
+        ],
+        Phase::Failed { .. } => vec![
+            ui::hero_btn(Icon::Refresh, "Try again", false)
+                .test_id("web-again")
+                .on_press(again)
+                .into_element(),
+        ],
+        Phase::Received { files: got, .. } => {
+            let n = got.0.len();
+            vec![
+                ui::hero_btn(Icon::Check, "Done", false)
+                    .test_id("web-again")
+                    .on_press(again)
+                    .into_element(),
+                ui::hero_btn(Icon::Receive, if n > 1 { "Save all" } else { "Save" }, true)
+                    .test_id("web-save-all")
+                    .on_press(move || {
+                        let link = link();
+                        for f in got.0.iter() {
+                            link.save(f);
+                        }
+                    })
+                    .into_element(),
+            ]
+        }
     };
-    let pop = motion().entering(MotionPreset::ZoomIn);
-    view()
-        .w_full()
-        .items_center()
-        .gap(px(space::M))
-        .child(
-            view()
-                .bind_motion(&pop)
-                .child(ui::face(&inv.name, None, 72.0))
-                .child(
-                    view()
-                        .absolute()
-                        .right(px(-2.0))
-                        .bottom(px(-2.0))
-                        .child(ui::badge_disc(
-                            26.0,
-                            ui::icon(Icon::Check, 16.0, || ui::tone_color(Tone::Success)),
-                        )),
-                ),
-        )
-        .child(
-            ui::title(if inv.for_browser {
-                format!("From {}", inv.name)
-            } else {
-                format!("To {}", inv.name)
-            })
-            .test_id("web-device")
-            .text_center()
-            .number_of_lines(2),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::XS))
-                .child(ui::icon(Icon::Lock, 14.0, || ui::tone_color(Tone::Success)))
-                .child(
-                    text("Encrypted end to end")
-                        .text_size(px(ui::size::CAPTION))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(|| ui::tone_color(Tone::Success)),
-                ),
-        )
-}
-
-/// The files to send: each on a row, Choose files and Write text under
-/// them.
-fn files_card(files: Signal<Vec<Held>>, total: impl Fn() -> u64 + Copy + 'static) -> View {
-    let writing = signal(false);
-    let none = move || files.with(|f| f.is_empty());
-    view()
-        .rounded(px(ui::radius::xl()))
-        .bg(ui::surface)
-        .overflow_hidden()
-        .py(px(space::L))
-        .gap(px(space::M))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::S))
-                .px(px(space::L))
-                .child(ui::section("Files").flex_1())
-                .child(muted(move || match files.with(|f| f.len()) {
-                    0 => "Up to 512 MB per file.".to_owned(),
-                    1 => format::bytes(total()),
-                    n => format!("{n} files, {}", format::bytes(total())),
-                })),
-        )
-        // The picture only while there is nothing else: not with the
-        // text field open.
-        .child(when(
-            move || none() && !writing.get(),
-            || view().items_center().child(ui::art(ui::Art::Drop, 136.0)),
-        ))
-        .child(dynamic(move || {
-            let held = files.get();
-            view().children(held.into_iter().enumerate().map(|(i, h)| {
-                let name = h.0.name.clone();
-                let len = h.0.bytes().len() as u64;
-                ui::row(
-                    ui::file_badge(&name, 36.0),
-                    name.clone(),
-                    move || format::bytes(len),
-                    ui::round_btn(Icon::X, format!("Remove {name}"), Variant::Secondary, 28.0)
-                        .test_id(&format!("web-remove-{i}"))
-                        .on_press(move || {
-                            files.update(|f| {
-                                if i < f.len() {
-                                    f.remove(i);
-                                }
-                            })
-                        }),
-                )
-            }))
-        }))
-        .child(when(
-            move || writing.get(),
-            move || view().px(px(space::L)).child(write_text(files, writing)),
-        ))
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .justify_center()
-                .gap(px(space::S))
-                .px(px(space::L))
-                .child(
-                    ui::icon_btn(Icon::Plus, "Add files", Variant::Secondary)
-                        .test_id("web-choose")
-                        .on_press(move || choose_files(files)),
-                )
-                .child(
-                    ui::icon_btn(Icon::Pencil, "Write text", Variant::Secondary)
-                        .test_id("web-text")
-                        .on_press(move || writing.update(|w| *w = !*w)),
-                ),
-        )
-}
-
-/// Send, or Receive, floating at the bottom where a thumb rests, as
-/// Home's two actions do: the main action's gradient, as wide as a phone.
-fn action(
-    pasted: Memo<Pasted>,
-    files: Signal<Vec<Held>>,
-    receiving: Memo<bool>,
-    start: impl Fn() + Copy + 'static,
-) -> impl IntoElement {
-    let ready = move || matches!(pasted.get(), Pasted::Ready(_)) && files.with(|f| !f.is_empty());
     view()
         .absolute()
         .left_0()
         .right_0()
         .bottom_0()
         .px(px(space::L))
+        .pt(px(space::M))
         .pb_safe_area_plus(px(space::L))
+        // On the page's own color: what scrolls under the bar goes out of
+        // sight there rather than showing between the buttons.
+        .bg(move || theme().background)
         // Above the software keyboard while it shows, as a bar at the
         // bottom outside a scroll view (docs/keyboard).
         .mb_keyboard()
         .items_center()
-        .child(dynamic(move || {
-            let button = if receiving.get() {
-                ui::hero_btn(Icon::Receive, "Receive", true).test_id("web-receive")
-            } else {
-                ui::hero_btn(Icon::Send, "Send", true)
-                    .test_id("web-send")
-                    .disabled(move || !ready())
-            };
-            // On the page's own color, so a dimmed Send never shows what
-            // scrolls under it.
+        .child(
             view()
                 .w_full()
-                .max_w(px(520.0))
-                .rounded(px(ui::radius::FULL))
-                .bg(move || theme().background)
-                .child(button.w_full().on_press(start))
+                .max_w(px(COLUMN - 2.0 * space::L))
+                .flex_row()
+                .gap(px(space::M))
+                .style_when(ui::large_text, |s| s.flex_col())
+                .children(
+                    buttons
+                        .into_iter()
+                        .map(|b| view().flex_1().min_w(px(0.0)).child(b)),
+                ),
+        )
+}
+
+/// *What to send*: Files (the browser's picker) and Text, two tiles, as
+/// the apps' sheets offer their ways. What is added goes on the page, and
+/// with no device yet the invitation's sheet comes up next.
+fn add_sheet(
+    sheet: Signal<Sheet>,
+    files: Signal<Vec<Held>>,
+    pasted: Memo<Pasted>,
+) -> impl IntoElement {
+    // Added: on to the device, unless there is one.
+    let next = move || {
+        sheet.set(if matches!(pasted.get_untracked(), Pasted::Ready(_)) {
+            Sheet::Closed
+        } else {
+            Sheet::Invite { then_send: true }
+        })
+    };
+    ui::panel_sheet(
+        "What to send",
+        "web-add-close",
+        move || sheet.get() == Sheet::Add,
+        move || sheet.set(Sheet::Closed),
+        add_form(sheet, files, next),
+    )
+}
+
+fn add_form(
+    sheet: Signal<Sheet>,
+    files: Signal<Vec<Held>>,
+    next: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    let writing = signal(false);
+    dynamic(move || {
+        if writing.get() {
+            return write_text(files, next).into_element();
+        }
+        view()
+            .gap(px(space::M))
+            .child(ui::tile_row(vec![
+                ui::action_tile(Icon::File, "Files", Variant::Plain)
+                    .bg(move || theme().muted)
+                    .test_id("web-choose")
+                    .on_press(move || {
+                        // The sheet goes down first; the picker's answer
+                        // arrives outside it.
+                        sheet.set(Sheet::Closed);
+                        Owner::detached().run(|| {
+                            choose_files(files, move |added| {
+                                if added > 0 {
+                                    next();
+                                }
+                            })
+                        });
+                    })
+                    .into_element(),
+                ui::action_tile(Icon::Pencil, "Text", Variant::Plain)
+                    .bg(move || theme().muted)
+                    .test_id("web-text")
+                    .on_press(move || writing.set(true))
+                    .into_element(),
+            ]))
+            .child(
+                muted("Up to 512 MB per file")
+                    .text_size(px(ui::size::CAPTION))
+                    .self_center(),
+            )
+            .into_element()
+    })
+}
+
+/// *Invitation*: the field the other device's invitation goes in, Paste
+/// inside its end, as the apps' *Enter a code*; why it will not do, under
+/// it. One that reads takes the sheet down (`page`'s effect).
+fn invite_sheet(
+    sheet: Signal<Sheet>,
+    entry: Signal<String>,
+    pasted: Memo<Pasted>,
+    whole: Signal<bool>,
+    accept: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    ui::panel_sheet(
+        "Invitation",
+        "web-invite-close",
+        move || matches!(sheet.get(), Sheet::Invite { .. }),
+        move || sheet.set(Sheet::Closed),
+        invite_form(entry, pasted, whole, accept),
+    )
+}
+
+fn invite_form(
+    entry: Signal<String>,
+    pasted: Memo<Pasted>,
+    whole: Signal<bool>,
+    accept: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    let unusable = move || matches!(pasted.get(), Pasted::Unusable(_));
+    view()
+        .gap(px(space::M))
+        .child(muted("Copy it from DexDrop on the other device.").text_size(px(ui::size::SMALL)))
+        .child(
+            view()
+                .self_stretch()
+                .child(
+                    ui::field("Invitation", ui::FieldSize::Regular)
+                        .test_id("web-invitation")
+                        // A phone's keyboard would cover the page: Paste is
+                        // the way there. A computer types or pastes at once.
+                        .auto_focus(!ui::mobile())
+                        .value(move || entry.get())
+                        .on_change(move |v: &str| {
+                            // More than a character at once: pasted.
+                            let was = entry.with_untracked(|e| e.chars().count());
+                            whole.set(v.chars().count() > was + 1);
+                            entry.set(v.to_owned());
+                        })
+                        .on_submit(move |_: &str| accept())
+                        .return_key_type(ReturnKeyType::Go)
+                        .placeholder("DEXDROP1:… or a link")
+                        // An invitation, not words.
+                        .auto_correct(false)
+                        .auto_capitalize(AutoCapitalize::None)
+                        .min_h(px(56.0))
+                        // Room for Paste at its end.
+                        .pr(px(56.0))
+                        .self_stretch(),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right(px(space::S))
+                        .justify_center()
+                        .child(
+                            ui::round_btn(Icon::Paste, "Paste", Variant::Primary, 40.0)
+                                .test_id("web-paste")
+                                .on_press(move || paste(entry, whole)),
+                        ),
+                ),
+        )
+        .child(when(unusable, move || {
+            view()
+                .flex_row()
+                .gap(px(space::S))
+                .child(ui::icon(Icon::Alert, 18.0, move || theme().destructive))
+                .child(
+                    text(move || match pasted.get() {
+                        Pasted::Unusable(why) => why,
+                        _ => String::new(),
+                    })
+                    .test_id("web-invitation-error")
+                    .flex_1()
+                    .text_size(px(ui::size::SMALL))
+                    .text_color(move || theme().destructive),
+                )
         }))
+}
+
+/// The clipboard's text into the field, whole.
+fn paste(entry: Signal<String>, whole: Signal<bool>) {
+    let pasted = clipboard_string();
+    spawn(async move {
+        let text = pasted.await;
+        if text.trim().is_empty() {
+            toast(NoticeKind::Info, "The clipboard has no text.");
+        } else {
+            whole.set(true);
+            entry.set(text.trim().to_owned());
+        }
+    });
+}
+
+/// The side of the progress ring, as a transfer's page draws it on a
+/// phone.
+const RING: f32 = 200.0;
+
+/// The step a transfer is on, on the page as the apps' transfer page shows
+/// it: the radar while it reaches the device and while it asks (with the
+/// number to compare), the progress ring while files go, and how it ended.
+/// Each step rises in.
+fn progress(
+    me: ReadSignal<String>,
+    now: Phase,
+    all: u64,
+    phase: Signal<Phase>,
+) -> impl IntoElement {
+    let rise = motion().entering(MotionPreset::FadeInUp);
+    let stage = view().bind_motion(&rise).items_center().gap(px(space::M));
+    let lines = |title: SharedString, id: &str| {
+        ui::title(title)
+            .test_id(id)
+            .role(nsh_core::element::AccessibilityRole::Header)
+            .accessibility_level(2u32)
+            .number_of_lines(2)
+            .text_center()
+    };
+    match now {
+        Phase::Ready => stage,
+        Phase::Connecting { device } => {
+            let name = device.clone();
+            stage
+                .child(radar(me, move || Some(name.clone()), || true))
+                .child(lines(
+                    format!("Reaching {device}…").into(),
+                    "web-connecting",
+                ))
+                .child(muted("Encrypted end to end").text_center())
+        }
+        Phase::Waiting { device, sas } => {
+            let name = device.clone();
+            stage
+                .child(radar(me, move || Some(name.clone()), || false))
+                .child(muted(format!("Check that {device} shows this number")).text_center())
+                .child(sas_text(&sas))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::S))
+                        .child(ui::spinner(16.0))
+                        .child(
+                            muted(format!("Waiting for {device} to accept…"))
+                                .test_id("web-waiting"),
+                        ),
+                )
+        }
+        Phase::Sending { device, sas, .. } => {
+            let sent = move || match phase.get() {
+                Phase::Sending { sent, .. } => sent,
+                _ => all,
+            };
+            let value = move || {
+                if all == 0 {
+                    1.0
+                } else {
+                    sent() as f64 / all as f64
+                }
+            };
+            stage
+                .child(ring(value))
+                .child(lines(format!("Sending to {device}").into(), "web-sending"))
+                .child(muted(move || {
+                    format!("{} of {}", format::bytes(sent()), format::bytes(all))
+                }))
+                .child(muted(format!("Verification number {sas}")).text_size(px(ui::size::CAPTION)))
+        }
+        Phase::Receiving { device, sas, .. } => {
+            let got = move || match phase.get() {
+                Phase::Receiving { got, total, .. } => (got, total),
+                _ => (0, None),
+            };
+            let value = move || match got() {
+                (n, Some(all)) if all > 0 => n as f64 / all as f64,
+                (_, Some(_)) => 1.0,
+                _ => 0.0,
+            };
+            stage
+                .child(ring(value))
+                .child(lines(
+                    format!("Receiving from {device}").into(),
+                    "web-receiving",
+                ))
+                .child(
+                    muted(move || match got() {
+                        (n, Some(all)) => {
+                            format!("{} of {}", format::bytes(n), format::bytes(all))
+                        }
+                        _ => format!("Waiting for {device} to send…"),
+                    })
+                    .text_center(),
+                )
+                .child(muted(format!("Verification number {sas}")).text_size(px(ui::size::CAPTION)))
+        }
+        Phase::Done {
+            device,
+            files,
+            failed,
+        } => stage
+            .child(outcome(ui::Art::Done))
+            .child(lines(
+                match files - failed.min(files) {
+                    1 => format!("Sent 1 file to {device}"),
+                    n => format!("Sent {n} files to {device}"),
+                }
+                .into(),
+                "web-done",
+            ))
+            .child(when(
+                move || failed > 0,
+                move || muted(format!("{failed} could not be saved on {device}.")).text_center(),
+            )),
+        Phase::Received {
+            device,
+            files,
+            failed,
+        } => received(stage, lines, device, files, failed),
+        Phase::Failed { title, why } => stage
+            .child(outcome(ui::Art::Failed))
+            .child(lines(title.into(), "web-failed"))
+            .child(muted(why).text_center().w_full().max_w(px(360.0))),
+    }
+}
+
+/// What arrived: the files, each with Save when there are several (Save
+/// all is at the bottom). A browser keeps them in memory until the page
+/// leaves; saving hands them to its downloads.
+fn received(
+    stage: View,
+    lines: impl Fn(SharedString, &str) -> Text,
+    device: String,
+    files: Got,
+    failed: u64,
+) -> View {
+    let n = files.0.len();
+    stage
+        .child(outcome(ui::Art::Done))
+        .child(lines(
+            match n {
+                1 => format!("Received 1 file from {device}"),
+                n => format!("Received {n} files from {device}"),
+            }
+            .into(),
+            "web-received",
+        ))
+        .child(when(
+            move || failed > 0,
+            move || muted(format!("{failed} did not arrive whole.")).text_center(),
+        ))
+        .child(ui::group().self_stretch().mt(px(space::S)).children(
+            files.0.iter().enumerate().map(|(i, f)| {
+                let file = f.clone();
+                let len = f.data.len() as u64;
+                view()
+                    .child(when(move || i > 0, || ui::separator(64.0)))
+                    .child(ui::row(
+                        ui::file_badge(&f.name, 36.0),
+                        f.name.clone(),
+                        move || format::bytes(len),
+                        when(
+                            move || n > 1,
+                            move || {
+                                let file = file.clone();
+                                ui::round_btn(
+                                    Icon::Receive,
+                                    format!("Save {}", file.name),
+                                    Variant::Secondary,
+                                    32.0,
+                                )
+                                .test_id(&format!("web-save-{i}"))
+                                .on_press(move || link().save(&file))
+                            },
+                        ),
+                    ))
+            }),
+        ))
 }
 
 /// Takes what the device of `inv` sends, and shows it to save.
@@ -1098,8 +1506,8 @@ fn receive(
 }
 
 /// Text to send (FR-037): it goes as a text file named by its first line,
-/// as from the apps.
-fn write_text(files: Signal<Vec<Held>>, writing: Signal<bool>) -> impl IntoElement {
+/// as from the apps. `added` runs once it is on the list.
+fn write_text(files: Signal<Vec<Held>>, added: impl Fn() + Copy + 'static) -> impl IntoElement {
     let entry = signal(String::new());
     let add = move || {
         let text = entry.with_untracked(|e| e.clone());
@@ -1108,17 +1516,15 @@ fn write_text(files: Signal<Vec<Held>>, writing: Signal<bool>) -> impl IntoEleme
         }
         let name = crate::pages::send::text_file_name(&text);
         files.update(|f| f.push(Held(OutFile::new(name, text.into_bytes(), Some(now())))));
-        writing.set(false);
+        added();
     };
-    let rise = motion().entering(MotionPreset::FadeInUp);
     view()
-        .bind_motion(&rise)
-        .gap(px(space::S))
+        .gap(px(space::M))
         .child(
             ui::field("Text", ui::FieldSize::Regular)
                 .test_id("web-text-entry")
                 .multiline(true)
-                .min_h(px(120.0))
+                .min_h(px(140.0))
                 .py(px(space::M))
                 .auto_focus(true)
                 .value(move || entry.get())
@@ -1127,17 +1533,18 @@ fn write_text(files: Signal<Vec<Held>>, writing: Signal<bool>) -> impl IntoEleme
                 .self_stretch(),
         )
         .child(
-            ui::icon_btn(Icon::Plus, "Add the text", Variant::Primary)
+            ui::icon_btn(Icon::Plus, "Add", Variant::Primary)
                 .test_id("web-add-text")
-                .self_end()
+                .self_stretch()
                 .disabled(move || entry.with(|e| e.trim().is_empty()))
                 .on_press(add),
         )
 }
 
 /// The browser's file picker: whole files in memory, up to NSH's 512 MB
-/// each (a larger one comes with its name and size only).
-fn choose_files(files: Signal<Vec<Held>>) {
+/// each (a larger one comes with its name and size only). `then` hears how
+/// many were added.
+fn choose_files(files: Signal<Vec<Held>>, then: impl Fn(usize) + 'static) {
     use nsh_core::picker::{FilePickRequest, PickedStatus};
     let picked = pick_files(FilePickRequest::new(true, 0));
     spawn(async move {
@@ -1158,6 +1565,7 @@ fn choose_files(files: Signal<Vec<Held>>) {
                 ),
             );
         }
+        let added = read.len();
         files.update(|held| {
             for f in read {
                 let mtime = f
@@ -1167,146 +1575,8 @@ fn choose_files(files: Signal<Vec<Held>>) {
                 held.push(Held(OutFile::new(f.name, f.data, mtime)));
             }
         });
+        then(added);
     });
-}
-
-/// The side of the progress ring, as a transfer's page draws it on a
-/// phone.
-const RING: f32 = 168.0;
-
-/// One card for the step the transfer is on: reaching the device, the
-/// number to compare, the progress ring, and how it ended. Each step's
-/// card rises in.
-fn progress(
-    now: Phase,
-    all: u64,
-    phase: Signal<Phase>,
-    cancel: impl Fn() + Copy + 'static,
-) -> impl IntoElement {
-    let rise = motion().entering(MotionPreset::FadeInUp);
-    let card = ui::tile()
-        .shadow_none()
-        .bind_motion(&rise)
-        .items_center()
-        .gap(px(space::L))
-        .px(px(space::L))
-        .py(px(space::XXL));
-    match now {
-        Phase::Ready => card,
-        Phase::Connecting { device } => card
-            .child(ui::radar(RING, ui::face(&device, None, 72.0)))
-            .child(
-                ui::strong(format!("Reaching {device}…"))
-                    .test_id("web-connecting")
-                    .text_center(),
-            )
-            .child(cancel_btn(cancel)),
-        Phase::Waiting { device, sas } => card
-            .child(ui::face(&device, None, 72.0))
-            .child(muted(format!("Check that {device} shows this number")).text_center())
-            .child(sas_text(&sas))
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(space::S))
-                    .child(ui::spinner(16.0))
-                    .child(
-                        muted(format!("Waiting for {device} to accept…")).test_id("web-waiting"),
-                    ),
-            )
-            .child(cancel_btn(cancel)),
-        Phase::Sending { device, sas, .. } => {
-            let sent = move || match phase.get() {
-                Phase::Sending { sent, .. } => sent,
-                _ => all,
-            };
-            let value = move || {
-                if all == 0 {
-                    1.0
-                } else {
-                    sent() as f64 / all as f64
-                }
-            };
-            card.child(ring(value))
-                .child(
-                    ui::strong(format!("Sending to {device}"))
-                        .test_id("web-sending")
-                        .text_center(),
-                )
-                .child(muted(move || {
-                    format!("{} of {}", format::bytes(sent()), format::bytes(all))
-                }))
-                .child(muted(format!("Verification number {sas}")))
-                .child(cancel_btn(cancel))
-        }
-        Phase::Done {
-            device,
-            files,
-            failed,
-        } => card
-            .child(outcome(ui::Art::Done))
-            .child(
-                ui::title(match files - failed.min(files) {
-                    1 => format!("Sent 1 file to {device}"),
-                    n => format!("Sent {n} files to {device}"),
-                })
-                .test_id("web-done")
-                .text_center(),
-            )
-            .child(when(
-                move || failed > 0,
-                move || muted(format!("{failed} could not be saved on {device}.")).text_center(),
-            ))
-            .child(
-                ui::icon_btn(Icon::Send, "Send more", Variant::Secondary)
-                    .test_id("web-again")
-                    .on_press(move || phase.set(Phase::Ready)),
-            ),
-        Phase::Receiving { device, sas, .. } => {
-            let got = move || match phase.get() {
-                Phase::Receiving { got, total, .. } => (got, total),
-                _ => (0, None),
-            };
-            let value = move || match got() {
-                (n, Some(all)) if all > 0 => n as f64 / all as f64,
-                (_, Some(_)) => 1.0,
-                _ => 0.0,
-            };
-            card.child(muted(format!("Check that {device} shows this number")).text_center())
-                .child(sas_text(&sas))
-                .child(ring(value))
-                .child(
-                    ui::strong(format!("Receiving from {device}"))
-                        .test_id("web-receiving")
-                        .text_center(),
-                )
-                .child(
-                    muted(move || match got() {
-                        (n, Some(all)) => {
-                            format!("{} of {}", format::bytes(n), format::bytes(all))
-                        }
-                        _ => format!("Waiting for {device} to send…"),
-                    })
-                    .text_center(),
-                )
-                .child(cancel_btn(cancel))
-        }
-        Phase::Received {
-            device,
-            files,
-            failed,
-        } => received(card, device, files, failed, phase),
-        Phase::Failed { title, why } => card
-            .child(outcome(ui::Art::Failed))
-            .child(ui::title(title).test_id("web-failed").text_center())
-            .child(muted(why).text_center().w_full().max_w(px(380.0)))
-            .child(
-                ui::btn("Back", Variant::Secondary)
-                    .test_id("web-again")
-                    .on_press(move || phase.set(Phase::Ready)),
-            ),
-    }
 }
 
 /// The progress ring with its percentage in the middle, as a transfer's
@@ -1338,66 +1608,6 @@ fn outcome(art: ui::Art) -> impl IntoElement {
     view().bind_motion(&pop).child(ui::art(art, 200.0))
 }
 
-/// What arrived: each file to save, or all of them. A browser keeps them
-/// in memory until the page leaves; saving hands them to its downloads.
-fn received(card: View, device: String, files: Got, failed: u64, phase: Signal<Phase>) -> View {
-    let n = files.0.len();
-    let all = files.clone();
-    card.child(outcome(ui::Art::Done))
-        .child(
-            ui::title(match n {
-                1 => format!("Received 1 file from {device}"),
-                n => format!("Received {n} files from {device}"),
-            })
-            .test_id("web-received")
-            .text_center(),
-        )
-        .child(when(
-            move || failed > 0,
-            move || muted(format!("{failed} did not arrive whole.")).text_center(),
-        ))
-        .child(
-            view()
-                .self_stretch()
-                .rounded(px(ui::radius::lg()))
-                .bg(move || theme().background)
-                .overflow_hidden()
-                .children(files.0.iter().enumerate().map(|(i, f)| {
-                    let file = f.clone();
-                    let len = f.data.len() as u64;
-                    ui::row(
-                        ui::file_badge(&f.name, 36.0),
-                        f.name.clone(),
-                        move || format::bytes(len),
-                        ui::icon_btn(Icon::Receive, "Save", Variant::Secondary)
-                            .test_id(&format!("web-save-{i}"))
-                            .accessibility_label(format!("Save {}", f.name))
-                            .on_press(move || link().save(&file)),
-                    )
-                })),
-        )
-        .child(when(
-            move || n > 1,
-            move || {
-                let all = all.clone();
-                ui::hero_btn(Icon::Receive, "Save all", true)
-                    .test_id("web-save-all")
-                    .self_stretch()
-                    .on_press(move || {
-                        let link = link();
-                        for f in all.0.iter() {
-                            link.save(f);
-                        }
-                    })
-            },
-        ))
-        .child(
-            ui::btn("Done", Variant::Secondary)
-                .test_id("web-again")
-                .on_press(move || phase.set(Phase::Ready)),
-        )
-}
-
 /// The verification number, large, as the device shows it (FR-023).
 fn sas_text(sas: &str) -> impl IntoElement {
     let pop = motion().entering(MotionPreset::ZoomIn);
@@ -1410,12 +1620,6 @@ fn sas_text(sas: &str) -> impl IntoElement {
             .text_color(move || theme().foreground)
             .label(format!("Verification number {sas}")),
     )
-}
-
-fn cancel_btn(cancel: impl Fn() + 'static) -> impl IntoElement {
-    ui::btn("Cancel", Variant::Secondary)
-        .test_id("web-cancel")
-        .on_press(cancel)
 }
 
 #[cfg(test)]
