@@ -8,6 +8,14 @@ drops.
 Built as a Rust-only [Native Shell (NSH)](https://nsh.dev) app (pinned to NSH
 `v0.8.1`) on top of a UI-independent Rust transfer engine.
 
+## Download
+
+The [latest release](https://github.com/orbitratechnology/dexdrop/releases/latest)
+has the Android APK, the Windows installer (and a portable zip), the Mac
+app (Apple silicon, unsigned for now: open it the first time with
+right-click › Open), the Linux app and the command line for each. CI
+publishes one from every push to `main` whose packages pass their checks.
+
 ## Platforms
 
 | Platform | State | How it is built |

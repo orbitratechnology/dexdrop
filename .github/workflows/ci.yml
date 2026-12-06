@@ -714,11 +714,20 @@ jobs:
       - run: nsh package app --target macos --build ${{ github.run_number }} -o dist/macos
       - run: nsh package app --target ios-simulator --build ${{ github.run_number }} -o dist/ios-simulator
       - run: cargo build --release -p dexdrop-cli
+      # For the release (the release job): the app zipped by the Mac's own
+      # tool, which keeps its permissions, links and signature (an artifact
+      # keeps none of them), and the command line likewise.
+      - name: Zip the app and the command line for the release
+        run: |
+          mkdir -p dist/release
+          ditto -c -k --keepParent dist/macos/DexDrop.app dist/release/DexDrop-macos-arm64.zip
+          tar -C target/release -czf dist/release/dexdrop-cli-macos-arm64.tar.gz dexdrop
       - uses: actions/upload-artifact@v4
         with:
           name: dexdrop-macos-arm64-unsigned
           path: |
             dist/macos
+            dist/release
             target/release/dexdrop
       - uses: actions/upload-artifact@v4
         with:
@@ -738,9 +747,11 @@ jobs:
         run: |
           app=$(find dist/ios-simulator -maxdepth 2 -name '*.app' -type d | head -1)
           tar -C "$(dirname "$app")" -czf DexDrop.app.tar.gz "$(basename "$app")"
+          # A pre-release, never the latest: Releases' latest is the app
+          # people install (the release job).
           gh release view native-sim-build >/dev/null 2>&1 ||
-            gh release create native-sim-build --title "native-sim builds" \
-              --notes "DexDrop simulator builds for native-sim sessions, published by CI from the development branch. Safe to delete."
+            gh release create native-sim-build --title "native-sim builds" --prerelease --latest=false \
+              --notes "DexDrop simulator builds for native-sim sessions, published by CI from the development branch. Not for installing: see the latest release. Safe to delete."
           for try in 1 2 3; do
             gh release upload native-sim-build DexDrop.app.tar.gz --clobber && exit 0
             sleep $((try * 20))
@@ -850,3 +861,76 @@ jobs:
         with:
           name: e2e-apple
           path: dist/e2e-apple
+
+  # The release people download (Releases): every push to main whose four
+  # packages built and passed their checks, and every v* tag, publish one,
+  # marked latest: the Android APK, the Windows installer and portable
+  # zip, the Mac app (Apple silicon, unsigned until the Apple distribution
+  # secrets are set: README's Apple distribution), the Linux app, and the
+  # command line for each. The version is app/nsh.json's with the run's
+  # build number, as the packages carry it. A run made again replaces its
+  # release's files.
+  release:
+    name: Release
+    needs: [package-linux, package-android, package-windows, package-apple]
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: dexdrop-*
+      - name: Gather the files
+        run: |
+          set -euo pipefail
+          a=artifacts
+          mkdir -p release
+          cp "$(ls $a/dexdrop-android/*.apk | head -1)" release/DexDrop-android.apk
+          cp $a/dexdrop-windows-x86_64/dist/windows/DexDrop-setup.exe release/DexDrop-windows-x64-setup.exe
+          cp $a/dexdrop-windows-x86_64/dist/windows/DexDrop.zip release/DexDrop-windows-x64-portable.zip
+          cp $a/dexdrop-macos-arm64-unsigned/dist/release/DexDrop-macos-arm64.zip release/
+          cp $a/dexdrop-linux-x86_64/dist/linux/DexDrop.tar.gz release/DexDrop-linux-x64.tar.gz
+          # The command line: executable again (artifacts drop the bit).
+          cp $a/dexdrop-macos-arm64-unsigned/dist/release/dexdrop-cli-macos-arm64.tar.gz release/
+          install -D -m 755 $a/dexdrop-linux-x86_64/target/release/dexdrop cli-linux/dexdrop
+          tar -C cli-linux -czf release/dexdrop-cli-linux-x64.tar.gz dexdrop
+          (cd $a/dexdrop-windows-x86_64/target/release && zip -q "$GITHUB_WORKSPACE/release/dexdrop-cli-windows-x64.zip" dexdrop.exe)
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          ls -l release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version app/nsh.json)
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag=$GITHUB_REF_NAME
+            title="DexDrop ${tag#v}"
+          else
+            tag="v$version-build.$GITHUB_RUN_NUMBER"
+            title="DexDrop $version (build $GITHUB_RUN_NUMBER)"
+          fi
+          cat > notes.md <<NOTES
+          Built from \`${GITHUB_SHA::7}\` by [CI run $GITHUB_RUN_NUMBER]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID), its tests and device checks passed.
+
+          | Platform | Download |
+          |---|---|
+          | Android 8+ | \`DexDrop-android.apk\` (allow installs from this source when asked) |
+          | Windows 10/11 (x64) | \`DexDrop-windows-x64-setup.exe\`, or \`DexDrop-windows-x64-portable.zip\` |
+          | macOS (Apple silicon) | \`DexDrop-macos-arm64.zip\`: unsigned, so the first time open it with right-click › Open |
+          | Linux (x64) | \`DexDrop-linux-x64.tar.gz\` |
+          | Command line | \`dexdrop-cli-*\` for each system |
+
+          iPhone and iPad builds go through TestFlight and the App Store, not here. \`SHA256SUMS.txt\` lists each file's checksum.
+          NOTES
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release/* --clobber
+          else
+            gh release create "$tag" release/* --target "$GITHUB_SHA" --title "$title" \
+              --notes-file notes.md --generate-notes --latest
+          fi

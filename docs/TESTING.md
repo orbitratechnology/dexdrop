@@ -281,6 +281,17 @@ Add an id when a test needs a control; add it to this table.
 
 ## CI
 
+**Releases.** A push to `main` builds everything; when the four packages
+(Android, Windows, Apple, Linux) built and passed their checks, the
+**Release** job publishes `v<version>-build.<run>` (`app/nsh.json`'s
+version, the run's build number) as the latest release: the APK, the
+Windows installer and portable zip, the Mac app zipped with `ditto`
+(permissions and signature kept), the Linux app, the command line for
+each and `SHA256SUMS.txt`. A `v*` tag publishes a release under its own
+name. A package whose checks fail publishes nothing. The
+`native-sim-build` release is the simulator app for native-sim sessions,
+a pre-release that is never the latest.
+
 A run does only what it needs. Its first job, **Plan**
 (`scripts/ci-plan.sh`, whose rules check themselves first with
 `--self-test`), decides which jobs run and says why in the run's summary:
