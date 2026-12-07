@@ -166,8 +166,8 @@ Families policy. *Could the app unintentionally appeal to children?* No.
 
 | Question | Answer | Why |
 |---|---|---|
-| Does your app collect or share any of the required user data types? | **No** | Nothing goes to the developer or to third parties. Files, names and clipboard text go only from the user's device to devices the user chose, end to end encrypted, which Play counts as neither collection nor sharing (*user-initiated transfers*; *end-to-end encrypted* data that no third party can read). |
-| Is all of the user data collected by your app encrypted in transit? | Yes (if Play asks despite *No* above) | TLS 1.3 between devices; the relay sees only ciphertext. |
+| Does your app collect or share any of the required user data types? | **No** | Nothing goes to the developer or to third parties. Files, names and clipboard text go only from the user's device to devices the user chose, end to end encrypted, which Play counts as neither collection nor sharing (*user-initiated transfers*; *end-to-end encrypted* data that no third party can read). The exception is *A browser on this network* (ADR-029): files the user chose go over plain HTTP on the local network, straight to a browser the user let in, never to the developer or a third party. The owner should confirm the *user-initiated transfer* reading covers it before answering. |
+| Is all of the user data collected by your app encrypted in transit? | Yes (if Play asks despite *No* above), except a browser on the network | TLS 1.3 between devices; the relay sees only ciphertext. Sharing with a browser on the local network is plain HTTP (the privacy policy says so); if Play asks this question, that sharing is not encrypted in transit. |
 | Do you provide a way for users to request that their data is deleted? | Not applicable: no data is collected. Uninstalling removes everything on the device. | |
 
 The judgement call is the **relay and address lookup**. When sending over
