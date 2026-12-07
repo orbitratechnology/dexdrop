@@ -368,9 +368,12 @@ async fn a_browser_on_the_network_downloads_and_uploads() {
         &[],
         b"no",
     )
-    .await
-    .unwrap();
-    assert_ne!(late.status, 200);
+    .await;
+    // Refused before its body is read: a 403, or (macOS) the connection
+    // reset while the body is still being written.
+    if let Ok(late) = late {
+        assert_ne!(late.status, 200);
+    }
     assert!(!phone.downloads().join("no.txt").exists());
     assert!(
         !phone.downloads().read_dir().unwrap().any(|e| e

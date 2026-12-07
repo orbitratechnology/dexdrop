@@ -650,17 +650,38 @@ mod browser {
         };
         let xhr = web_sys::XmlHttpRequest::new().map_err(|e| format!("{e:?}"))?;
         xhr.open("PUT", &url).map_err(|e| format!("{e:?}"))?;
-        let (tx, rx) = futures_channel::oneshot::channel::<Result<(), String>>();
-        let tx = Rc::new(RefCell::new(Some(tx)));
-        let on_progress =
+        // The browser's callbacks run outside NSH's reactive runtime, so they
+        // only note what happened and wake this future; `progress` (which
+        // sets signals) is called from its poll, inside the page's task.
+        #[derive(Default)]
+        struct Seen {
+            loaded: Option<u64>,
+            result: Option<Result<(), String>>,
+            waker: Option<std::task::Waker>,
+        }
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        let note = {
+            let seen = seen.clone();
+            move |f: &dyn Fn(&mut Seen)| {
+                let mut s = seen.borrow_mut();
+                f(&mut s);
+                if let Some(w) = s.waker.take() {
+                    w.wake();
+                }
+            }
+        };
+        let on_progress = {
+            let note = note.clone();
             Closure::<dyn FnMut(web_sys::ProgressEvent)>::new(move |e: web_sys::ProgressEvent| {
-                progress(e.loaded() as u64)
-            });
+                let n = e.loaded() as u64;
+                note(&|s| s.loaded = Some(n))
+            })
+        };
         if let Ok(upload) = xhr.upload() {
             upload.set_onprogress(Some(on_progress.as_ref().unchecked_ref()));
         }
         let finished = {
-            let (tx, xhr) = (tx.clone(), xhr.clone());
+            let (note, xhr) = (note.clone(), xhr.clone());
             Closure::<dyn FnMut()>::new(move || {
                 let ok = xhr.status().is_ok_and(|s| (200..300).contains(&s));
                 let result = if ok {
@@ -672,24 +693,36 @@ mod browser {
                         .flatten()
                         .unwrap_or_else(|| "The device refused it.".into()))
                 };
-                if let Some(tx) = tx.borrow_mut().take() {
-                    let _ = tx.send(result);
-                }
+                note(&|s| {
+                    s.result.get_or_insert_with(|| result.clone());
+                })
             })
         };
-        let failed = {
-            let tx = tx.clone();
-            Closure::<dyn FnMut()>::new(move || {
-                if let Some(tx) = tx.borrow_mut().take() {
-                    let _ = tx.send(Err("The connection to the device broke.".into()));
-                }
+        let failed = Closure::<dyn FnMut()>::new(move || {
+            note(&|s| {
+                s.result
+                    .get_or_insert_with(|| Err("The connection to the device broke.".into()));
             })
-        };
+        });
         xhr.set_onload(Some(finished.as_ref().unchecked_ref()));
         xhr.set_onerror(Some(failed.as_ref().unchecked_ref()));
         xhr.send_with_opt_blob(Some(file))
             .map_err(|e| format!("{e:?}"))?;
-        let result = rx.await.unwrap_or_else(|_| Err("Stopped.".into()));
+        let result = std::future::poll_fn(|cx| {
+            let (loaded, result) = {
+                let mut s = seen.borrow_mut();
+                s.waker = Some(cx.waker().clone());
+                (s.loaded.take(), s.result.take())
+            };
+            if let Some(n) = loaded {
+                progress(n);
+            }
+            match result {
+                Some(r) => std::task::Poll::Ready(r),
+                None => std::task::Poll::Pending,
+            }
+        })
+        .await;
         drop((on_progress, finished, failed));
         result
     }
