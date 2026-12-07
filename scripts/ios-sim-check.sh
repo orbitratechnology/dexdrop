@@ -11,7 +11,7 @@ set -uo pipefail
 dist=${1:-dist/ios-simulator}
 cli=${2:-target/release/dexdrop}
 out=${3:-dist/ios-screens}
-bundle=dev.dexdrop.app
+bundle=app.gemfort
 mkdir -p "$out"
 summary="$out/summary.md"
 : >"$summary"

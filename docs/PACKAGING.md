@@ -10,7 +10,7 @@ it runs.
 | Key | Value | Notes |
 |---|---|---|
 | `name` | `DexDrop` | Display name, output file names |
-| `id` | `dev.dexdrop.app` | Bundle id and Android package; also where the app keeps its data, so it never changes |
+| `id` | `app.gemfort` | Bundle id and Android package (Google Play's package name, permanent once a bundle is uploaded); also where the app keeps its data, so it never changes. It was `dev.dexdrop.app` before the first store upload: builds up to v0.1.0-build.251 keep their data under that id, so a computer that ran one starts again with a new identity |
 | `version` | `0.1.0` | `CFBundleShortVersionString`, Android `versionName`; raise it for each release |
 | `build` | `1`, CI passes `--build <run number>` | `CFBundleVersion`, Android `versionCode`: grows with every build, so a newer APK installs over an older one |
 | `icon` | one file per platform (below) | |
@@ -47,7 +47,7 @@ one (CI run 144: `simctl launch` refused it).
 
 On iOS, `app/nsh.json`'s `ios.infoPlist` permits the continued processing
 tasks that finish transfers after leaving DexDrop
-(`BGTaskSchedulerPermittedIdentifiers`: `dev.dexdrop.app.transfer.*`, its
+(`BGTaskSchedulerPermittedIdentifiers`: `app.gemfort.transfer.*`, its
 prefix the bundle ID; docs/BACKGROUND.md). Changing the app's `id` changes
 it too.
 
@@ -140,7 +140,7 @@ have different signatures: moving from one to the other takes an
 uninstall (the data goes with it).
 
 **iOS devices** need an Apple Distribution identity and an App Store
-provisioning profile for `dev.dexdrop.app`: `nsh package app --target ios
+provisioning profile for `app.gemfort`: `nsh package app --target ios
 --sign "Apple Distribution: …" --profile AppStore.mobileprovision`, then
 `nsh publish ios` (App Store Connect API key, kept out of the repository).
 The App ID needs the Hotspot Configuration capability, so the profile

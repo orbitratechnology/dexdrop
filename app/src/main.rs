@@ -19,7 +19,7 @@ fn main() -> impl std::process::Termination {
         platform::AppOptions {
             title: "DexDrop".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
-            app_id: "dev.dexdrop.app".to_owned(),
+            app_id: "app.gemfort".to_owned(),
             size: (1040, 720),
             // As the packaged runners: Settings' "Open at login" works.
             login_item: true,
