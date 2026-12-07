@@ -81,7 +81,10 @@ const step = 30_000;
     await chooser.setFiles(toSend);
     await page.getByTestId("local-chosen").waitFor({ timeout: step });
     await page.getByTestId("local-send").click();
-    await page.getByText("Sent.").waitFor({ timeout: step });
+    await page
+      .getByTestId("local-sending")
+      .filter({ hasText: /^Sent\.$/ })
+      .waitFor({ timeout: step });
   });
 
   await browser.close();
