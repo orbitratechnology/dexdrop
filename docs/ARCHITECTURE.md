@@ -992,7 +992,7 @@ decisions; the commits carry the details.
   signing key), a release workflow on tags, AAB and AppImage outputs, and
   whether `dev.dexdrop.app` is under a domain the project owns (an app's
   id cannot change once in a store). Decided before the first store
-  upload: `app.gemfort`, on every platform.
+  upload: `app.dexdrop`, on every platform.
 
 ## ADR-014: Staying connected without being asked, and fewer taps
 

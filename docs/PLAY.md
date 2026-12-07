@@ -57,7 +57,7 @@ keystore (`.gitignore` lists `*.jks`, `*.keystore` and `play-*.json`).
 
 ## Once: what only the account owner can do
 
-1. **The package name is `app.gemfort`** (`app/nsh.json` `id`, on every
+1. **The package name is `app.dexdrop`** (`app/nsh.json` `id`, on every
    platform). Google Play makes it permanent with the first upload, and it
    is also where the app keeps its data. Builds before the change used
    `dev.dexdrop.app` (docs/PACKAGING.md).
@@ -360,7 +360,7 @@ then `bundletool install-apks --apks dexdrop.apks`.
 |---|---|
 | `No App Bundle: set the Android keystore secrets` | Set the three keystore secrets; the Android job then makes the bundle. |
 | `could not open an edit on Google Play` with HTTP 403 | The service account was not invited to the app in Play Console, or the Play Android Developer API is off in its Cloud project. |
-| … HTTP 404 | No app with the package `app.gemfort` in Play Console yet. |
+| … HTTP 404 | No app with the package `app.dexdrop` in Play Console yet. |
 | `Google Play refused the … release` … draft | The first release has not been rolled out in Play Console yet: set `PLAY_DRAFT=true`. |
 | … `version code that has already been used` | The same run uploaded twice. Run CI again; a new run number makes a new versionCode. |
 | … signed with the wrong key | The keystore secrets changed after the first upload: use the upload key Play has, or ask Play support to reset it. |

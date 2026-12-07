@@ -294,7 +294,7 @@ Impress and PDF viewers.
     from an app group the app writes before the broadcast starts.
   - **Building it.** It is built with Xcode or `swiftc` (`scripts/`, like
     `build-aar.sh`). It is listed in `ios.extensions` with its own
-    provisioning profile (`app.gemfort.Broadcast`) and app-group
+    provisioning profile (`app.dexdrop.Broadcast`) and app-group
     entitlement.
 - **On a Mac, AirPlay already does it.** Macs are AirPlay receivers
   (macOS 12+), so Control Center › Screen Mirroring needs no DexDrop code.

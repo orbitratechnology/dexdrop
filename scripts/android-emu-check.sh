@@ -17,7 +17,7 @@ set -uo pipefail
 apk=${1:?apk}
 cli=${2:?cli}
 out=${3:-dist/android-check}
-pkg=app.gemfort
+pkg=app.dexdrop
 dev=/data/local/tmp/dexdrop-check
 mkdir -p "$out"
 summary="$out/summary.md"

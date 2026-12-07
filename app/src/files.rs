@@ -468,8 +468,8 @@ mod tests {
     #[test]
     fn local_files_become_escaped_urls() {
         assert_eq!(
-            file_url(Path::new("/data/user/0/app.gemfort/files/My Trip #1.mp4")),
-            "file:///data/user/0/app.gemfort/files/My%20Trip%20%231.mp4"
+            file_url(Path::new("/data/user/0/app.dexdrop/files/My Trip #1.mp4")),
+            "file:///data/user/0/app.dexdrop/files/My%20Trip%20%231.mp4"
         );
         assert_eq!(
             file_url(Path::new(r"C:\Videos\été.mov")),
