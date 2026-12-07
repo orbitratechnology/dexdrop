@@ -1,4 +1,4 @@
-//! Sharing with a browser on the local network (ADR-028), with no internet:
+//! Sharing with a browser on the local network (ADR-029), with no internet:
 //! the engine serves the page and the files over plain HTTP, and this test
 //! is the browser (a few lines of HTTP/1.1 over a socket).
 //!

@@ -83,11 +83,11 @@ async function open(page, url, clipboard) {
   await page.evaluate((text) => navigator.clipboard.writeText(text), clipboard);
 }
 
-/** The browser sends written text to the receiving CLI. */
+/** The browser sends written text to the receiving CLI: Send, Text, then
+ * the invitation's sheet, where Paste sends at once. */
 async function sendsText(page, url) {
   await open(page, url, invitation);
-  await page.getByTestId("web-paste").click();
-  await page.getByText(`To ${device}`).waitFor({ timeout: step });
+  await page.getByTestId("web-send").click();
   await page.getByTestId("web-text").click();
   const entry = page.getByTestId("web-text-entry");
   await entry.waitFor({ timeout: step });
@@ -97,19 +97,18 @@ async function sendsText(page, url) {
     : entry.locator("input, textarea, [contenteditable]").first();
   await editable.fill("Hello from a browser");
   await page.getByTestId("web-add-text").click();
-  await page.getByText("Hello from a browser.txt").waitFor({ timeout: step });
-  await page.getByTestId("web-send").click();
+  // No device yet: the invitation's sheet comes up next.
+  await page.getByTestId("web-paste").click();
   await page.getByTestId("web-done").waitFor({ timeout: internet });
   await page.getByText(`Sent 1 file to ${device}`).waitFor({ timeout: step });
 }
 
-/** The browser takes the sending CLI's file. */
+/** The browser takes the sending CLI's file: Receive, then Paste in the
+ * invitation's sheet, and it receives at once. */
 async function receivesFile(page, url) {
   await open(page, url, fromDevice);
-  await page.getByTestId("web-paste").click();
-  // The sending CLI goes by this machine's name.
-  await page.getByText(/^From /).first().waitFor({ timeout: step });
   await page.getByTestId("web-receive").click();
+  await page.getByTestId("web-paste").click();
   await page.getByTestId("web-received").waitFor({ timeout: internet });
   await page.getByText(/^Received 1 file from /).waitFor({ timeout: step });
   await page.getByText("from-the-cli.txt").first().waitFor({ timeout: step });

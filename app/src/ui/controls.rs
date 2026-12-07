@@ -495,6 +495,31 @@ pub fn btn_then(label: impl Into<SharedString>, i: Icon, variant: Variant) -> Bu
     btn(label, variant).child(icon(i, 18.0, fg))
 }
 
+/// Words that go to a page (NSH's `Link`): on the web an `<a href>` that
+/// crawlers follow and a modified click opens in a new tab; elsewhere the
+/// system opens the address. Small and muted, a light tint under the
+/// pointer, as a page's footer links.
+pub fn text_link(
+    label: impl Into<SharedString>,
+    href: impl Into<SharedString>,
+) -> nsh_base::LinkElement {
+    let label: SharedString = label.into();
+    let href: SharedString = href.into();
+    nsh_base::link()
+        .href(Some(href))
+        .min_h(px(hit()))
+        .px(px(space::S))
+        .justify_center()
+        .rounded(px(radius::FULL))
+        .hover(|s| s.bg(move || theme().foreground.opacity(0.06)))
+        .child(
+            text(label)
+                .text_size(px(size::SMALL))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().muted_foreground),
+        )
+}
+
 /// A quiet button that leads somewhere: its words, then a chevron.
 pub fn link_btn(label: impl Into<SharedString>) -> ButtonElement {
     let label: SharedString = label.into();

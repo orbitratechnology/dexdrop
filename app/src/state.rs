@@ -76,7 +76,7 @@ pub mod engine {
         Radio(Option<RadioState>), radio
     );
     concern!(
-        /// Adding one of my devices, on this device (ADR-025).
+        /// Adding one of my devices, on this device (ADR-026).
         PairingState(Pairing),
         pairing
     );
@@ -89,7 +89,7 @@ pub mod engine {
         Links(Vec<DeviceLink>), links
     );
     concern!(
-        /// Sharing with a browser on the local network (ADR-028).
+        /// Sharing with a browser on the local network (ADR-029).
         WebShareState(Option<WebShare>),
         web_share
     );

@@ -1,4 +1,4 @@
-//! My Devices (docs/ARCHITECTURE.md ADR-025): the user's own devices,
+//! My Devices (docs/ARCHITECTURE.md ADR-026): the user's own devices,
 //! paired once and kept connected, with no file sent first.
 //!
 //! - **Asking** ([`ask`]): this device reaches the other the way a transfer

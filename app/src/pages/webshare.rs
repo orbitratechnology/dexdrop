@@ -1,5 +1,5 @@
 //! Sharing with a browser on the local network (docs/ARCHITECTURE.md
-//! ADR-028), as Xender Web does: this device serves the page and the files
+//! ADR-029), as Xender Web does: this device serves the page and the files
 //! itself, so a computer's browser opens `http://192.168.1.23:8080` with no
 //! internet. Started from Send (the selection to download) or Receive (only
 //! to receive); the internet page (ADR-012) stays the way when there is no

@@ -36,7 +36,7 @@ pub mod session;
 pub mod system_bars;
 pub mod tls;
 mod webshare;
-/// The browser page this build serves on the local network (ADR-028).
+/// The browser page this build serves on the local network (ADR-029).
 pub use dexdrop_webbundle as webbundle;
 pub mod wire;
 

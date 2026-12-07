@@ -263,7 +263,7 @@ where
             }
             return crate::clip::serve(ctx, stream, peer, hello, first).await;
         }
-        // One of my devices asking (ADR-025): through a code or an
+        // One of my devices asking (ADR-026): through a code or an
         // invitation too (the way to reach a device not nearby), never from
         // a browser. Its user confirms.
         Message::Pair { clipboard, port } => {

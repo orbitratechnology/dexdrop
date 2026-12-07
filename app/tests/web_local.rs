@@ -1,4 +1,4 @@
-//! The browser page served by a device on the local network (ADR-028),
+//! The browser page served by a device on the local network (ADR-029),
 //! headless as the web build (`Os::Web`), opened at the device's address,
 //! with a stand-in for the device (`dexdrop_app::web_local::use_local`):
 //!
@@ -152,7 +152,10 @@ fn a_page_served_by_a_device_downloads_and_sends() {
     let camera = shot::Camera::attach(&mut app);
     app.wait_for("id:local-waiting").unwrap();
     assert!(app.shows("Waiting for Studio"));
-    assert!(!app.shows("Send to a device"), "not the internet page");
+    assert!(!app.shows("Send and receive"), "not the internet page");
+    // The internet page's head: the brand and this browser's capsule.
+    app.wait_for("id:brand").unwrap();
+    app.wait_for("id:web-browser").unwrap();
     camera.shoot(&mut app, &out, "waiting");
 
     // Let in: the files, downloaded.

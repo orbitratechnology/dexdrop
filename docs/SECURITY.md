@@ -76,9 +76,20 @@ local network can; every transfer still needs the receiver's consent unless
 the receiver trusts that sender and allows auto-accept. Turning off
 "Send over the internet" closes the internet endpoint entirely.
 
+## Backups
+
+Android keeps DexDrop's data out of cloud backups and device-to-device
+transfers (`android.allowBackup: false`, ADR-025): a backup could carry
+the sealed key without the Keystore key that opens it, and the
+certificate and trust lists with it, so a restored phone would claim
+another phone's identity or fail to open its key. A new phone is a new
+device. Desktop backups (Time Machine, File History) copy the state
+directory as any other files; the key itself is in the OS credential store
+there, except where the table above says the file holds it.
+
 ## Pictures before accepting
 
-The question shows small pictures of the photos a device offers (ADR-027),
+The question shows small pictures of the photos a device offers (ADR-028),
 before anyone accepted, from any device that can reach this one. The
 sender sends at most 6 JPEGs of at most 32 KB; anything more makes the
 offer invalid. Each is decoded in pure Rust (the `image` crate) as a JPEG of
@@ -89,7 +100,7 @@ Nothing is saved.
 
 ## A browser on this network
 
-Sharing with a browser on the local network (ADR-028) is plain HTTP, as
+Sharing with a browser on the local network (ADR-029) is plain HTTP, as
 Xender Web is: a page opened by an address cannot have a certificate the
 browser trusts. While the share screen is open (and at most 30 minutes
 without a request), anyone on the same Wi-Fi could capture the files that

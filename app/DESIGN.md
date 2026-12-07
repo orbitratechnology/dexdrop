@@ -18,7 +18,7 @@ is or where it comes from.
 |---|---|---|
 | Mobile | iOS, Android | The system's tab bar on both, never one the app draws: iOS's `UITabBar` in the app's colors; Android's Material 3 bar painted in the app's background (`dexdrop_net::system_bars`: NSH sets only its tint), inside a plain view of its size that takes its touches for it (`shell::android_tab_bar`; while a page is pushed it takes none). The bar shows on the tab roots only: a page pushed in a tab hides it (`hides_bottom_bar_when_pushed`) and has the whole height, its own bars at the foot above the home indicator or the navigation (`ui::page_bottom`). Pressing the tab already shown goes back to its root, and at the root scrolls the page to its top, animated, as both systems do. Sheets come up from the bottom. Back goes back. Hit targets are 44 pt on iOS and 48 dp on Android (`ui::hit`); chips are drawn 40 pt tall and reach it above and below. Lists run the screen's full width (`ui::bleed`): the media grid (bigger tiles), the media, History and Apps rows (pressable edge to edge, their content inset 16 pt), and rows that scroll sideways (album chips: `ui::side_scroll`, the first item at the margin). Home's nearby devices are on a radar (`ui::radar_field`) centered under their heading, this device in the middle, and listed under it edge to edge. Words in a box as wide as they measure end in a thin space (`ui::fit`): Android measures with its own layout but the width comes back rounded, and a line a pixel short lost its last letter ("DexDro"). Headings, fields and buttons keep the page's 16 pt margin. The system's switch and segmented control. |
 | Desktop | macOS, Windows, Linux | The app's own title bar (`ui::window_bar`), a sidebar when wide (the app's logo and name at its top, `sidebar-brand`; Home then has no header of its own, so the radar and the devices have the window's height), a drawn tab bar when narrow (Home's header the logo and name, centered). Compact pointer controls (36 pt), tooltips on icon-only buttons. Hover washes. Keyboard shortcuts (`mod+1..3`, `mod+o`, ↑ Send and ↓ Receive on Home, Escape and ← back, → forward, the platform's Cmd+[ / Cmd+] or Alt+← / Alt+→, Shift+F10 for context menus). The window is declared `main`, 1040 × 720 at first, at least 360 × 560. |
-| Web | Any browser | One page, Send to a device (`web.rs`, ADR-012): no tabs and no engine, as a browser finds no devices. It is the apps' Home: the icon and name centered, the browser's name on Home's status capsule, the device in a card with the radar, the files in a card, and Send as Home's gradient hero button floating at the bottom. One column at most 560 pt wide, centered; from 960 pt the device and the files side by side. A phone or tablet gets mobile targets (44 pt, `ui::hit` unless NSH's desktop idiom, a mouse and a wide window), the safe areas pad the page. The head (`deploy/web/finish.py`) gives the browser the page's colors and a loading screen with the icon, as the launch screens. |
+| Web | Any browser | One page, the apps' Home (`web.rs`, ADR-012): no tabs and no engine, as a browser finds no devices. The brand centered with the browser's name in Home's status capsule; the radar with this browser's avatar in its middle and the device, once there is one, orbiting it; one heading (*Send and receive*, or *To* the device with *Encrypted end to end* and Change); the chosen files as a group with Add more; Send and Receive as Home's hero buttons floating at the bottom on the page's color. Choosing what to send (Files or Text) and the invitation (a field with Paste inside it) are bottom sheets (`ui::panel_sheet`), a card above the bottom on a wide window. A transfer's steps take the heading's place on the page, without cards. One column at most 520 pt wide, centered. A phone or tablet gets mobile targets (44 pt, `ui::hit` unless NSH's desktop idiom, a mouse and a wide window), the safe areas pad the page. The head (`deploy/web/finish.py`) gives the browser the page's colors and a loading screen with the icon, as the launch screens. |
 
 ## Tokens
 
@@ -44,7 +44,7 @@ The colors come from `theme.json`. Code reads them through `theme()` and
 - **OS marks:** `os-windows`, `os-android`, `os-linux`.
 - **QR code:** `qr-dark` on `qr-light`, the same in both appearances, so
   scanners read it.
-- **Dark (ADR-026):** a calm near-black. The page `#0A0A0C`, cards
+- **Dark (ADR-027):** a calm near-black. The page `#0A0A0C`, cards
   `#141418`, raised surfaces (`popover`) `#1E1E24`, fills on a card
   (`muted`) `#222228`; text the soft off-white `#E6E6EA` and quieter
   `#9A9AA4`, never pure white. Depth comes from lightness and a hairline,
@@ -78,7 +78,7 @@ selection, keeps the radar's rings still (no sweep, devices jump to their rings)
 | `controls` | `pressable` (ring and eased states), `btn`, `icon_btn`, `btn_then`, `hero_btn`, `round_btn`, `captioned_btn`, `action_tile` (two equal actions in a sheet, icon over caption, 72 pt), `icon_action` + `icon_action_live` + `icon_row` (a few actions as round icons alone, 56 pt, named by their label and tooltip, so no words overflow: Receive's and an invitation's copies, choosing several devices), `small_btn` (a row's trailing capsule, 34 pt drawn, a finger's hit), `link_btn`, `chip`, `field`, `search_field` + `search_bar`, `progress`, `tick`, `toggle`, `switch_row`, `segmented`, `sliding_selection`, `ring` |
 | `surfaces` | `group`, `flat_group`, `bleed` (a list edge to edge on phones), `side_scroll` (a sideways row to the screen's edges on phones), `tile`, `pass` (one centered card for what the other device scans, an avatar on its top edge), `row`, `nav_row`, `option_row` (a choice with a status line and a small action), `action_row` (a sheet's choice), `separator`, `stats` (a few figures on a card, value over name), `pill`, `dot`, `art`, `empty` |
 | `people` | `face`, `avatar`, `far_avatar`, `badge_disc`, `route_label`, `via_label` (how a device was found), `CLOSE_BY` |
-| `indicators` | `progress_ring`, `radar`, `spinner`, `skeleton`, `skeleton_rows`, `qr` |
+| `indicators` | `progress_ring`, `countdown_bar` (a bar emptying on the UI thread), `radar`, `spinner`, `skeleton`, `skeleton_rows`, `qr` |
 | `radar` | `radar_field` (rings on the page's own background, a turning sweep while it looks, the middle and what orbits it), `orbiting` (an item on a ring, gliding to a new place on a spring), `Orbit`, `ORBITS`, `ORBITER`, `spread`, `ring_room`, `radar_side`, `edge_progress` (how far a send to several devices has gone, along the edge), `orbiter_progress` (a device's own progress round its avatar) |
 | `dialogs` | `ask`, `confirm` (the system's alerts), `sheet` (`nsh_base::sheet`), `panel_sheet` (a short task in a sheet: handle, title and Close; the scrim and a swipe down close it too), `dialog` and `cover` (`nsh_base::dialog`), `context_menu` + `Action` (`nsh_base::context_menu`), `tooltip` (`nsh_base::tooltip`) |
 
@@ -124,7 +124,7 @@ remaining check.
 | Diagnostics dialog | `ui::dialog`: the modal fades, the card rises (FadeInUp) | Appears at once |
 | Local-network cover | `ui::cover`: it fades, the content rises | Appears at once |
 | History badge count changes | No motion (a count) | — |
-| A device held close, files chosen (ADR-019) | A medium haptic; the banner rises in (FadeInUp) where toasts show (across the width above the tab bar on phones, the bottom corner on desktops): "Sending to … Held close", Cancel, and a progress bar emptying over 3 s on the app's clock (it runs only while the banner shows); the device not the closest for a moment, the bar holds where it is for up to 400 ms rather than leave; it leaves when sent, cancelled (Cancel, Escape) or withdrawn | Appears at once; the bar still counts down |
+| A device held close, files chosen (ADR-019) | A medium haptic; the banner rises in (FadeInUp) where toasts show (across the width above the tab bar on phones, the bottom corner on desktops): "Sending to … Held close", Cancel, and a bar emptying over 3 s, linearly, on the UI thread (`ui::countdown_bar`, an animated value: no commit per frame; screen readers hear the seconds left); the device not the closest for a moment, the bar holds where it is for up to 400 ms rather than leave; it leaves when sent, cancelled (Cancel, Escape) or withdrawn | Appears at once; the bar steps once a second |
 
 ### Home
 
@@ -163,19 +163,20 @@ remaining check.
 
 | Change | Motion | Reduced |
 |---|---|---|
-| Send / Receive / Save all: hover and press | Home's hero button: gradient deepens `instant`; scale 0.97 `fast`, soft settle | Deepens only |
+| Send / Receive / Save all / Cancel / Done: hover and press | Home's hero button: deepens `instant`; scale 0.97 `fast`, soft settle | Deepens only |
 | Other buttons: hover and press | `ui` washes `instant`; scale 0.97 `fast` | Washes only |
-| No invitation yet | The radar pings round the link mark every `ping` | Three still circles |
-| An invitation pasted | The radar gives way to the device's face, popping in (ZoomIn) with its check; the field stays | Appears at once |
-| Unusable text | The words under the radar turn into the reason, with the alert mark | Instant |
+| No device yet | The radar's sweep turns round this browser's avatar | Still rings |
+| A device's invitation pasted | The sheet slides down with its scrim; the device's face takes its orbit (`ui::orbiting`), the sweep stops; the heading becomes *To* the device | Sheet and face appear at once |
+| Send with nothing chosen, Add more | *What to send* slides up from the bottom over a scrim (a card rising on a wide window); swiped down, the scrim or Close dismisses it | Fades |
+| Files or text added, no device yet | *What to send* slides down and *Invitation* slides up | Fades |
+| Receive, Change | *Invitation* slides up, the field focused on a computer | Fades |
+| Unusable text | The reason shows under the field, with the alert mark | Instant |
 | Field focus | Border becomes `ring` in `instant` | Instant |
-| Write text | The field rises in (FadeInUp); the picture leaves | Appears at once |
-| A file chosen or removed | Its row appears or leaves with the list; the count beside Files changes | Instant |
-| Send or Receive | The cards give way to one card for the step, rising in (FadeInUp): reaching (the radar round the device's face), the number (popping in), the progress, the outcome | Appears at once |
+| A file chosen or removed | Its row appears or leaves with the group; the count beside Files changes | Instant |
+| Send or Receive starts | The heading and files give way to the step, rising in (FadeInUp): reaching (the radar sweeping round the device), the number to compare, the progress ring, the outcome; the bottom button becomes Cancel | Appears at once |
 | Progress | `ui::progress_ring` draws round to the percentage in its middle, each update | Same (a value) |
 | Waiting for the other side | A small spinner beside the words | Pulses |
-| Done, failed or received | The apps' illustration pops in (ZoomIn) | Appears at once |
-| A device's invitation to receive | The heading and the button become Receive's; the files card leaves, the column narrows | Instant |
+| Done, failed or received | The apps' illustration pops in (ZoomIn); the bottom button becomes Done, Try again, or Done and Save all | Appears at once |
 | Page loading (before the app runs) | NSH's spinner in the primary color under the icon | Still |
 
 ### Sending to a browser (the apps)
@@ -185,7 +186,7 @@ remaining check.
 | Layout | Receive's pass card (`ui::pass`): the avatar, the name, *Waiting for it to be opened…* with a spinner, the QR code and two lines of help; under it Copy browser link (filled, when a browser can open it) and Copy invitation as round icon buttons (`ui::icon_action`, named and with tooltips), the direct-link group, and Cancel | — |
 | A browser opens the invitation | The invitation card gives way to the transfer's progress | Instant |
 
-### Sharing with a browser on this network (ADR-028)
+### Sharing with a browser on this network (ADR-029)
 
 | Change | Motion | Reduced |
 |---|---|---|
@@ -193,11 +194,11 @@ remaining check.
 | Layout | A browser asking first, as a card on `muted` (globe glyph, "Chrome on Windows wants to connect", its address and what it can do, Not now / Allow); "On the computer, open this in a browser:" and the address in bold headline type with Copy (round, tooltip) and a 96 pt QR code for a phone; the network made, as a card (Wi-Fi QR code, its name, password), or "No Wi-Fi in common? Make one"; "Connected: …" with a green dot; the unencrypted note in caption type; the internet instead (Send); Stop sharing | — |
 | A browser asks, is allowed | Its card appears and goes in place (no motion of its own) | Same |
 
-### The page a device serves (ADR-028)
+### The page a device serves (ADR-029)
 
 | Change | Motion | Reduced |
 |---|---|---|
-| Layout | The brand, then waiting ("Waiting for Studio", the waiting art) until let in; then "Connected to Studio on this network", "From Studio" with each file (kind glyph, name, size, Download as a small secondary capsule) and Download all, "Send to Studio" with the files chosen, Choose files and Send; how sending goes in a line under them. One column at most 560 pt, centered | — |
+| Layout | The internet page's head (the brand, and this browser on Home's status capsule), without its radar, then waiting ("Waiting for Studio", the waiting art) until let in; then "Connected to Studio on this network", "From Studio" with each file (kind glyph, name, size, Download as a small secondary capsule) and Download all, "Send to Studio" with the files chosen, Choose files and Send; how sending goes in a line under them. One column at most 520 pt (the internet page's), centered | — |
 | Download | The browser's own download; a toast for Download all | Same |
 
 ### Library (media browser)
@@ -239,7 +240,7 @@ remaining check.
 | Change | Motion | Reduced |
 |---|---|---|
 | Request arrives | `ui::sheet` slides up from the bottom while the scrim fades | Appears at once |
-| What comes (ADR-027) | Still, part of the sheet: one item a card on `muted` (its picture 56 pt in a rounded square, or its kind's glyph; the name in semibold, two lines; its size), several a list on `muted` (36 pt picture or kind, the name ending in "…" before its size) that scrolls past about three and a half rows on phones (220 pt on computers); "and 12 more" past fifty | — |
+| What comes (ADR-028) | Still, part of the sheet: one item a card on `muted` (its picture 56 pt in a rounded square, or its kind's glyph; the name in semibold, two lines; its size), several a list on `muted` (36 pt picture or kind, the name ending in "…" before its size) that scrolls past about three and a half rows on phones (220 pt on computers); "and 12 more" past fifty | — |
 | Trust this device | Shown with the request, on (accepting trusts the device: its next transfers need no answer) | — |
 | Options open | Options group (what to do with a file already there) appears below | Instant |
 | Accept, Decline: press | Scale 0.97 | — |
@@ -279,7 +280,7 @@ remaining check.
 | Sounds (Receiving) | A switch: a chime for a request and for a finished transfer, played in front; the notification's in the background | — |
 | This computer (desktops) | Keep in the menu bar, Open at login (switches; the login item's state read from the system), Shortcut to send (Off and two keys as a segmented control under its title; "In use by another app: choose another" in the destructive color when refused) | — |
 
-### My Devices (ADR-025)
+### My Devices (ADR-026)
 
 | Change | Motion | Reduced |
 |---|---|---|
@@ -321,9 +322,10 @@ chip say whether the device is visible). Tab reaches every control, and
 the ring shows where the focus is.
 
 On the web the page is one column read top to bottom: the brand is the
-page's header, the heading names the task, the field is labelled
-Invitation, every icon button has its name (Remove, Save with the file's
-name), the verification number reads as "Verification number" and the
+page's header, the browser's capsule reads "This browser: …", the
+heading names the task, the sheets are titled (What to send, Invitation)
+and each has Close, the field is labelled Invitation, every icon button
+has its name (Paste, Remove, Save with the file's name), the verification number reads as "Verification number" and the
 digits, and the progress ring says its percentage. Status never rests on
 color alone: the unusable invitation has the alert mark and words, the
 chosen device its name and "Encrypted end to end".

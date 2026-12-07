@@ -10,6 +10,55 @@ fn pick(color: AdaptiveColor) -> Hsla {
     if dark() { color.dark } else { color.light }
 }
 
+/// A thin bar that empties as a countdown runs: `left` is the share of
+/// the time left (1 full, 0 empty), an animated value the caller runs on
+/// the UI thread (keyframes to 0, linear), so the bar moves every frame with
+/// no commit (NSH's performance guide: animate natively, never a signal
+/// written every frame). The fill is the track's width, slid left by the
+/// share gone, so its rounded end stays round. Screen readers hear a
+/// progress bar named `label` with `seconds()` left, which changes once a
+/// second.
+pub fn countdown_bar(
+    left: AnimatedValue,
+    seconds: impl Fn() -> u32 + 'static,
+    label: &'static str,
+) -> View {
+    // The track's width, for the fill's offset: set as it is laid out.
+    let width = animated_value(0.0);
+    view()
+        .accessible(true)
+        .role(AccessibilityRole::Progressbar)
+        .label(label)
+        .accessibility_value(move || {
+            let s = seconds();
+            Some(nsh_core::AccessibilityValue {
+                min: None,
+                max: None,
+                now: None,
+                text: Some(
+                    match s {
+                        1 => "1 second left".to_owned(),
+                        s => format!("{s} seconds left"),
+                    }
+                    .into(),
+                ),
+            })
+        })
+        .h(px(4.0))
+        .w_full()
+        .rounded(px(radius::FULL))
+        .bg(move || theme().muted)
+        .overflow_hidden()
+        .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
+        .child(
+            view()
+                .size_full()
+                .rounded(px(radius::FULL))
+                .bg(move || theme().primary)
+                .bind_translate_x(&left.sub(1.0).mul(&width)),
+        )
+}
+
 /// A circular progress ring of `side` points, the fraction in `value`.
 pub fn progress_ring(
     value: impl Fn() -> f64 + Copy + 'static,

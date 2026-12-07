@@ -78,7 +78,7 @@ enum Cmd {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
     },
-    /// Share with a browser on this network, with no internet (ADR-028):
+    /// Share with a browser on this network, with no internet (ADR-029):
     /// prints the address to open (http://…:8080); the browser downloads
     /// `paths` (none: it only sends here). Each browser is asked about
     /// first, and what it sends is a request, unless --allow-all / --yes.
@@ -211,7 +211,7 @@ static MAX_RATE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
 static REMOTE: std::sync::OnceLock<Option<dexdrop_net::remote::RemoteConfig>> =
     std::sync::OnceLock::new();
 
-/// Shares with a browser on this network until interrupted (ADR-028).
+/// Shares with a browser on this network until interrupted (ADR-029).
 async fn share(
     state: PathBuf,
     paths: Vec<PathBuf>,

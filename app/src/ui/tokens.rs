@@ -207,7 +207,7 @@ pub fn tone_color(tone: Tone) -> AdaptiveColor {
 #[cfg(test)]
 mod tests {
     /// Every color of `theme.json` reads (the runtime would only log one it
-    /// leaves out), and dark is the calm near-black of ADR-026: depth from
+    /// leaves out), and dark is the calm near-black of ADR-027: depth from
     /// lightness, hairlines of white at a few percent, no pure white text.
     #[test]
     fn the_theme_reads_whole() {

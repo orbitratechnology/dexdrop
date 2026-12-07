@@ -1,4 +1,4 @@
-//! The browser page served by a device on the local network (ADR-028):
+//! The browser page served by a device on the local network (ADR-029):
 //! opened at `http://<the device>:<port>`, with no internet. The device
 //! lets this browser in first; then its files download as the browser's
 //! own downloads (to disk, any size), and files chosen here go to it as
@@ -216,10 +216,12 @@ pub fn page(origin: String) -> impl IntoElement {
             scroll().flex_1().w_full().child(
                 view()
                     .w_full()
-                    .max_w(px(560.0))
+                    .max_w(px(crate::web::COLUMN))
                     .self_center()
                     .gap(px(space::L))
-                    .child(crate::web::brand())
+                    // The internet page's head: the icon and name, and which
+                    // browser this is, as the device will see it.
+                    .child(crate::web::header(crate::web::this_browser_name()))
                     .child(dynamic(body)),
             ),
         )

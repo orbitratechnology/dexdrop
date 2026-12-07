@@ -1168,7 +1168,7 @@ fn request_sheet(r: IncomingRequest) -> impl IntoElement {
         },
     );
     let enough = r.enough_space();
-    // A browser on the local network (ADR-028): no device key, so no number
+    // A browser on the local network (ADR-029): no device key, so no number
     // to compare and nothing to trust.
     let browser = r.route == dexdrop_core::api::Route::LocalBrowser;
     let trusted = r.trusted || browser;

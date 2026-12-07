@@ -361,7 +361,7 @@ pub enum Message {
         item_id: [u8; 16],
         outcome: crate::clipboard::ClipOutcome,
     },
-    /// My Devices (ADR-025), instead of an offer: the sender asks to be one
+    /// My Devices (ADR-026), instead of an offer: the sender asks to be one
     /// of the receiver's own devices (trusted both ways, kept connected),
     /// and whether to share the clipboard. Both screens show the session's
     /// number; the receiver's user confirms.
@@ -376,7 +376,7 @@ pub enum Message {
         accepted: bool,
         clipboard: bool,
     },
-    /// A kept connection to one of my devices is still there (ADR-025):
+    /// A kept connection to one of my devices is still there (ADR-026):
     /// first on a connection with nothing to send yet, then while idle.
     Ping,
     /// The answer to [`Message::Ping`].

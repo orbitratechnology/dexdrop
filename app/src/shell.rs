@@ -272,7 +272,7 @@ pub fn shell() -> impl IntoElement {
             drop_hint,
         ))
         .child(pages::transfer::request_overlay())
-        // My Devices (ADR-025): adding one, and a device asking.
+        // My Devices (ADR-026): adding one, and a device asking.
         .child(pages::mine::add_sheet())
         .child(pages::mine::request_sheet())
         .child(pages::webshare::sheet())

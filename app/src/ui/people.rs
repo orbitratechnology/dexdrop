@@ -95,10 +95,16 @@ pub fn avatar(
     diameter: f32,
 ) -> View {
     let badge = (diameter * 0.38).max(16.0);
+    // The face and the badge are made again only when what they show
+    // changes: callers read a peer or a transfer, which changes with every
+    // signal reading and progress tick (NSH's performance guide: rows made
+    // again on each change are views created again).
+    let look = computed(move || (name(), chosen()));
+    let kind = computed(platform);
     view()
         .size(px(diameter))
         .child(dynamic(move || {
-            face(&name(), chosen().as_deref(), diameter)
+            look.with(|(name, chosen)| face(name, chosen.as_deref(), diameter))
         }))
         .child(
             view()
@@ -106,7 +112,7 @@ pub fn avatar(
                 .right(px(-2.0))
                 .bottom(px(-2.0))
                 .child(dynamic(move || {
-                    badge_disc(badge + 4.0, os_badge(&platform(), badge * 0.62))
+                    kind.with(|p| badge_disc(badge + 4.0, os_badge(p, badge * 0.62)))
                 })),
         )
 }

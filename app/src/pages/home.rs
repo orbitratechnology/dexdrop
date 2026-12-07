@@ -42,7 +42,7 @@ pub fn page() -> impl IntoElement {
                     },
                     active,
                 ))
-                // My own devices first: always connected (ADR-025).
+                // My own devices first: always connected (ADR-026).
                 .child(super::mine::home_section())
                 .child(nearby())
                 .child(far_devices())
@@ -489,7 +489,7 @@ fn me() -> impl IntoElement {
 /// Devices this one exchanged files with, not on this network: reached over
 /// the internet.
 fn far_devices() -> impl IntoElement {
-    // My devices have their own section (ADR-025).
+    // My devices have their own section (ADR-026).
     let far = move || {
         engine::peers().with(|engine::Peers(peers)| {
             peers

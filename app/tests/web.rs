@@ -193,7 +193,7 @@ fn start_shot(w: f32, h: f32) -> (Headless, tempfile::TempDir, shot::Camera) {
     config.environment.platform = Some("web");
     let mut app = Headless::start(config).unwrap();
     let camera = shot::Camera::attach(&mut app);
-    app.wait_for("Send to a device").unwrap();
+    app.wait_for("Send and receive").unwrap();
     (app, dir, camera)
 }
 
@@ -220,26 +220,28 @@ fn shots() -> std::path::PathBuf {
     out
 }
 
-/// A pasted invitation and two chosen files go to the device: the page
-/// names it, sends as this browser, and says what arrived. The spent
-/// invitation and the files are cleared for the next sending.
+/// Send first: the files, then the device's invitation, which sends them
+/// at once (Send was the tap). The page names the device, sends as this
+/// browser, and says what arrived; the spent invitation and the files are
+/// cleared for the next sending.
 #[test]
 fn a_browser_sends_chosen_files_with_a_pasted_invitation() {
     let (mut app, _dir, camera) = start_shot(1100.0, 800.0);
     let out = shots();
     camera.shoot(&mut app, &out, "desktop-empty");
-    assert!(!app.screen().enabled("id:web-send").unwrap());
-    app.set_clipboard(Some(invitation("Desk", true)));
-    app.press("id:web-paste").unwrap();
-    app.wait_for_within("To Desk", WAIT).unwrap();
+    // Nothing chosen: Send asks what to send.
+    app.press("id:web-send").unwrap();
+    app.wait_for_within("id:web-choose", WAIT).unwrap();
+    camera.shoot(&mut app, &out, "desktop-add");
     app.on_pick(|_| vec![picked("notes.txt", 70_000), picked("photo.jpg", 1_200_000)]);
     app.press("id:web-choose").unwrap();
     app.wait_for_within("photo.jpg", WAIT).unwrap();
     assert!(app.shows("notes.txt"));
-    assert!(app.screen().enabled("id:web-send").unwrap());
-    camera.shoot(&mut app, &out, "desktop-ready");
-
-    app.press("id:web-send").unwrap();
+    // No device yet: its invitation comes next.
+    app.wait_for_within("id:web-invitation", WAIT).unwrap();
+    camera.shoot(&mut app, &out, "desktop-invitation");
+    app.set_clipboard(Some(invitation("Desk", true)));
+    app.press("id:web-paste").unwrap();
     app.wait_for_within("Sent 2 files to Desk", WAIT).unwrap();
     camera.shoot(&mut app, &out, "desktop-done");
     let asked = asked("Desk");
@@ -255,26 +257,33 @@ fn a_browser_sends_chosen_files_with_a_pasted_invitation() {
     assert_eq!(asked[0].browser, "Web browser");
 
     app.press("id:web-again").unwrap();
-    app.wait_for_within("id:web-choose", WAIT).unwrap();
-    assert_eq!(
-        app.screen().input_text("id:web-invitation").unwrap(),
-        Some("")
-    );
+    app.wait_for_within("id:web-receive", WAIT).unwrap();
+    assert!(app.shows("Send and receive"));
     assert!(!app.shows("photo.jpg"));
 }
 
-/// While the device asks its user, the page shows the number to compare,
-/// and Cancel goes back with the invitation and the files kept.
+/// The device first (its invitation pasted from Receive's sheet), then
+/// the files; Send sends. While the device asks its user, the page shows
+/// the number to compare, and Cancel goes back with the device and the
+/// files kept.
 #[test]
 fn the_page_shows_the_number_to_compare_and_can_cancel() {
     let (mut app, _dir, camera) = start_shot(390.0, 760.0);
     let out = shots();
-    app.type_text("id:web-invitation", &invitation("Slow", true))
-        .unwrap();
+    app.press("id:web-receive").unwrap();
+    app.type_text(
+        "id:web-invitation",
+        &format!("{}\n", invitation("Slow", true)),
+    )
+    .unwrap();
     app.wait_for_within("To Slow", WAIT).unwrap();
+    app.wait_until("the sheet to go", WAIT, |s| {
+        !s.matches("id:web-invitation").unwrap_or(true)
+    })
+    .unwrap();
+    assert!(app.shows("Encrypted end to end"));
+    app.press("id:web-send").unwrap();
     app.on_pick(|_| vec![picked("a.bin", 10)]);
-    // On a phone the files are under the device, as a person scrolls to.
-    app.scroll("id:web-choose", px(400.0)).unwrap();
     app.press("id:web-choose").unwrap();
     app.wait_for_within("a.bin", WAIT).unwrap();
     camera.shoot(&mut app, &out, "phone-ready");
@@ -294,77 +303,83 @@ fn the_page_shows_the_number_to_compare_and_can_cancel() {
 #[test]
 fn a_declined_sending_says_why() {
     let (mut app, _dir) = start(1100.0, 800.0);
-    app.type_text("id:web-invitation", &invitation("Busy", true))
-        .unwrap();
+    app.press("id:web-send").unwrap();
     app.on_pick(|_| vec![picked("b.bin", 10)]);
     app.press("id:web-choose").unwrap();
-    app.wait_for_within("b.bin", WAIT).unwrap();
-    app.press("id:web-send").unwrap();
+    app.wait_for_within("id:web-invitation", WAIT).unwrap();
+    app.type_text(
+        "id:web-invitation",
+        &format!("{}\n", invitation("Busy", true)),
+    )
+    .unwrap();
     app.wait_for_within("Busy did not accept", WAIT).unwrap();
     assert!(app.shows("The other device declined the transfer."));
     app.press("id:web-again").unwrap();
-    app.wait_for_within("id:web-invitation", WAIT).unwrap();
-    assert_eq!(
-        app.screen().input_text("id:web-invitation").unwrap(),
-        Some("")
-    );
+    app.wait_for_within("id:web-send", WAIT).unwrap();
+    // The device is gone; the files stay for another one.
+    assert!(app.shows("Send and receive"));
+    assert!(app.shows("b.bin"));
 }
 
 /// Text that is not an invitation, or one with no relay (the device has
-/// transfers over the internet off), says what to do, and Send stays off.
+/// transfers over the internet off), says what to do, and the sheet stays.
 #[test]
 fn an_unusable_invitation_says_what_to_do() {
     let (mut app, _dir) = start(1100.0, 800.0);
-    app.on_pick(|_| vec![picked("c.bin", 10)]);
-    app.press("id:web-choose").unwrap();
-    app.wait_for_within("c.bin", WAIT).unwrap();
-
+    app.press("id:web-receive").unwrap();
     app.type_text("id:web-invitation", "hello").unwrap();
     app.wait_for_within("id:web-invitation-error", WAIT)
         .unwrap();
-    assert!(!app.screen().enabled("id:web-send").unwrap());
+    assert!(app.screen().matches("id:web-invitation").unwrap());
 
     app.clear("id:web-invitation").unwrap();
-    app.type_text("id:web-invitation", &invitation("Offline", false))
-        .unwrap();
+    app.type_text(
+        "id:web-invitation",
+        &format!("{}\n", invitation("Offline", false)),
+    )
+    .unwrap();
     app.wait_for_within(
         "Offline cannot be reached from a browser: turn on transfers over the internet on it, \
          then copy a new invitation.",
         WAIT,
     )
     .unwrap();
-    assert!(!app.screen().enabled("id:web-send").unwrap());
+    assert!(app.screen().matches("id:web-invitation").unwrap());
 }
 
-/// Text written on the page goes as a text file named by its first line.
+/// Text written in the sheet goes as a text file named by its first line.
 #[test]
 fn written_text_goes_as_a_text_file() {
     let (mut app, _dir) = start(1100.0, 800.0);
-    app.type_text("id:web-invitation", &invitation("Desk", true))
-        .unwrap();
+    app.press("id:web-send").unwrap();
     app.press("id:web-text").unwrap();
     app.wait_for_within("id:web-text-entry", WAIT).unwrap();
     app.type_text("id:web-text-entry", "Gate code 4821\nsee you")
         .unwrap();
     app.press("id:web-add-text").unwrap();
     app.wait_for_within("Gate code 4821.txt", WAIT).unwrap();
-    assert!(app.screen().enabled("id:web-send").unwrap());
+    app.wait_for_within("id:web-invitation", WAIT).unwrap();
+    app.type_text(
+        "id:web-invitation",
+        &format!("{}\n", invitation("Notes", true)),
+    )
+    .unwrap();
+    app.wait_for_within("Sent 1 file to Notes", WAIT).unwrap();
 }
 
-/// The device's invitation to send to a browser: the page says it
-/// receives, asks for no files, shows the number while it receives, and
-/// then each file to save, or all of them.
+/// The device's invitation to send to a browser, pasted: the page
+/// receives at once (no files to choose), and then shows each file to
+/// save, or all of them.
 #[test]
 fn a_browser_receives_from_a_device_and_saves_the_files() {
     let (mut app, _dir, camera) = start_shot(1100.0, 800.0);
     let out = shots();
-    app.type_text("id:web-invitation", &invitation_to_receive("Laptop"))
-        .unwrap();
-    app.wait_for_within("From Laptop", WAIT).unwrap();
-    assert!(app.shows("Receive from a device"));
-    assert!(!app.screen().matches("id:web-choose").unwrap());
-    camera.shoot(&mut app, &out, "desktop-receive-ready");
     app.press("id:web-receive").unwrap();
+    app.type_text(
+        "id:web-invitation",
+        &format!("{}\n", invitation_to_receive("Laptop")),
+    )
+    .unwrap();
     app.wait_for_within("Received 2 files from Laptop", WAIT)
         .unwrap();
     assert!(app.shows("map.png"));
@@ -381,13 +396,10 @@ fn a_browser_receives_from_a_device_and_saves_the_files() {
         .collect();
     assert_eq!(mine, ["notes.txt", "map.png", "notes.txt"]);
 
-    // Spent: the field is empty again.
+    // Spent: the page is back to its start.
     app.press("id:web-again").unwrap();
-    app.wait_for_within("id:web-invitation", WAIT).unwrap();
-    assert_eq!(
-        app.screen().input_text("id:web-invitation").unwrap(),
-        Some("")
-    );
+    app.wait_for_within("id:web-receive", WAIT).unwrap();
+    assert!(!app.shows("map.png"));
 }
 
 /// Opened from a device's link to take its files, the page receives at
@@ -416,9 +428,12 @@ fn a_link_to_take_files_receives_at_once() {
 #[test]
 fn too_much_for_a_browser_says_so() {
     let (mut app, _dir) = start(390.0, 760.0);
-    app.type_text("id:web-invitation", &invitation_to_receive("Huge"))
-        .unwrap();
     app.press("id:web-receive").unwrap();
+    app.type_text(
+        "id:web-invitation",
+        &format!("{}\n", invitation_to_receive("Huge")),
+    )
+    .unwrap();
     app.wait_for_within("Too much to take from Huge", WAIT)
         .unwrap();
 }
@@ -448,7 +463,7 @@ fn start_as(
     }
     let mut app = Headless::start(config).unwrap();
     let camera = shot::Camera::attach(&mut app);
-    app.wait_for("Send to a device").unwrap();
+    app.wait_for("Send and receive").unwrap();
     (app, dir, camera)
 }
 
@@ -464,43 +479,69 @@ fn frame(app: &Headless, selector: &str) -> (f32, f32, f32, f32) {
 }
 
 /// The page is the apps' Home on every screen: the icon and name, the
-/// browser's capsule, the device and the files in cards, Send at the
-/// bottom. On a phone its targets are a finger's (44 pt) and nothing is cut
-/// at 320 pt; a desktop's mouse gets compact controls, and a wide window
-/// puts the device and the files side by side. Pictures in light and dark
-/// (`phone-home`, `dark/phone-home`, `wide-home`).
+/// browser's capsule, the radar with this browser in its middle, and Send
+/// and Receive side by side at the bottom, where a thumb rests. The
+/// invitation and what to send come up in sheets. On a phone its targets
+/// are a finger's and nothing is cut at 320 pt; on a computer the page is
+/// a centered column. Pictures in light and dark (`phone-home`,
+/// `phone-invitation`, `phone-add`, `wide-home`, and `dark/` of each).
 #[test]
 fn the_page_is_the_apps_home_on_every_screen() {
     let out = shots();
-    let (mut app, _dir, camera) = start_as(390.0, 844.0, false, false);
-    assert!(app.screen().matches("id:brand").unwrap());
-    assert!(app.shows("This browser: Web browser"));
-    let paste = frame(&app, "id:web-paste");
-    assert!(paste.3 >= 44.0, "Paste is a finger's target: {paste:?}");
-    let field = frame(&app, "id:web-invitation");
-    assert!(field.3 >= 44.0, "the field is a finger's target: {field:?}");
-    // Send floats at the bottom, as wide as the column, clear of the edge.
-    let send = frame(&app, "id:web-send");
-    assert!(send.1 + send.3 <= 844.0 - 16.0 + 0.5, "{send:?}");
-    assert!(send.2 >= 390.0 - 2.0 * 16.0 - 0.5, "{send:?}");
-    // Stacked: the files under the device.
-    app.scroll("id:web-choose", px(400.0)).unwrap();
-    assert!(frame(&app, "id:web-choose").1 > frame(&app, "id:web-paste").1);
-    app.scroll("id:web-choose", px(-400.0)).unwrap();
-    camera.shoot(&mut app, &out, "phone-home");
-    drop(app);
+    for dark in [false, true] {
+        let dir = if dark { out.join("dark") } else { out.clone() };
+        let (mut app, _dir, camera) = start_as(390.0, 844.0, false, dark);
+        assert!(app.screen().matches("id:brand").unwrap());
+        assert!(app.screen().matches("id:radar").unwrap());
+        assert!(app.shows("Web browser"));
+        // Send and Receive share the width at the bottom, clear of the edge.
+        let send = frame(&app, "id:web-send");
+        let receive = frame(&app, "id:web-receive");
+        assert!(send.3 >= 56.0 && receive.3 >= 56.0, "{send:?} {receive:?}");
+        assert!(send.1 + send.3 <= 844.0 - 16.0 + 0.5, "{send:?}");
+        assert!(
+            (send.1 - receive.1).abs() < 0.5,
+            "side by side: {send:?} {receive:?}"
+        );
+        assert!(
+            send.2 + receive.2 >= 390.0 - 2.0 * 16.0 - 12.0 - 0.5,
+            "{send:?} {receive:?}"
+        );
+        camera.shoot(&mut app, &dir, "phone-home");
 
-    let (mut app, _dir, camera) = start_as(390.0, 844.0, false, true);
-    camera.shoot(&mut app, &out.join("dark"), "phone-home");
-    drop(app);
+        // The invitation in its sheet: the field and Paste a finger's.
+        app.press("id:web-receive").unwrap();
+        app.wait_for_within("id:web-paste", WAIT).unwrap();
+        let field = frame(&app, "id:web-invitation");
+        assert!(field.3 >= 44.0, "the field is a finger's target: {field:?}");
+        assert!(frame(&app, "id:web-paste").3 >= 40.0);
+        camera.shoot(&mut app, &dir, "phone-invitation");
+        app.press("id:web-invite-close").unwrap();
+        app.wait_until("the sheet to go", WAIT, |s| {
+            !s.matches("id:web-invitation").unwrap_or(true)
+        })
+        .unwrap();
+
+        // What to send in its sheet: Files and Text, side by side.
+        app.press("id:web-send").unwrap();
+        app.wait_for_within("id:web-text", WAIT).unwrap();
+        let files = frame(&app, "id:web-choose");
+        let text = frame(&app, "id:web-text");
+        assert!(
+            (files.1 - text.1).abs() < 0.5 && files.3 >= 72.0,
+            "{files:?} {text:?}"
+        );
+        camera.shoot(&mut app, &dir, "phone-add");
+        drop(app);
+    }
 
     // The narrowest phone: nothing past either edge.
     let (app, _dir, _camera) = start_as(320.0, 640.0, false, false);
     for id in [
-        "id:web-invitation",
-        "id:web-paste",
         "id:web-browser",
         "id:web-send",
+        "id:web-receive",
+        "id:radar",
     ] {
         let (x, _, w, _) = frame(&app, id);
         assert!(
@@ -510,33 +551,98 @@ fn the_page_is_the_apps_home_on_every_screen() {
     }
     drop(app);
 
-    // A computer with a mouse: compact controls, the cards side by side
-    // in a centered column.
-    let (mut app, _dir, camera) = start_as(1280.0, 800.0, true, false);
-    let paste = frame(&app, "id:web-paste");
+    // A computer: the same page, a centered column.
+    for dark in [false, true] {
+        let dir = if dark { out.join("dark") } else { out.clone() };
+        let (mut app, _dir, camera) = start_as(1280.0, 800.0, true, dark);
+        let brand = frame(&app, "id:brand");
+        assert!(
+            ((brand.0 + brand.2 / 2.0) - 640.0).abs() < 1.0,
+            "centered: {brand:?}"
+        );
+        let send = frame(&app, "id:web-send");
+        let receive = frame(&app, "id:web-receive");
+        assert!(
+            receive.0 + receive.2 - send.0 <= 520.0,
+            "{send:?} {receive:?}"
+        );
+        camera.shoot(&mut app, &dir, "wide-home");
+    }
+}
+
+/// The page reads as a document where search engines and screen readers
+/// look (docs/web#search-engines): one first-level heading (the app's
+/// name), the page's heading under it, its summary a paragraph, the column
+/// the page's `<main>`, a footer whose links crawlers follow, and the tab's
+/// title the descriptive one `deploy/web/finish.py` writes for crawlers.
+#[test]
+fn the_page_reads_as_a_document_for_search_engines() {
+    fake();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+    config.data_dir = Some(dir.path().to_path_buf());
+    config.viewport = size(px(390.0), px(844.0));
+    config.environment.window = config.viewport;
+    config.environment.os = Os::Web;
+    config.environment.platform = Some("web");
+    let mut app = Headless::start(config).unwrap();
+    // The markup is the web's alone: read it from what the page mounts.
+    let mounted = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = mounted.clone();
+    app.observe(move |_, batch| {
+        let mut log = log.lock().unwrap();
+        log.extend(batch.items.iter().map(|item| format!("{item:?}")));
+    });
+    app.wait_for("Send and receive").unwrap();
+    app.settle();
+
+    let screen = app.screen();
+    assert_eq!(screen.accessibility_level("id:brand").unwrap(), Some(1));
+    assert_eq!(screen.accessibility_level("id:web-title").unwrap(), Some(2));
+    let mounted = mounted.lock().unwrap();
+    let has = |what: &[&str]| mounted.iter().any(|m| what.iter().all(|w| m.contains(w)));
+    assert!(has(&["web_element: Some(Main)"]), "the column is <main>");
     assert!(
-        paste.3 < 44.0 && paste.3 >= 24.0,
-        "compact with a mouse: {paste:?}"
+        has(&["\"web-summary\"", "web_element: Some(P)"]),
+        "the summary is a <p>"
     );
-    let device = frame(&app, "id:web-invitation");
-    let files = frame(&app, "id:web-choose");
     assert!(
-        files.0 > device.0 + device.2,
-        "side by side: {device:?} {files:?}"
+        has(&["\"web-footer\"", "web_element: Some(Footer)"]),
+        "the footer is a <footer>"
     );
-    let brand = frame(&app, "id:brand");
+    let privacy = format!("{}privacy.html", dexdrop_app::web::SITE);
+    for (id, href) in [
+        ("privacy", privacy.as_str()),
+        ("source", dexdrop_app::web::SOURCE),
+    ] {
+        assert!(
+            has(&[&format!("\"{id}\""), &format!("Some({href:?})")]),
+            "{id} links to {href}"
+        );
+    }
+    drop(mounted);
+
+    // The browser's tab says what the page is, as its <title> does.
+    let finish = include_str!("../../deploy/web/finish.py");
     assert!(
-        ((brand.0 + brand.2 / 2.0) - 640.0).abs() < 1.0,
-        "centered: {brand:?}"
+        finish.contains(&format!("TITLE = {:?}", dexdrop_app::web::TITLE)),
+        "finish.py's TITLE is the page's: {}",
+        dexdrop_app::web::TITLE
     );
-    camera.shoot(&mut app, &out, "wide-home");
-    let (mut app, _dir, camera) = start_as(1280.0, 800.0, true, true);
-    camera.shoot(&mut app, &out.join("dark"), "wide-home");
+
+    // At the page's foot, above Send and Receive, a press on a link opens
+    // it.
+    app.press("id:privacy").unwrap();
+    assert!(
+        app.screen().opened_urls().contains(&privacy),
+        "{:?}",
+        app.screen().opened_urls()
+    );
 }
 
 /// The internet page served from an address (a test's server, a computer's
 /// own copy) where no device answers `/dexdrop/hello` stays the internet
-/// page: not the local network's "this device stopped sharing" (ADR-028).
+/// page: not the local network's "this device stopped sharing" (ADR-029).
 #[test]
 fn an_address_with_no_device_is_the_internet_page() {
     fake();
@@ -554,6 +660,7 @@ fn an_address_with_no_device_is_the_internet_page() {
     config.environment.os = Os::Web;
     config.environment.platform = Some("web");
     let mut app = Headless::start_at_page(config, &format!("http://127.0.0.1:{port}/")).unwrap();
-    app.wait_for_within("Send to a device", WAIT).unwrap();
+    // The internet page's radar, with this browser in its middle.
+    app.wait_for_within("id:web-me", WAIT).unwrap();
     assert!(!app.shows("This device stopped sharing"));
 }

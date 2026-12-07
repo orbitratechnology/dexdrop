@@ -1,6 +1,6 @@
 [package]
 name = "dexdrop-webbundle"
-description = "The browser page (the app's web build) inside the native apps, for sharing with a browser on the local network (ADR-028)."
+description = "The browser page (the app's web build) inside the native apps, for sharing with a browser on the local network (ADR-029)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

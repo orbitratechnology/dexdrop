@@ -1,4 +1,4 @@
-//! My Devices (ADR-025) between two engines: paired once with no file sent
+//! My Devices (ADR-026) between two engines: paired once with no file sent
 //! (both see the same number, the other confirms), then kept connected
 //! both ways, the clipboard shared and files accepted without asking.
 

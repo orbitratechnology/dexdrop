@@ -1,5 +1,5 @@
 // DexDrop's page served by a device on the local network, with no internet
-// (ADR-028), in a real browser, driven by Playwright: the CLI shares
+// (ADR-029), in a real browser, driven by Playwright: the CLI shares
 // (`dexdrop share --allow-all --yes <file>`) and this script is the
 // computer's browser at its address.
 //

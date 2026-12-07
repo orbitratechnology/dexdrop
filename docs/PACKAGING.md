@@ -19,7 +19,8 @@ it runs.
 | `singleInstance` | `true` | Windows and Linux: launching DexDrop again hands the running app its command line (`next_second_instance`) and exits, so one engine owns the identity and the data; files named on it go to Send. macOS activates the running app itself |
 | `fileTypes` | one type, any file (`mimeTypes: ["*/*"]`, `contentTypes: ["public.data"]`) | Android's share sheet, macOS's Open With and Dock icon, iOS's "Open in": the files go to Send (FR-035). Windows and Linux match file types by extension, and this type lists none, so Open With does not offer DexDrop there |
 | `macos.infoPlist.LSApplicationCategoryType` | `public.app-category.utilities` | The App Store's and Finder's category |
-| `android.targetSdk` | `35` | NSH's default ("what Google Play requires", docs/packaging). Google Play's own policy moves each August; before a Play release, check whether it asks for 36 now (`platforms;android-36` in CI with it) |
+| `android.targetSdk` | `36` | Android 16, what Google Play requires of new apps and updates since 31 August 2026 (NSH's default is 35); CI installs `platforms;android-36`. The level moves each August: check Play's requirement before the summer's releases. The scanner keeps its Back and orientation under 36 (ADR-025) |
+| `android.allowBackup` | `false` | The app's data stays out of cloud backups and device-to-device transfers (NSH adds the data-extraction rules): the identity key is sealed by the Android Keystore and must not be copied to another phone (docs/PLAY.md, ADR-025) |
 | `android.permissions` | `REQUEST_INSTALL_PACKAGES` | Opening a received APK hands it to the system's installer |
 | `ios.infoPlist.NSCameraUsageDescription` | why DexDrop uses the camera | Scan QR (FR-024); `nsh-extra`'s `camera` feature would add a generic text |
 | `nsh` | `>=0.8.1, <0.9` | Every `nsh` command checks the CLI against it first and stops with one message, rather than build errors from another version |
@@ -107,6 +108,7 @@ first).
 | macOS | `nsh package app --target macos --build N` | `DexDrop.app`, ad hoc signed |
 | iOS simulator | `nsh package app --target ios-simulator --build N` | `DexDrop.app` |
 | Android | `nsh package app --target android --abi arm64-v8a,armeabi-v7a,x86_64 --build N [--keystore … --key-alias …]` | `DexDrop.apk` |
+| Android, Google Play | the same with `--format aab`, the upload keystore required | `DexDrop.aab` and its native debug symbols (`symbols/<abi>/libnsh.so`); `nsh publish android` uploads it (docs/PLAY.md) |
 | Web | `nsh package app --target web --build N` | `DexDrop/`, a static site; CI's `dexdrop-web` artifact adds `deploy/vercel/vercel.json` and drops the `.br`/`.gz` copies, ready to deploy on Vercel (`deploy/vercel/README.md`) |
 
 ## Signing
@@ -130,8 +132,12 @@ repository and somewhere safe: an app's updates must be signed with the
 same key for its whole life. CI decodes it to the runner's temporary
 folder, passes it to `nsh package --keystore`, and deletes it.
 
-For Google Play: `--format aab` (the upload key registered in Play App
-Signing) and `nsh publish android`.
+For Google Play the same key is the upload key: CI also builds the App
+Bundle with it (`--format aab`) and `nsh publish android` uploads it
+(docs/PLAY.md). Play App Signing then signs what phones install with
+Google's own key, so an APK from Releases and DexDrop from Google Play
+have different signatures: moving from one to the other takes an
+uninstall (the data goes with it).
 
 **iOS devices** need an Apple Distribution identity and an App Store
 provisioning profile for `dev.dexdrop.app`: `nsh package app --target ios
@@ -159,4 +165,18 @@ yet.
    `androiddebugkey`).
 3. iOS and macOS: the signing above, once there is an Apple developer
    account.
-4. Update `docs/RELEASE_NOTES.md`.
+4. Update `docs/RELEASE_NOTES.md` and `deploy/play/store/en-US/release_notes.txt`.
+5. Push a `v*` tag: CI builds and checks everything, publishes the GitHub
+   release and uploads the App Bundle to Google Play (docs/PLAY.md,
+   "Every release").
+
+## What NSH offers that DexDrop does not use
+
+NSH's [signed packages](https://nsh.dev/docs/signed-packages.md) and
+[OTA updates](https://nsh.dev/docs/ota-updates.md) deliver an app's TSX;
+DexDrop is Rust only, so every update is a new build from the stores or
+Releases, and there are no package keys to keep. Desktop self-updates
+([App Updates](https://nsh.dev/docs/app-updates.md), `nsh-updater` for
+Rust apps) wait for signed desktop builds, and `nsh.json` declares no
+`capabilities` (an app's own code may do everything). ADR-025 has the
+reasons.

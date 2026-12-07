@@ -1,5 +1,5 @@
 //! Sharing with a browser on the local network (docs/ARCHITECTURE.md
-//! ADR-028), as Xender Web does: this device serves the page and the files
+//! ADR-029), as Xender Web does: this device serves the page and the files
 //! itself at `http://<its address>:<port>`, on the network in common or one
 //! it hosts, so a computer's browser needs no internet. The page on the
 //! internet (ADR-012) stays the way when there is no network in common.

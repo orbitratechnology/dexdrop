@@ -86,6 +86,26 @@ fn taken(seen: &Seen) -> usize {
     seen.lock().unwrap().drain(..).map(|(_, n)| n).sum()
 }
 
+/// Steps the app until it sends nothing for two steps running: what the
+/// engine reports from its own thread (the radios, the key's store) has
+/// landed, however slow the machine (CI run 235 counted a late report in
+/// a tap's update). Bounded: a screen that never goes quiet fails here.
+fn quiet(app: &mut Headless, seen: &Seen) {
+    let mut still = 0;
+    for _ in 0..50 {
+        app.wait(Duration::from_millis(100)).unwrap();
+        if taken(seen) == 0 {
+            still += 1;
+            if still == 2 {
+                return;
+            }
+        } else {
+            still = 0;
+        }
+    }
+    panic!("the screen never went quiet");
+}
+
 /// A long history costs what a short one does: only the rows near the
 /// screen exist, so opening it is bounded; coming back to it from another
 /// tab rebuilds nothing (tabs stay mounted).
@@ -167,15 +187,15 @@ fn small_changes_send_small_updates() {
     let (mut app, _dir, seen) = start_with(3, true);
     app.press_key("mod+3").unwrap();
     app.wait_for("Privacy").unwrap();
-    app.wait(Duration::from_millis(800)).unwrap();
-    taken(&seen);
+    quiet(&mut app, &seen);
     app.press("id:rename").unwrap();
     app.wait(Duration::from_millis(300)).unwrap();
-    let rename = taken(&seen);
+    let steps: Vec<(String, usize)> = seen.lock().unwrap().drain(..).collect();
+    let rename: usize = steps.iter().map(|(_, n)| n).sum();
     eprintln!("rename field opened: {rename} mount items");
     // 37 before Save had an icon, 42 with it.
     assert!(
         rename <= 45,
-        "opening the rename field sent {rename} mount items"
+        "opening the rename field sent {rename} mount items, by step: {steps:?}"
     );
 }

@@ -107,7 +107,7 @@ pub enum Command {
     /// Universal Clipboard is on for (the engine decides whether it is a
     /// new copy: not one it just put there itself).
     ShareClipboard(crate::clipboard::ClipContent),
-    /// My Devices (ADR-025): asks the device `target` reaches (one nearby,
+    /// My Devices (ADR-026): asks the device `target` reaches (one nearby,
     /// or a code it shows) to be one of this user's own devices; both
     /// screens show the same number and it confirms ([`Event::Pairing`]).
     AddMyDevice {
@@ -151,7 +151,7 @@ pub enum Command {
     /// Turns transfers over the internet on or off (applies when the engine
     /// starts again; the app restarts it).
     SetInternet(bool),
-    /// Shares with a browser on the local network (ADR-028): serves the page
+    /// Shares with a browser on the local network (ADR-029): serves the page
     /// at `http://<this device>:<port>` with `paths` to download (none: the
     /// browser only sends), until [`Command::StopWebShare`] or half an hour
     /// with no request ([`Event::WebShare`]).
@@ -231,11 +231,11 @@ pub enum Route {
     Direct,
     /// The internet, through a relay server that forwards encrypted data.
     Relayed,
-    /// A browser on the local network, over plain HTTP (ADR-028).
+    /// A browser on the local network, over plain HTTP (ADR-029).
     LocalBrowser,
 }
 
-/// Sharing with a browser on the local network (ADR-028).
+/// Sharing with a browser on the local network (ADR-029).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebShare {
     /// What to open in the browser, the likeliest first:
@@ -289,7 +289,7 @@ impl WebNetwork {
     }
 }
 
-/// Adding one of my devices, on the device that asked (ADR-025).
+/// Adding one of my devices, on the device that asked (ADR-026).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Pairing {
     #[default]
@@ -308,7 +308,7 @@ pub enum Pairing {
     Failed(String),
 }
 
-/// A device asking to be one of mine (ADR-025).
+/// A device asking to be one of mine (ADR-026).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PairRequest {
     pub id: u64,
@@ -324,7 +324,7 @@ pub struct PairRequest {
     pub route: Route,
 }
 
-/// One of my devices, connected (ADR-025).
+/// One of my devices, connected (ADR-026).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceLink {
     pub peer_id: PeerId,
@@ -780,7 +780,7 @@ pub enum Event {
         peer_id: PeerId,
         outcome: crate::clipboard::ClipOutcome,
     },
-    /// Where adding one of my devices stands (ADR-025), on the device that
+    /// Where adding one of my devices stands (ADR-026), on the device that
     /// asked.
     Pairing(Pairing),
     /// A device asks to be one of mine; `None`: the question is gone

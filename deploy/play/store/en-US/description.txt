@@ -1,0 +1,27 @@
+DexDrop sends files between your own devices — Android phones, Windows, Mac and Linux computers, and any browser — directly and encrypted end to end, with no account and no cloud.
+
+HOW IT WORKS
+• Open DexDrop on both devices. On the same Wi-Fi they find each other; nearby phones also find each other over Bluetooth, even with no Wi-Fi in common.
+• Choose photos, videos, music, documents or apps, pick the device, and the other side is asked first. Nothing arrives without its owner's consent, unless they trust your device.
+• Far apart? Pair once with an 8-character code, a QR code or by tapping the phones together (NFC), then send over the internet.
+• Hold your phone close to another one and DexDrop offers to send to it, with a moment to cancel.
+
+PRIVATE BY DESIGN
+• No account, no sign-up, no ads, no tracking, no analytics.
+• Every transfer is encrypted end to end (TLS 1.3) with a key that never leaves your device. Both screens show the same 6-digit number, so you know who you are connected to.
+• Files go straight from device to device. Over the internet, when no direct path exists, a relay forwards encrypted data it cannot read.
+• Your history, trusted devices and settings stay on your phone.
+
+BUILT FOR BIG TRANSFERS
+• Any file type and any size, thousands of files at once.
+• Every piece is checked as it arrives; nothing is overwritten unless you choose Replace.
+• Pause and resume, automatic reconnection after a dropped connection, and transfers that keep going when you switch apps or turn the screen off.
+• Free space is checked before anything is received.
+
+MADE FOR ANDROID
+• Browse your photos, videos and music in the app and send them as they are, without copies; documents come through Android's own picker.
+• Share to DexDrop from any app's share sheet.
+• Received files go to Downloads.
+• Send an installed app to another phone; opening a received app hands it to Android's installer, which asks you first.
+
+DexDrop also runs on Windows, macOS and Linux, and in a browser at dexdrop.vercel.app.

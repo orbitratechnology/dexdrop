@@ -70,7 +70,13 @@ pub fn dev_assets() -> Option<std::path::PathBuf> {
 fn window_attributes() -> nsh_core::desktop::WindowAttributes {
     use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
     let mut attributes = WindowAttributes::default();
-    attributes.title = Some("DexDrop".to_owned());
+    // On the web the root window titles the browser's tab and its history:
+    // the page's own descriptive title, not the app's name alone.
+    attributes.title = Some(if os() == nsh_core::platform::Os::Web {
+        web::TITLE.to_owned()
+    } else {
+        "DexDrop".to_owned()
+    });
     attributes.min_size = Some(Some(nsh_core::geometry::size(px(360.0), px(560.0))));
     if ui::own_title_bar() {
         let mut bar = TitleBarOptions::default();

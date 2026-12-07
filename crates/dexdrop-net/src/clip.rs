@@ -125,7 +125,7 @@ pub(crate) enum Feed {
     Wake,
 }
 
-/// How often a kept link (one of my devices, ADR-025) says it is there
+/// How often a kept link (one of my devices, ADR-026) says it is there
 /// while idle.
 pub const KEEPALIVE: Duration = Duration::from_secs(25);
 

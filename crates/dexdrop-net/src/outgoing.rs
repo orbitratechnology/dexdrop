@@ -739,7 +739,7 @@ pub(crate) async fn connect_internet(ctx: &Ctx, id: PeerId) -> Result<Connected,
 /// Reaches the device `target` names every way a transfer would (the
 /// network in common, a Bluetooth hand-over and the network it gives, a
 /// code shown nearby, the internet), trying a few times: for adding one of
-/// my devices (ADR-025).
+/// my devices (ADR-026).
 pub(crate) async fn connect_target(ctx: &Ctx, target: &Target) -> Result<Connected, String> {
     let mut route = route_of(target)?;
     let mut last = String::from("The device could not be reached.");

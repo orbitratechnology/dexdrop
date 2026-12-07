@@ -1,4 +1,4 @@
-//! Sharing with a browser on the local network (ADR-028), headless on a
+//! Sharing with a browser on the local network (ADR-029), headless on a
 //! Mac (1040 × 720), the test as the computer's browser (HTTP over a
 //! socket), no internet:
 //!

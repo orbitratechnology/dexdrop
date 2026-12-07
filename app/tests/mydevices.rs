@@ -1,4 +1,4 @@
-//! My Devices in the app (ADR-025), headless on a Mac, with an engine in
+//! My Devices in the app (ADR-026), headless on a Mac, with an engine in
 //! the test as the user's phone ("Pixel"), which finds the Mac on the
 //! network. No file is ever sent between them.
 //!

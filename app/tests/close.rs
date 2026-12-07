@@ -140,6 +140,50 @@ fn a_device_held_close_is_sent_to_after_the_wait() {
     .unwrap();
 }
 
+/// The countdown's bar empties on the UI thread (an animated value, NSH's
+/// performance guide: never a signal written every frame): while it runs,
+/// the app sends only what screen readers hear once a second, not a
+/// commit per tick.
+#[test]
+fn the_countdown_runs_natively() {
+    let _room = room();
+    let Started {
+        mut app,
+        dir,
+        nearby,
+        ..
+    } = start(SETTINGS);
+    choose_a_file(&mut app, &dir);
+    nearby[0].set_rssi(-40);
+    app.wait_for_within("id:close-cancel", WAIT).unwrap();
+    app.settle();
+    let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    app.observe(move |_, batch| {
+        log.lock().unwrap().extend(
+            batch
+                .items
+                .iter()
+                .map(|i| format!("{:.160}", format!("{i:?}"))),
+        )
+    });
+    // A frame at a time, as a device runs it (one forward of 2 s would
+    // run every tick in one turn, and commit once).
+    for _ in 0..120 {
+        app.fast_forward(Duration::from_millis(1000 / 60)).unwrap();
+    }
+    assert!(app.screen().id("id:close-cancel").is_ok(), "sent early");
+    let items = seen.lock().unwrap().clone();
+    eprintln!("countdown: {} mount items in 2 s", items.len());
+    // A width every 50 ms before (76 in 2 s); now what screen readers
+    // hear as the seconds go.
+    assert!(
+        items.len() <= 8,
+        "{} mount items while counting down: {items:#?}",
+        items.len()
+    );
+}
+
 /// Cancel stops it: the file stays chosen, and the device is not offered
 /// again until it has moved away and come back.
 #[test]

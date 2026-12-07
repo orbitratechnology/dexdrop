@@ -136,7 +136,9 @@ plan() {
     emit "$(normalize "$platforms")" "$checks"
     return
   fi
-  if [ "$event" = pull_request ] || [ "$ref" = refs/heads/main ]; then
+  # A release tag (v1.2.0) builds and checks everything: its packages go
+  # to Releases and Google Play (the release and play jobs).
+  if [ "$event" = pull_request ] || [ "$ref" = refs/heads/main ] || [[ "$ref" == refs/tags/v* ]]; then
     echo "reason=$event to ${BASE_REF:-$ref}: everything" >&2
     emit "$(normalize all)" true
     return
@@ -248,6 +250,8 @@ self_test() {
     grep -qx "checks=false" <<<"$out" || { echo "FAIL: dispatch android" >&2; failed=1; }
   out=$(EVENT=push REF=refs/heads/main plan 2>/dev/null)
   [ "$(grep -c '=true' <<<"$out")" = 8 ] || { echo "FAIL: main runs everything" >&2; failed=1; }
+  out=$(EVENT=push REF=refs/tags/v1.0.0 plan 2>/dev/null)
+  [ "$(grep -c '=true' <<<"$out")" = 8 ] || { echo "FAIL: a release tag runs everything" >&2; failed=1; }
   out=$(EVENT=push REF=refs/heads/x MESSAGE=$'Fix\n\n[ci apple build]' plan 2>/dev/null)
   grep -qx "apple=true" <<<"$out" && grep -qx "engine=false" <<<"$out" &&
     grep -qx "checks=false" <<<"$out" || { echo "FAIL: [ci apple build]" >&2; failed=1; }

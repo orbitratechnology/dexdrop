@@ -845,8 +845,13 @@ build's page sends to them, and they send to it).
   natively with a link of their own (`web::use_link`). No tabs and no
   engine: a device's invitation, files (NSH's picker hands whole files, up
   to 512 MiB each, shared with the client rather than copied) or written
-  text, the verification number, progress. The browser's name for the
-  device comes from its user agent ("Firefox on Windows").
+  text, the verification number, progress. It is laid out as the apps'
+  Home (the radar, Send and Receive at the bottom) and asks in bottom
+  sheets (`ui::panel_sheet`): Send for what to send, then the invitation
+  when there is no device yet; Receive for the invitation alone. Paste
+  accepts at once, typing on Return, since a partly typed invitation can
+  read as a whole one. The browser's name for the device comes from its
+  user agent ("Firefox on Windows").
 - **An invitation a browser can use carries a relay.** One made before the
   device reached its home relay has none; the engine waits for the relay
   (up to a minute) and makes a new one, which the Receive page and the
@@ -878,6 +883,37 @@ build's page sends to them, and they send to it).
   once and loses what is still in flight (a refusal, `Complete`): devices
   keep an internet connection up to 3 s after its session for the other
   side to close it, and the browser closes its endpoint gracefully.
+- **Found and shared as a page (NSH's web docs, "Search engines").** A
+  Rust app has no `Head` (it is `nsh/web`'s, TSX), so the page's `<head>`
+  is finished in the files (`deploy/web/finish.py`): title, description,
+  canonical, Open Graph and Twitter cards with a 1200 × 630 image,
+  favicons (a 192 px one, a multiple of 48 as Google's results want, and
+  `favicon.ico` built from the packaged icons), and one JSON-LD graph:
+  the publisher, the site, the page and the `WebApplication` (its
+  features and screenshots). No ratings or reviews: Google's software
+  rich result asks for them and DexDrop has none to show, so the graph
+  describes and does not claim. The loading screen carries the app's
+  name and what it does (an `<h1>` and a `<p>`, fading in with the
+  spinner), the text a crawler that runs no WebAssembly reads; NSH
+  replaces it when the app draws or shows its error there. The app's own
+  markup reads as a document (headings by `accessibility_level`, `main`,
+  `p` and `footer` by `web_element`, the privacy policy and the source as
+  `Link`s with `href`s), and on the web the root window's title is the
+  page's descriptive title (`web::TITLE`, the same as `finish.py`'s;
+  `tests/web.rs` checks both), since that title replaces the document's
+  once the app runs.
+- **Installed, a full-height app, nothing cached by the page.** The
+  manifest is `standalone`, its colors the page's background (light; a
+  manifest has no dark one), with a maskable icon and narrow and wide
+  screenshots for the browsers' richer install dialog; no service worker
+  and no `launch_handler` (a link opened while a transfer runs must not
+  take over its window). The viewport is `viewport-fit=cover` and the
+  page pads by the safe area (`pl_safe_area_plus`, ...), so it runs from
+  edge to edge. The browser's bars take the page's color: `theme-color`
+  is the background in light and dark, and Safari 26, which ignores
+  `theme-color`, takes the `html` background, which the page sets per
+  scheme. iOS keeps `apple-mobile-web-app-status-bar-style` `default`:
+  `black-translucent` would draw white status text over the light page.
 
 
 ## ADR-013: Following nsh.dev's docs (0.7.2) — what changed and what did not
@@ -946,6 +982,7 @@ decisions; the commits carry the details.
   zero-size stacks that check misses).
 - *`android.targetSdk` stays 35*, NSH's documented default; Google Play's
   yearly requirement is checked before a Play release (PACKAGING).
+  Superseded by ADR-025: 36.
 - *One test binary for the app's tests* (docs/testing's `tests/app/main.rs`)
   waits for settings passed per app (`Root::new` props) instead of the
   environment variables the tests set now, which conflict within one
@@ -1887,7 +1924,7 @@ copied on one device is pasted on another with the normal paste, with as
 little to do as each system allows.
 
 - **Who.** Trusted devices only (the trust a transfer already made, or My
-  Devices' pairing, which needs no transfer: ADR-025),
+  Devices' pairing, which needs no transfer: ADR-026),
   opt-in: Settings › Universal Clipboard (`ClipboardSettings`, off by
   default: what is copied can be private), Images too, and each trusted
   device's *Share clipboard* (`TrustedPeer::clipboard`, on unless turned
@@ -1973,7 +2010,80 @@ little to do as each system allows.
   `tests/clipboard_phone.rs` (the iPhone's offer and its tap; Android's
   Settings).
 
-## ADR-025: My Devices — paired once, always connected
+## ADR-025: Delivery — Google Play first, one signed native app, no OTA
+
+Status: accepted (2026-12-06). Following nsh.dev's Packaging, Publishing,
+Signed Packages, OTA Updates, App Updates, Sandbox and Capabilities and
+Backward Compatibility guides (NSH 0.8), for the first store release.
+
+- **Google Play takes the App Bundle CI builds** (docs/PLAY.md): the
+  Android job also writes `--format aab` signed with the upload key (Play
+  App Signing re-signs what phones install), on `main`, `v*` tags and on
+  request; the `play` job uploads it with `nsh publish android` after the
+  emulator checks pass, to `PLAY_TRACK` (internal by default), behind the
+  `google-play` environment. A `v*` tag plans every job (`ci-plan.sh`), so
+  a release is always the full build with every check. The listing lives
+  in `deploy/play/store/en-US/` (NSH's store directory, passed with
+  `--store`: beside `nsh.json` the Linux package took Play's images for its
+  AppStream screenshots, at a doubled path, and failed: CI run 236), the images
+  rendered from the web page's look (`deploy/play/render.js`), the privacy
+  policy beside the web page (`deploy/web/static/privacy.html`).
+  Credentials only in repository secrets, never `nsh.json` (NSH's rule).
+- **`android.targetSdk` 36** (supersedes ADR-013's 35): Google Play
+  requires Android 16 for new apps and updates since 31 August 2026. Two
+  defaults change for the scanner activity, the one activity of DexDrop's
+  that holds an orientation and handles Back itself: predictive back no
+  longer calls `onBackPressed`, and screens of 600 dp and wider ignore
+  `portrait`. `crates/dexdrop-scan`'s manifest opts out of both
+  (`enableOnBackInvokedCallback="false"`,
+  `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY`) until the preview
+  follows the display's rotation, which Android 17 (API 37) will require.
+- **`android.allowBackup` false**: the identity's private key is sealed by
+  an Android Keystore key that a backup cannot carry; restoring the rest
+  on another phone would give it another phone's certificate and trust,
+  or a key it cannot open. NSH's data-extraction rules keep device-to-device
+  transfers out as well. A new phone is a new device, trusted again with
+  one accept (docs/SECURITY.md). `usesCleartextTraffic` stays off: the
+  app requests no plain HTTP (a browser on the network, ADR-029, asks the
+  engine's own server, which the setting does not govern).
+- **No signed packages and no OTA updates.** Both carry an app's TSX
+  (`nsh publish` builds the TSX bundle; OTA replaces it). DexDrop is
+  Rust only (`"rust": "."`, `"root": "App"`), and every change is native
+  code, which OTA cannot carry ("The app's Rust code … New app build").
+  Updates come from the stores and from Releases, so there are no root,
+  release or update keys to keep. If DexDrop ever has TSX screens, OTA's
+  keys and `updater.packages.roots` come with them.
+- **No self-updates yet** on the desktops. `nsh-updater` would serve them
+  for Rust apps through `Config::check` / `Download` /
+  `Installation::install`, over a transport the app supplies, with a
+  signed manifest (`nsh update-manifest --key`) on GitHub Releases. It
+  waits for signed desktop builds (Developer ID, Windows signing): an
+  update path that installs unsigned builds is not worth one more key to
+  keep.
+- **No `capabilities` in `nsh.json`.** An app without them may do
+  everything, which suits a standalone app whose code is all its own.
+  Capabilities restrict the calls into NSH's services that a host app
+  grants to code it did not write. DexDrop's networking is its own engine
+  (TLS, Iroh), outside NSH's `network` checks, and a missing capability
+  fails silently (logged once), which would break features without a
+  test noticing.
+- **Compatibility between versions**, DexDrop's counterpart to NSH's
+  promise that a built app keeps running. Devices on different versions
+  meet every day, so the wire protocol carries `PROTOCOL_VERSION` and
+  `MIN_PROTOCOL_VERSION` and negotiates the highest both speak
+  (`dexdrop_core::protocol`, tested). A change that an older device
+  cannot read raises the version and keeps the older form until
+  `MIN_PROTOCOL_VERSION` is raised on purpose. Stored files carry their own versions
+  (`identity.json` 1 → 2 is migrated on load), and settings take a
+  default for a field not written and ignore one they do not know, so an
+  update reads what the last version wrote and the reverse
+  (`a_version_1_file_still_loads`, `settings_from_another_version_still_load`). The
+  app's `id` never changes (its data lives under it); `build`
+  (versionCode) only grows, from CI's run number; NSH is pinned
+  (`"nsh": ">=0.8.1, <0.9"`, CI's `NSH_VERSION`), so a new minor version
+  of NSH is adopted deliberately (ADR-013).
+
+## ADR-026: My Devices — paired once, always connected
 
 Status: accepted (2026-12-06). Universal Clipboard first asked for a file
 sent each way to make two devices trust each other. Most copying is
@@ -2035,7 +2145,7 @@ once and then just work.
   that no device shows; Remove asked first), with headless pictures in
   `target/shots/mine`.
 
-## ADR-026: Dark is a calm near-black, raised by lightness and a hairline
+## ADR-027: Dark is a calm near-black, raised by lightness and a hairline
 
 Status: accepted (2026-12-06). Dark was neutral greys (oklch 0.13 page,
 0.185 cards, text 0.97). Three directions were weighed: a pure-black OLED
@@ -2074,7 +2184,7 @@ pictures in dark (`tests/library.rs`, `tests/passes.rs`) show the
 surfaces, though not the hairlines (the headless renderer draws no
 shadows or rings).
 
-## ADR-027: The question shows what comes, with pictures
+## ADR-028: The question shows what comes, with pictures
 
 Status: accepted (2026-12-06). The incoming request said "wants to send
 Holiday · 12 MB": the sender's label, nothing to see. The receiver already
@@ -2123,7 +2233,7 @@ photo as a card with its picture and name, several as a list of three with
 one picture and the folder's "2 files · 10 B", a long name ending before
 its size, Accept on screen; pictures in `target/shots/request`).
 
-## ADR-028: A browser on this network — the device serves the page (Xender Web style)
+## ADR-029: A browser on this network — the device serves the page (Xender Web style)
 
 Status: accepted (2026-12-06). A browser reached a device only through the
 page on the internet and the device's Iroh relay (ADR-012): both ways
@@ -2166,7 +2276,7 @@ is no network in common.
   device's user (`WebBrowser`, `Command::AllowBrowser`; at most 16 browsers
   and 3 waiting). What it sends is an ordinary request through
   `offer_arrived`, with `Route::LocalBrowser`, its name ("Chrome on
-  Windows") and the list (ADR-027), and no verification number or Trust: a
+  Windows") and the list (ADR-028), and no verification number or Trust: a
   browser has no key, and accepting never trusts it.
 - **Saving** reuses the receiver's rules: `pathsafe` components, the
   journal's "keep both" renames, a partial file (`partial_path`) written

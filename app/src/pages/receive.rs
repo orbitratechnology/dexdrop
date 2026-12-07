@@ -154,7 +154,7 @@ pub fn page() -> impl IntoElement {
             ))
             .child(actions())
             .child(link_options())
-            // A computer's browser sends here with no internet (ADR-028).
+            // A computer's browser sends here with no internet (ADR-029).
             .child(when(super::webshare::available, || {
                 ui::group()
                     .self_stretch()

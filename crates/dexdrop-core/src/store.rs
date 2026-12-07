@@ -228,7 +228,7 @@ pub struct TrustedPeer {
     /// on: on for a trusted device unless turned off for it.
     #[serde(default = "yes")]
     pub clipboard: bool,
-    /// One of the user's own devices (My Devices, ADR-025): paired once,
+    /// One of the user's own devices (My Devices, ADR-026): paired once,
     /// trusted on both sides, kept connected, its transfers accepted
     /// without asking.
     #[serde(default)]
@@ -387,6 +387,25 @@ mod tests {
         settings.device_name = "Desk".into();
         settings.save(&state.settings()).unwrap();
         assert_eq!(Settings::load(&state.settings()).device_name, "Desk");
+    }
+
+    /// What another version wrote still reads (ADR-025): fields an older
+    /// version did not write take their defaults, and fields a newer one
+    /// added are ignored, rather than every setting going back to its
+    /// default.
+    #[test]
+    fn settings_from_another_version_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateDir::new(dir.path());
+        std::fs::write(
+            state.settings(),
+            r#"{"device_name":"Desk","visible":false,"a_later_setting":{"on":true}}"#,
+        )
+        .unwrap();
+        let settings = Settings::load(&state.settings());
+        assert_eq!(settings.device_name, "Desk");
+        assert!(!settings.visible);
+        assert!(settings.internet, "a field not written takes its default");
     }
 
     #[test]

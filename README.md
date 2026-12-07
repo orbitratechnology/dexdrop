@@ -139,8 +139,8 @@ cargo run --release -p dexdrop-cli -- bench --mb 1024
 Testing follows NSH's recommendations, headless first: see
 [docs/TESTING.md](docs/TESTING.md).
 
-Android packaging needs the Android SDK (`platforms;android-35`,
-`build-tools;35.0.1`, `platform-tools`), an NDK (`ANDROID_NDK_HOME`), the Rust
+Android packaging needs the Android SDK (`platforms;android-36`,
+`build-tools;36.0.0`, `platform-tools`), an NDK (`ANDROID_NDK_HOME`), the Rust
 Android targets and `nsh component add android`. The APK is signed with the
 debug key unless `--keystore` is passed.
 

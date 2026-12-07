@@ -36,7 +36,7 @@ struct Present {
     /// The latest clipboard item from a device (ADR-024): a screen made
     /// after it came puts it on the clipboard while it is fresh.
     clip: Option<Event>,
-    /// My Devices (ADR-025): the asking's state, the question asked here,
+    /// My Devices (ADR-026): the asking's state, the question asked here,
     /// how my devices are connected.
     pairing: Option<Event>,
     pair_request: Option<Event>,

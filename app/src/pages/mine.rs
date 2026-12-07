@@ -1,4 +1,4 @@
-//! My Devices (docs/ARCHITECTURE.md ADR-025): the user's own devices,
+//! My Devices (docs/ARCHITECTURE.md ADR-026): the user's own devices,
 //! added once like Bluetooth accessories, then always connected, sharing
 //! the clipboard and sending files without asking.
 //!

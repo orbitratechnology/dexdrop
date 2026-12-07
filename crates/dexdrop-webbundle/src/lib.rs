@@ -1,4 +1,4 @@
-//! The browser page inside the native apps (ADR-028): the app's own web
+//! The browser page inside the native apps (ADR-029): the app's own web
 //! build, embedded at build time from `DEXDROP_WEB_BUNDLE` (see build.rs)
 //! and served by the engine to a browser on the local network, which opens
 //! `http://<this device>:<port>` with no internet.

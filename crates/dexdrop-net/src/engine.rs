@@ -93,7 +93,7 @@ pub struct EngineConfig {
     /// a device listed and not answering there, discovery stopping).
     #[doc(hidden)]
     pub discovered: Vec<DiscoveryEvent>,
-    /// The page served to a browser on the local network (ADR-028): this
+    /// The page served to a browser on the local network (ADR-029): this
     /// build's (`dexdrop_webbundle::BUNDLE`, empty without it), or a test's.
     pub web_bundle: &'static [dexdrop_webbundle::Asset],
 }
@@ -489,7 +489,7 @@ fn bind_listener(listen: IpAddr, port: u16) -> std::io::Result<TcpListener> {
 }
 
 /// A listener on `port` on every address, IPv6 and IPv4 (sharing with a
-/// browser, ADR-028).
+/// browser, ADR-029).
 pub(crate) fn bind_any(port: u16) -> std::io::Result<TcpListener> {
     bind_dual_stack(port).or_else(|_| {
         let listener =
@@ -787,7 +787,7 @@ pub(crate) enum Internal {
     },
     /// A clipboard item came in from a device (ADR-024).
     ClipArrived(Box<crate::clip::ClipArrived>),
-    /// Adding one of my devices moved on (ADR-025).
+    /// Adding one of my devices moved on (ADR-026).
     PairProgress(Pairing),
     /// A device was added as one of mine, by this device's asking.
     Paired(Box<crate::mine::Paired>),
@@ -943,7 +943,7 @@ struct Actor {
     /// Each device's channel (its kept connection), by device.
     /// Each kept channel says whether it is one of my devices' link.
     clip_channels: HashMap<PeerId, (mpsc::UnboundedSender<crate::clip::Feed>, bool)>,
-    /// My Devices (ADR-025): the asking under way, where it stands, the
+    /// My Devices (ADR-026): the asking under way, where it stands, the
     /// question asked here, and how each of my devices is connected.
     pairing_task: Option<tokio::task::AbortHandle>,
     pairing: Pairing,
@@ -959,7 +959,7 @@ struct Actor {
     /// The single-use key each device asking over Bluetooth was given for
     /// its item, and when.
     clip_tickets: HashMap<PeerId, ([u8; 32], Instant)>,
-    /// Sharing with a browser on the local network (ADR-028): the share and
+    /// Sharing with a browser on the local network (ADR-029): the share and
     /// its server; `web_starting` while its files are read.
     web: Option<(Arc<crate::webshare::Share>, tokio::task::JoinHandle<()>)>,
     web_starting: bool,
@@ -1129,7 +1129,7 @@ impl Actor {
         self.emit_peers();
         self.emit(Event::Trusted(self.trust.peers.clone()));
         self.emit(Event::History(self.history.entries.clone()));
-        // My devices: kept connected from the start (ADR-025).
+        // My devices: kept connected from the start (ADR-026).
         self.ensure_links();
     }
 
@@ -1703,7 +1703,7 @@ impl Actor {
     }
 
     /// Starts `peer`'s channel: kept for good when it is one of my devices
-    /// (its link, ADR-025), else for a while after each item.
+    /// (its link, ADR-026), else for a while after each item.
     fn spawn_channel(&mut self, peer: PeerId) -> mpsc::UnboundedSender<crate::clip::Feed> {
         let keep = self.trust.get(&peer).is_some_and(|t| t.mine);
         let (tx, rx) = mpsc::unbounded_channel();
@@ -2060,7 +2060,7 @@ impl Actor {
         }
     }
 
-    /// Starts sharing with a browser on the local network (ADR-028): the
+    /// Starts sharing with a browser on the local network (ADR-029): the
     /// selection is read off the engine's thread, the port bound, then the
     /// page served until stopped.
     fn start_web_share(&mut self, paths: Vec<PathBuf>) {
@@ -2482,7 +2482,7 @@ impl Actor {
             );
             return;
         }
-        // A browser on the local network has no key to trust (ADR-028).
+        // A browser on the local network has no key to trust (ADR-029).
         if trust && request.route != Route::LocalBrowser {
             self.trust.trust(TrustedPeer {
                 peer_id: request.peer_id,
@@ -2496,7 +2496,7 @@ impl Actor {
                 // Universal Clipboard with it unless it was turned off for
                 // it before (ADR-024).
                 clipboard: self.trust.get(&request.peer_id).is_none_or(|t| t.clipboard),
-                // One of my devices stays one (ADR-025).
+                // One of my devices stays one (ADR-026).
                 mine: self.trust.get(&request.peer_id).is_some_and(|t| t.mine),
             });
             let _ = self.trust.save(&self.ctx.state.trusted());
@@ -3928,7 +3928,7 @@ impl Actor {
         }
 
         let auto = finished_here
-            // My devices' transfers need no answer (ADR-025).
+            // My devices' transfers need no answer (ADR-026).
             || (trusted.as_ref().is_some_and(|p| p.mine) && request.enough_space())
             || (settings.auto_accept_trusted
                 && trusted.is_some_and(|p| p.auto_accept)
