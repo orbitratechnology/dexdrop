@@ -288,6 +288,12 @@ picker. Core use: **File transfer / file management**. Description:
 > and it hands the app copies of files, which doubles storage for large
 > videos. Received files are saved to Downloads.
 
+Play Console's form now has one box per permission, 250 characters
+each:
+
+- *Read media images*: "DexDrop's core purpose is sending files between the user's own devices. Send browses the whole photo library by album, with Select all, to send hundreds at once at full quality. The photo picker caps a selection at 100 and has no Select all."
+- *Read media video*: "DexDrop's core purpose is sending files between the user's own devices. Send browses all videos by album, with Select all, and streams large videos in place at full quality. The photo picker caps a selection at 100 and has no Select all."
+
 Video: open DexDrop, tap Send, open Photos, pick an album, Select all, choose a
 nearby device, and show the transfer completing on the other device. If
 Google still refuses, the fallback is the system picker only
