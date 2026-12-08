@@ -157,6 +157,48 @@ why. Not set up yet.
 distribution needs a Developer ID signature and notarization. Not set up
 yet.
 
+## Size
+
+Almost all of a package is the app's native library: in the App Bundle,
+`lib/<abi>/libnsh.so` for three ABIs, stored uncompressed and 16 KB
+aligned, is 99% of it (`classes.dex` 0.8 MB, resources 0.4 MB). The
+bundle's own size (~200 MB at opt-level 3) is what CI uploads, not
+what anyone downloads: Google Play cuts it into one APK per ABI and
+compresses what it sends. `bundletool get-size total` on build 8cbede2's
+bundle, before the change below: arm64-v8a 33.1 MB, armeabi-v7a 30.2 MB,
+x86_64 35.0 MB to download, ~75 MB installed on arm64.
+
+- **Built for size.** `nsh package` builds the library in its generated
+  workspace's `runner` profile (fat LTO over one codegen unit, `release`'s
+  opt-level 3, symbols stripped); `.cargo/config.toml` sets that profile's
+  opt-level to `"s"` (the generated workspace reads the file, as it does
+  for the getrandom patch). Measured on Linux with the same LTO, stripped:
+
+  | opt-level | Binary | Compressed | Link |
+  |---|---|---|---|
+  | 3 | 40.2 MB | 17.6 MB | 582 s |
+  | `"s"` (used) | 29.2 MB (−27%) | 12.9 MB | 440 s |
+  | `"z"` | 26.6 MB (−34%) | 11.7 MB | 426 s |
+
+  The package itself, `nsh package app --target linux`: the app 61.8 →
+  43.9 MB (−29%), `DexDrop.tar.gz` 27.8 → 16.9 MB (main's CI build
+  8cbede2 against the same commit with `"s"`).
+
+  Transfers are unchanged: the CLI built each way (`dexdrop bench`, 1 GB
+  and 3,000 files of 16 KiB, interleaved runs) shows the same rate and
+  2.5–3.3 s of CPU per GB at every level, because ring's and BLAKE3's
+  assembly and system calls do the work. Keeping the transfer crates at 3
+  and the rest at `"s"` measured the same, so one setting stays. `"z"`
+  saves 9% more but stops vectorizing loops (layout, images), for little.
+  The web build has its own `web` profile, already `"z"` in NSH.
+- **R8 and resource shrinking do not apply.** They are Gradle's, for
+  Java/Kotlin code and Android resources; NSH builds without Gradle, and
+  the whole dex and resources are 1.2 MB.
+- **Not possible: `panic = "abort"`.** A panic in a transfer becomes "an
+  internal error stopped the transfer" (`catch_unwind` in
+  `dexdrop_net::incoming`), and NSH catches panics too; abort would close
+  the app instead.
+
 ## Before a release
 
 1. Raise `version` in `app/nsh.json` (CI raises `build`).

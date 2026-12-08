@@ -18,3 +18,16 @@ getrandom = { path = "third_party/getrandom-0.4.3" }
 # reuse each other's builds instead of rebuilding for a changed profile.
 [profile.dev]
 debug = "line-tables-only"
+
+# Release apps optimized for size. `nsh package` builds every app it packages
+# (Android, iOS, the desktops; not the web, which has its own `web` profile)
+# in its generated workspace's `runner` profile: `release` with fat LTO over
+# one codegen unit. This file overrides the manifest's settings, so only
+# opt-level changes. Measured with that LTO (docs/PACKAGING.md, "Size"):
+# "s" makes the library 27% smaller (40.2 → 29.2 MB stripped, 17.6 →
+# 12.9 MB compressed) with the same transfer speed and CPU time per GB, as
+# ring's and BLAKE3's assembly and system calls do the work, and links in
+# less time. "z" saves 9% more but stops vectorizing loops.
+[profile.runner]
+inherits = "release"
+opt-level = "s"

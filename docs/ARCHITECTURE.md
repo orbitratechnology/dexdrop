@@ -2047,6 +2047,15 @@ Backward Compatibility guides (NSH 0.8), for the first store release.
   one accept (docs/SECURITY.md). `usesCleartextTraffic` stays off: the
   app requests no plain HTTP (a browser on the network, ADR-029, asks the
   engine's own server, which the setting does not govern).
+- **Release builds optimized for size** (2026-12-08): `.cargo/config.toml`
+  sets NSH's `runner` profile (fat LTO, one codegen unit) to opt-level
+  `"s"`. The native library is 99% of every package; `"s"` makes it 27%
+  smaller (40.2 → 29.2 MB stripped on Linux) with the same transfer rate
+  and CPU per GB in `dexdrop bench`, whose work is ring's and BLAKE3's
+  assembly. `"z"` (−34%) stops vectorizing loops; a per-crate split
+  measured no better than one setting. R8 and resource shrinking are
+  Gradle's and NSH uses none; `panic = "abort"` would turn a transfer's
+  caught panic into a crash. Numbers in docs/PACKAGING.md, "Size".
 - **No signed packages and no OTA updates.** Both carry an app's TSX
   (`nsh publish` builds the TSX bundle; OTA replaces it). DexDrop is
   Rust only (`"rust": "."`, `"root": "App"`), and every change is native
