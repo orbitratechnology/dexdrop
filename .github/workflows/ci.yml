@@ -537,6 +537,16 @@ jobs:
       # with the bundle from the same build.
       - name: Package the APK (and the App Bundle for Google Play)
         env:
+          # NSH builds Android's libnsh.so with `cargo build --release`, not
+          # in the `runner` profile the other platforms get (nsh-cli's
+          # rust_app.rs, android_runtime), and its generated workspace
+          # leaves `release` at Cargo's defaults: no LTO, 16 codegen
+          # units, opt-level 3. These give Android the runner's fat LTO
+          # over one unit and .cargo/config.toml's opt-level "s" (docs/PACKAGING.md,
+          # "Size"), here alone so the CLI's release builds stay quick.
+          CARGO_PROFILE_RELEASE_LTO: fat
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}

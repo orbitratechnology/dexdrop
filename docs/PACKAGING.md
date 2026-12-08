@@ -171,11 +171,20 @@ compresses what it sends. `bundletool get-size total` on build 8cbede2's
 bundle, before the change below: arm64-v8a 33.1 MB, armeabi-v7a 30.2 MB,
 x86_64 35.0 MB to download, ~75 MB installed on arm64.
 
-- **Built for size.** `nsh package` builds the library in its generated
-  workspace's `runner` profile (fat LTO over one codegen unit, `release`'s
-  opt-level 3, symbols stripped); `.cargo/config.toml` sets that profile's
-  opt-level to `"s"` (the generated workspace reads the file, as it does
-  for the getrandom patch). Measured on Linux with the same LTO, stripped:
+- **Built for size.** `nsh package` builds the iOS and desktop apps in its
+  generated workspace's `runner` profile (fat LTO over one codegen unit,
+  `release`'s opt-level 3, symbols stripped); `.cargo/config.toml` sets
+  that profile's opt-level to `"s"` (the generated workspace reads the
+  file, as it does for the getrandom patch). Android's `libnsh.so` is
+  built with `cargo build --release` instead (nsh-cli's `rust_app.rs`,
+  `android_runtime`), and the generated workspace leaves `release` at
+  Cargo's defaults: no LTO, 16 codegen units, opt-level 3. CI's Android
+  packaging step sets it to the runner's settings and `"s"` with
+  `CARGO_PROFILE_RELEASE_LTO=fat`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`
+  and `CARGO_PROFILE_RELEASE_OPT_LEVEL=s`, there alone so the CLI's
+  release builds stay quick; a local `nsh package --target android`
+  matches CI's with the same three variables. Measured on Linux with the
+  runner's LTO, stripped:
 
   | opt-level | Binary | Compressed | Link |
   |---|---|---|---|

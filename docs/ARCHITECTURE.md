@@ -2057,8 +2057,11 @@ Backward Compatibility guides (NSH 0.8), for the first store release.
   uninstall that loses their identity: the recommended path gives Play
   the same key as its app signing key at the first release.
 - **Release builds optimized for size** (2026-12-08): `.cargo/config.toml`
-  sets NSH's `runner` profile (fat LTO, one codegen unit) to opt-level
-  `"s"`. The native library is 99% of every package; `"s"` makes it 27%
+  sets NSH's `runner` profile (fat LTO, one codegen unit; the iOS and
+  desktop builds) to opt-level `"s"`. Android's library is built with
+  `--release`, which NSH leaves at Cargo's defaults (no LTO), so CI's
+  Android packaging sets `release` to fat LTO, one unit and `"s"` with
+  `CARGO_PROFILE_RELEASE_*`. The native library is 99% of every package; `"s"` makes it 27%
   smaller (40.2 → 29.2 MB stripped on Linux) with the same transfer rate
   and CPU per GB in `dexdrop bench`, whose work is ring's and BLAKE3's
   assembly. `"z"` (−34%) stops vectorizing loops; a per-crate split
