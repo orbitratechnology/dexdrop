@@ -329,10 +329,8 @@ versions require it for Bluetooth scans, Wi-Fi Direct and Wi-Fi Aware.
 Data safety stays "no location collected". Play Console still asks for
 it under App content › Location permissions:
 
-- *User-facing features*: **Other** only (not *Search nearby*, which is
-  for places near the user), described as: *Finding the user's own
-  nearby devices over Bluetooth and Wi-Fi Direct to send files to them
-  (Android 12L and older only)*.
+- *User-facing features*: **Nearby devices** only (not *Search nearby*,
+  which is for places near the user, nor *Other*).
 - *Precise location reason*:
 
   > DexDrop does not use the device's location. It sends files directly
