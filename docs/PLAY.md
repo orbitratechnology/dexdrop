@@ -361,7 +361,9 @@ it under App content › Location permissions:
   >
   > The location button does not apply. It grants access to the user's
   > position, not to Bluetooth and Wi-Fi Direct scanning, and DexDrop
-  > does not request this permission on Android 13 and later. `QUERY_ALL_PACKAGES` is not used:
+  > does not request this permission on Android 13 and later.
+
+`QUERY_ALL_PACKAGES` is not used:
 Send › Apps lists launcher apps through a `<queries>` intent, which needs
 no declaration.
 
