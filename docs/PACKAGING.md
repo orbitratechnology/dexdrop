@@ -192,9 +192,27 @@ x86_64 35.0 MB to download, ~75 MB installed on arm64.
   | `"s"` (used) | 29.2 MB (−27%) | 12.9 MB | 440 s |
   | `"z"` | 26.6 MB (−34%) | 11.7 MB | 426 s |
 
-  The package itself, `nsh package app --target linux`: the app 61.8 →
-  43.9 MB (−29%), `DexDrop.tar.gz` 27.8 → 16.9 MB (main's CI build
-  8cbede2 against the same commit with `"s"`).
+  The packages themselves, main's CI build 8cbede2 against the same code
+  built this way:
+
+  | Package | Before | After |
+  |---|---|---|
+  | Linux app (`nsh package --target linux`) | 61.8 MB | 43.9 MB (`.tar.gz` 27.8 → 16.9 MB) |
+  | Android `libnsh.so`, arm64-v8a | 72.9 MB (33.4 MB compressed in the APK) | 46.8 MB (25.2 MB) |
+  | Android `libnsh.so`, armeabi-v7a | 49.8 MB (30.2 MB) | 34.7 MB (23.6 MB) |
+  | Android `libnsh.so`, x86_64 | 79.4 MB (35.0 MB) | 50.2 MB (26.0 MB) |
+  | Universal APK (three ABIs) | 99.2 MB | 75.7 MB |
+
+  Android gained most, as it had had no LTO at all: Cargo's default
+  `release` (opt-level 3, no LTO, 16 units) is 52.1 MB on Linux, 20.4 MB
+  compressed, against 29.2 and 12.9 MB with the runner's LTO and `"s"`.
+  The App Bundle's libraries add up to 132 MB instead of 202 MB, and the
+  store APK (arm64-v8a, armeabi-v7a) is about 49 MB. The fat LTO costs CI
+  time: the Android packaging step takes about 40 minutes instead of 15.
+  The libraries hold every feature of NSH's platform crate (editor, plot,
+  terminal, ...), which `nsh package` names for every Rust app
+  (`RUST_APP_PLATFORM` in nsh-cli); only TSX apps' runners are trimmed to
+  what they use.
 
   Transfers are unchanged: the CLI built each way (`dexdrop bench`, 1 GB
   and 3,000 files of 16 KiB, interleaved runs) shows the same rate and

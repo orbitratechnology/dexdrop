@@ -333,8 +333,9 @@ A run does only what it needs. Its first job, **Plan**
   `app/e2e/` or a path no rule knows changes.
 - **Run workflow** (Actions › CI): choose `platforms` (`android`, `apple`,
   `windows`, `linux`, `web`, `engine`, `app`, `all`) and `checks`; with
-  checks off only that package is built and uploaded (its artifact, about
-  10 minutes for Android); `play` names a Google Play track to upload the
+  checks off only that package is built and uploaded (its artifact; for
+  Android about 40 minutes since its libraries are built with fat LTO,
+  docs/PACKAGING.md "Size"); `play` names a Google Play track to upload the
   checked App Bundle to (`android` or `all`, checks on).
 - **A commit message tag**, in the subject line or on a line of its own
   (a tag quoted inside a sentence is not one): `[ci android]`,
