@@ -322,7 +322,7 @@ Audited 2026-11-23 against the PRD's technology stack.
 | Area | Status | Gap |
 |---|---|---|
 | Google Play (ADR-025) | Ready in the repository | `docs/PLAY.md`: the owner's one-time steps (app, keystore, service account, App content, screenshots, closed test for a personal account) |
-| Other Android stores (ADR-025) | Ready in the repository | CI's `dexdrop-android-stores` APK (arm64-v8a, armeabi-v7a) for Galaxy Store, AppGallery, vivo and Uptodown, uploaded by hand; the owner chooses Play's app signing key before the first upload (`docs/STORES.md`) |
+| Other Android stores (ADR-025) | Ready in the repository | CI's `dexdrop-android-stores` APK (arm64-v8a, armeabi-v7a) for Galaxy Store, AppGallery, vivo and Uptodown, uploaded by hand; `upload.jks` is Play's app signing key too, given to Play with PEPK at the first release (`docs/STORES.md`) |
 | Release blockers (16) | None open | Corruption, unauthenticated transfers, overwrite, traversal, unbounded memory, no resume, relay leaks: each covered by tests |
 | Discovery ≤ 3 s, setup ≤ 2 s (11.1) | Not measured | Needs real devices on a LAN |
 | Goodput vs reference (11.1) | Loopback only | `dexdrop-bench` on real Wi-Fi/Ethernet |

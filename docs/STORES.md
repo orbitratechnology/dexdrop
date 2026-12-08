@@ -45,7 +45,7 @@ CI signs every APK and the bundle with `upload.jks` (alias `upload`).
 Google Play then signs what phones install with its app signing key,
 chosen once, when the first release is created in Play Console:
 
-- **The same key everywhere (recommended).** At the first release, when
+- **The same key everywhere (chosen).** At the first release, when
   Play Console asks for the app signing key, choose to use your own key
   and export it from the Java keystore. Play Console gives the PEPK
   command and its encryption key. Run that command on `upload.jks`, alias
@@ -65,6 +65,9 @@ Decide before the first upload to any track, internal testing included.
 Once Google's key has signed a release, moving to your own key takes
 Play's one-time app signing key upgrade, which is meant for a key that
 has to be replaced.
+
+DexDrop's owner chose the same key everywhere on 8 December 2026, before
+anything was uploaded.
 
 ## Each store, once
 

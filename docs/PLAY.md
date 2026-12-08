@@ -69,11 +69,12 @@ keystore (`.gitignore` lists `*.jks`, `*.keystore` and `play-*.json`).
    with its password. Its certificate's SHA-256 is
    `1A:DB:56:1B:48:A1:9D:43:BD:39:D7:9C:3E:B6:D7:FD:65:1F:B2:4E:20:11:EB:31:AF:DD:7D:7F:5D:0C:CA:56`,
    which Play Console shows under Test and release › App integrity › Upload
-   key certificate after the first upload. With Play App Signing (the
-   default) Google signs what phones install with its own key. For the
-   other stores, give Play this key as its app signing key at the first
-   release instead (docs/STORES.md, "One signature everywhere"): decide
-   before the first upload. Keep
+   key certificate after the first upload. **Decided (8 December 2026):
+   this key is also Play's app signing key**, so every store's install
+   carries the same signature. At the first release, before the bundle
+   is uploaded, give it to Play with PEPK (docs/STORES.md, "One signature
+   everywhere"); Play Console then shows the same SHA-256 under App
+   signing key certificate. Keep
    `upload.jks` and its password in a password manager, with a second
    backup. If they are lost or leak, Play Console support can reset the
    upload key (App integrity › Request upload key reset), but the APKs on
