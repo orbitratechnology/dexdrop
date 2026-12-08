@@ -233,9 +233,10 @@ mod native {
 
     /// Turns `radio` on directly (computers): whether it is on.
     async fn switch_on(radio: Radio) -> bool {
+        let before = left();
         match bridge::off_thread(move || radios::backend().switch_on(radio)).await {
             Some(Switch::On) => true,
-            Some(Switch::Asked) => answered(radio).await,
+            Some(Switch::Asked) => answered(radio, before).await,
             Some(Switch::Cannot(why)) => {
                 crate::state::toast(NoticeKind::Error, why);
                 false
@@ -247,9 +248,10 @@ mod native {
     /// The system's own prompt (Android): whether `radio` is on once it is
     /// answered.
     async fn prompt(radio: Radio) -> bool {
+        let before = left();
         match bridge::off_thread(move || radios::backend().switch_on(radio)).await {
             Some(Switch::On) => true,
-            Some(Switch::Asked) => answered(radio).await,
+            Some(Switch::Asked) => answered(radio, before).await,
             Some(Switch::Cannot(why)) => {
                 log::warn!("radios: {why}");
                 false
@@ -258,16 +260,22 @@ mod native {
         }
     }
 
+    /// How many times the app has left the front so far.
+    fn left() -> u32 {
+        global::<Left>().get_untracked().0
+    }
+
     /// Waits for the system's prompt to be answered: the app leaves the
     /// front for it and comes back (a prompt that never showed is not
-    /// waited for), then for `radio` to come on.
-    async fn answered(radio: Radio) -> bool {
-        let before = global::<Left>().get_untracked().0;
+    /// waited for), then for `radio` to come on. `before` is [`left`] from
+    /// before the prompt was asked for: the app can leave for it before the
+    /// call that asked returns.
+    async fn answered(radio: Radio, before: u32) -> bool {
         let mut waited = Duration::ZERO;
         while waited < PROMPT_ANSWERED {
-            let left = global::<Left>().get_untracked().0 != before;
+            let shown = left() != before;
             let active = lifecycle() == Lifecycle::Active;
-            if active && (left || waited >= PROMPT_SHOWS) {
+            if active && (shown || waited >= PROMPT_SHOWS) {
                 break;
             }
             timer(STEP).await;
