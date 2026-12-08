@@ -323,10 +323,43 @@ Video: close DexDrop and show its notification; from a computer running
 DexDrop, send a file to the phone and show it arriving; then turn the
 setting off from the notification.
 
-`ACCESS_FINE_LOCATION` (Android 12 and older only) is not a location
-feature: those versions require it for Wi-Fi Direct and Bluetooth
-scanning. No background location, so no declaration form, and Data
-safety stays "no location collected". `QUERY_ALL_PACKAGES` is not used:
+`ACCESS_FINE_LOCATION` (Android 12L and older only: `maxSdkVersion` 32
+in `direct-link.aar`'s manifest) is not a location feature: those
+versions require it for Bluetooth scans, Wi-Fi Direct and Wi-Fi Aware.
+Data safety stays "no location collected". Play Console still asks for
+it under App content › Location permissions:
+
+- *User-facing features*: **Other** only (not *Search nearby*, which is
+  for places near the user), described as: *Finding the user's own
+  nearby devices over Bluetooth and Wi-Fi Direct to send files to them
+  (Android 12L and older only)*.
+- *Precise location reason*:
+
+  > DexDrop does not use the device's location. It sends files directly
+  > between the user's own nearby devices over Bluetooth, Wi-Fi Direct
+  > and Wi-Fi Aware. The manifest limits ACCESS_FINE_LOCATION to Android
+  > 12L and older (android:maxSdkVersion="32"). From Android 13 the app
+  > uses NEARBY_WIFI_DEVICES and BLUETOOTH_SCAN instead, both declared
+  > with neverForLocation.
+  >
+  > On Android 12L and older, the system requires ACCESS_FINE_LOCATION,
+  > not ACCESS_COARSE_LOCATION, to find nearby devices: Bluetooth LE
+  > scans return no results without it (Android 10 and later), and
+  > Wi-Fi Direct peer discovery, Wi-Fi Direct groups and Wi-Fi Aware
+  > fail without it. Coarse location does not give access to these
+  > APIs, so without the precise permission DexDrop could not find the
+  > user's other devices on those Android versions, or send to them
+  > without a shared Wi-Fi network.
+  >
+  > The permission is requested with the system's dialog when DexDrop
+  > starts looking for nearby devices, and is used only while the app is
+  > in use or a transfer the user started is running. The app never
+  > reads the device's position, and no location data is collected,
+  > stored or shared.
+  >
+  > The location button does not apply. It grants access to the user's
+  > position, not to Bluetooth and Wi-Fi Direct scanning, and DexDrop
+  > does not request this permission on Android 13 and later. `QUERY_ALL_PACKAGES` is not used:
 Send › Apps lists launcher apps through a `<queries>` intent, which needs
 no declaration.
 
