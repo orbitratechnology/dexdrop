@@ -2047,6 +2047,15 @@ Backward Compatibility guides (NSH 0.8), for the first store release.
   one accept (docs/SECURITY.md). `usesCleartextTraffic` stays off: the
   app requests no plain HTTP (a browser on the network, ADR-029, asks the
   engine's own server, which the setting does not govern).
+- **The other Android stores take an APK** (2026-12-08, docs/STORES.md):
+  Galaxy Store, AppGallery, vivo and Uptodown get CI's store APK
+  (arm64-v8a and armeabi-v7a, a third smaller than the universal one),
+  uploaded by hand, as `nsh publish` knows only Google Play among
+  Android stores. Galaxy Store and AppGallery also take an AAB, but then
+  they manage the signing key, and AppGallery caps bundles at 150 MB. One
+  signature everywhere, or users cannot move between stores without an
+  uninstall that loses their identity: the recommended path gives Play
+  the same key as its app signing key at the first release.
 - **Release builds optimized for size** (2026-12-08): `.cargo/config.toml`
   sets NSH's `runner` profile (fat LTO, one codegen unit) to opt-level
   `"s"`. The native library is 99% of every package; `"s"` makes it 27%

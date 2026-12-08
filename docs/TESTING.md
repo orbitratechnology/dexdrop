@@ -317,7 +317,8 @@ a pre-release that is never the latest.
 **Google Play** (docs/PLAY.md). With the keystore's secrets set, the
 Android job also writes the App Bundle (`dexdrop-android-play` artifact,
 with its native debug symbols) on `main`, `v*` tags and when Run workflow
-names a Play track; the **Google Play** job uploads it with `nsh publish
+names a Play track, and beside it the other stores' APK, arm64-v8a and
+armeabi-v7a only (`dexdrop-android-stores`, docs/STORES.md); the **Google Play** job uploads it with `nsh publish
 android`, after the Android job and its emulator checks passed, on every
 `v*` tag (to `PLAY_TRACK`, internal by default) and on Run workflow's
 `play` choice. Without `PLAY_SERVICE_ACCOUNT_JSON` it says so and does

@@ -109,6 +109,7 @@ first).
 | iOS simulator | `nsh package app --target ios-simulator --build N` | `DexDrop.app` |
 | Android | `nsh package app --target android --abi arm64-v8a,armeabi-v7a,x86_64 --build N [--keystore … --key-alias …]` | `DexDrop.apk` |
 | Android, Google Play | the same with `--format aab`, the upload keystore required | `DexDrop.aab` and its native debug symbols (`symbols/<abi>/libnsh.so`); `nsh publish android` uploads it (docs/PLAY.md) |
+| Android, other stores | the APK with `--abi arm64-v8a,armeabi-v7a`, the same keystore | `DexDrop.apk` for Galaxy Store, AppGallery, vivo and Uptodown (docs/STORES.md) |
 | Web | `nsh package app --target web --build N` | `DexDrop/`, a static site; CI's `dexdrop-web` artifact adds `deploy/vercel/vercel.json` and drops the `.br`/`.gz` copies, ready to deploy on Vercel (`deploy/vercel/README.md`) |
 
 ## Signing
@@ -137,7 +138,9 @@ Bundle with it (`--format aab`) and `nsh publish android` uploads it
 (docs/PLAY.md). Play App Signing then signs what phones install with
 Google's own key, so an APK from Releases and DexDrop from Google Play
 have different signatures: moving from one to the other takes an
-uninstall (the data goes with it).
+uninstall (the data goes with it), unless Play is given this key as its
+app signing key at the first release (docs/STORES.md, "One signature
+everywhere"), which the other stores need anyway.
 
 **iOS devices** need an Apple Distribution identity and an App Store
 provisioning profile for `app.dexdrop`: `nsh package app --target ios

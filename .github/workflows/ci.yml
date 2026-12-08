@@ -530,6 +530,11 @@ jobs:
       # debug key's bundle Play refuses, so none is made without them).
       # Its native debug symbols (symbols/<abi>/libnsh.so) are zipped for
       # Play Console's crash stacks.
+      #
+      # The other stores (Galaxy Store, AppGallery, vivo, Uptodown; docs/STORES.md)
+      # take an APK: one for phones, arm64-v8a and armeabi-v7a without the
+      # emulators' x86_64, a third smaller, signed with the same key, made
+      # with the bundle from the same build.
       - name: Package the APK (and the App Bundle for Google Play)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -554,7 +559,8 @@ jobs:
             else
               echo "::warning::nsh package wrote no native debug symbols"
             fi
-            ls -l dist/android-play
+            nsh package app --target android --abi arm64-v8a,armeabi-v7a --build ${{ github.run_number }} "${signing[@]}" -o dist/android-stores
+            ls -l dist/android dist/android-play dist/android-stores
           elif [ "$BUNDLE" = true ]; then
             echo "::notice::No Android keystore secrets, so no App Bundle for Google Play (docs/PLAY.md)."
           fi
@@ -565,6 +571,11 @@ jobs:
           path: |
             dist/android-play/*.aab
             dist/android-play/native-debug-symbols.zip
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('dist/android-stores/*.apk') != ''
+        with:
+          name: dexdrop-android-stores
+          path: dist/android-stores/*.apk
       # What the package must declare, read back from the APK.
       - name: Check the APK's manifest and icon
         run: |

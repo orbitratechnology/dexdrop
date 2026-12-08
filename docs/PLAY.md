@@ -70,7 +70,10 @@ keystore (`.gitignore` lists `*.jks`, `*.keystore` and `play-*.json`).
    `1A:DB:56:1B:48:A1:9D:43:BD:39:D7:9C:3E:B6:D7:FD:65:1F:B2:4E:20:11:EB:31:AF:DD:7D:7F:5D:0C:CA:56`,
    which Play Console shows under Test and release › App integrity › Upload
    key certificate after the first upload. With Play App Signing (the
-   default) Google signs what phones install with its own key. Keep
+   default) Google signs what phones install with its own key. For the
+   other stores, give Play this key as its app signing key at the first
+   release instead (docs/STORES.md, "One signature everywhere"): decide
+   before the first upload. Keep
    `upload.jks` and its password in a password manager, with a second
    backup. If they are lost or leak, Play Console support can reset the
    upload key (App integrity › Request upload key reset), but the APKs on
@@ -171,10 +174,10 @@ practices are what DexDrop does (docs/SECURITY.md, the privacy policy);
 check them again whenever a feature changes what leaves the device.
 
 **Privacy policy:** `https://dexdrop.vercel.app/privacy.html`. It names
-the developer as "Orbitra Technology" and points to the listing's contact
-address: the name must be the developer name of the Play account, so
-change it in `deploy/web/static/privacy.html` if the account says
-otherwise.
+the developer as "Orbitra Tech (Pvt) Ltd" (the web page's publisher too,
+`PUBLISHER` in `deploy/web/finish.py`) and points to the listing's
+contact address: the name must be the developer name of the Play account
+and of every other store's, so change both if an account says otherwise.
 
 **Ads:** *No, my app does not contain ads.*
 
