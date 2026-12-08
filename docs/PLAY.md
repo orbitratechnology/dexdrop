@@ -352,8 +352,10 @@ it under App content › Location permissions:
   > without a shared Wi-Fi network.
   >
   > The permission is requested with the system's dialog when DexDrop
-  > starts looking for nearby devices, and is used only while the app is
-  > in use or a transfer the user started is running. The app never
+  > starts looking for nearby devices. It is used only while the app is
+  > open, or while its foreground service shows a notification (a
+  > transfer, or receiving from the user's own devices when they turned
+  > that on). The app does not request background location. It never
   > reads the device's position, and no location data is collected,
   > stored or shared.
   >
