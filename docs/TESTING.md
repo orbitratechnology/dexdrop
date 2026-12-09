@@ -300,6 +300,11 @@ Add an id when a test needs a control; add it to this table.
   Rust changes (no hot reload for Rust; state starts fresh).
 - native-sim (`.github/workflows/native-sim.yml`) streams the iOS
   simulator build to a browser for manual checks.
+- Play videos (`.github/workflows/play-videos.yml`, run by hand, or by a branch push that changes it) records
+  the videos Google Play's permission declarations ask for on an emulator
+  (`scripts/play-videos.sh`, agent-device, the CLI inside the emulator as
+  "My laptop"), from a CI run's APK; artifact `play-videos`. CI's plan
+  runs nothing for these two files.
 
 ## CI
 

@@ -256,7 +256,10 @@ the third party.
 release that uses each one (Policy › App content, or on the release's
 *Review* page). The videos go in as links (YouTube unlisted, or a Google
 Drive link anyone with it can open), one per form, under 30 seconds,
-recorded on a phone with Android's screen recorder.
+recorded on a phone with Android's screen recorder, or on an emulator by
+Actions › Play videos › Run workflow (`scripts/play-videos.sh`): its
+`play-videos` artifact has `play-photos.mp4`, `play-data-sync.mp4` and
+`play-connected-device.mp4`, with the CLI as "My laptop".
 
 *Install unknown apps* (`REQUEST_INSTALL_PACKAGES`). Core functionality:
 **File sharing, transfer or management**. Description:
