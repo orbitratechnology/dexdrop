@@ -225,7 +225,7 @@ wait "$inbox" 2>/dev/null
 video="Holiday video.mp4"
 sh_ "head -c 40000000 /dev/urandom > '/sdcard/Download/$video'"
 sh_ "content call --method scan_volume --uri content://media --arg external_primary" >/dev/null 2>&1 || true
-dexdrop --local-only --max-rate 2 --state "$dev/laptop" receive --yes --name "My laptop" --dir "$dev/inbox" >"$out/cli-inbox2.log" 2>&1 &
+dexdrop --local-only --max-rate 1.2 --state "$dev/laptop" receive --yes --name "My laptop" --dir "$dev/inbox" >"$out/cli-inbox2.log" 2>&1 &
 inbox=$!
 home_page
 ad wait text "My laptop" 30000 >/dev/null 2>&1 || fail "the app does not list My laptop"
@@ -250,7 +250,7 @@ ad scroll down >/dev/null 2>&1 || true
 tap_only "Send to My laptop" || { step 21-no-send; fail "could not send to My laptop"; }
 ad wait 'label="See progress"' 15000 >/dev/null 2>&1 && tap_only "See progress"
 ad wait 'label="Pause"' 30000 >/dev/null 2>&1 || { step 22-not-sending; fail "the transfer did not start"; }
-sleep 4
+sleep 2
 sh_ input keyevent KEYCODE_HOME
 sleep 3
 sh_ cmd statusbar expand-notifications
