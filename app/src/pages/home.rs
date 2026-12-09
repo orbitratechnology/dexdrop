@@ -146,6 +146,7 @@ fn actions() -> impl IntoElement {
         .left_0()
         .right_0()
         .bottom(move || -> Length { px(ui::page_bottom(true)).into() })
+        .on_layout(ui::foot_bar(Some(Tab::Share)))
         .px(px(space::L))
         .pb(px(space::L))
         .items_center()

@@ -248,6 +248,11 @@ impl Default for Stacks {
     }
 }
 
+/// How many pages `tab` holds now (1: its root), not tracked.
+pub fn depth_untracked(tab: Tab) -> usize {
+    global::<Stacks>().with_untracked(|s| s.0[tab.index()].len())
+}
+
 /// The pages of `tab`, root first.
 pub fn stack(tab: Tab) -> Vec<Route> {
     global::<Stacks>().with(|s| s.0[tab.index()].clone())

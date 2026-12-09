@@ -516,9 +516,16 @@ What it changed for DexDrop:
   user could rebind), container queries, shared-element transitions,
   size classes (the layouts keep their own breakpoints), `MarkdownStream`:
   nothing in DexDrop asks for them now.
-- **The stricter tests.** A panic on the engine thread now fails a
-  headless test, and a press through an interactive cover fails with
-  `ERR_NSH_TEST_COVERED`: the whole suite passes under them.
+- **The stricter tests found a cover.** A press through an interactive
+  cover now fails a headless test (`ERR_NSH_TEST_COVERED`), and a panic on
+  the engine thread does too. `tests/nfc.rs` pressed Home's Send under
+  two toasts: on phones toasts sat right above the tab bar, where Home's
+  Send and Receive are, so for their 4 s a tap there was the toast's. The
+  bars at a page's foot (Home's actions, Send's dock, Next and progress,
+  the media browser's and Apps' Add) now report their height
+  (`ui::foot_bar`), and toasts float above the shown page's, as the
+  Design Guides put a phone's toast, "above the bottom toolbar"
+  (`tests/toasts.rs`).
 
 ### 0.8.1 (patch release)
 

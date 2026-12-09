@@ -93,16 +93,66 @@ pub fn tab_bar_shown() -> bool {
     }
 }
 
+/// The bars pages keep at their foot (Home's Send and Receive, Send's Next,
+/// the media browser's Add), by the page: its tab and its depth in the
+/// tab's stack, with their height (each bar its own id: a page may have
+/// more than one, shown in turn).
+#[derive(Clone, Default, PartialEq)]
+struct FootBars(Vec<(FootBar, f32)>);
+
+type FootBar = (crate::state::Tab, usize, u64);
+
+/// For a bar at a page's foot (`.on_layout(ui::foot_bar(..))`): keeps its
+/// height for [`floating_bottom`], so what floats over every page sits
+/// above it rather than over it, as the Design Guides put a phone's toast
+/// ("above the bottom toolbar"). `tab`: the page's tab, else the tab shown
+/// as the page is made (a pushed page's); the page is the top of that
+/// tab's stack then. Forgotten when the bar goes.
+pub fn foot_bar(tab: Option<crate::state::Tab>) -> impl Fn(&Bounds<Points>) + 'static {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tab = tab.unwrap_or_else(crate::state::tab_untracked);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let key: FootBar = (tab, crate::state::depth_untracked(tab), id);
+    cleanup(move || {
+        global::<FootBars>().update(|b| b.0.retain(|(k, _)| *k != key));
+    });
+    move |bounds: &Bounds<Points>| {
+        let height = bounds.size.height.0;
+        let bars = global::<FootBars>();
+        let known = bars.with_untracked(|b| b.0.iter().find(|(k, _)| *k == key).map(|(_, h)| *h));
+        if known != Some(height) {
+            bars.update(|b| {
+                b.0.retain(|(k, _)| *k != key);
+                b.0.push((key, height));
+            });
+        }
+    }
+}
+
+/// The height of the bar at the foot of the page shown (the tallest, if it
+/// has several), 0 without one. Tracked.
+fn shown_foot_bar() -> f32 {
+    let tab = crate::state::tab();
+    let depth = crate::state::stack(tab).len();
+    global::<FootBars>().with(|b| {
+        b.0.iter()
+            .filter(|((t, d, _), _)| (*t, *d) == (tab, depth))
+            .map(|(_, h)| *h)
+            .fold(0.0, f32::max)
+    })
+}
+
 /// Where something floating over every page (a toast, a banner) sits: above
 /// the tab bar while it shows, else above the home indicator or the
-/// navigation. Tracked.
+/// navigation; and above the shown page's own bar at its foot
+/// ([`foot_bar`]). Tracked.
 pub fn floating_bottom() -> f32 {
     let bar = if tab_bar_shown() {
         above_tab_bar()
     } else {
         0.0
     };
-    bar.max(nsh_core::element::safe_area().bottom.0)
+    bar.max(nsh_core::element::safe_area().bottom.0) + shown_foot_bar()
 }
 
 /// Page content width on desktops.
