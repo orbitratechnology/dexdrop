@@ -512,12 +512,15 @@ What it changed for DexDrop:
   believes the core already did (`core_laid_out_at_content_size`: a
   whole-point default size, no restored placement), and on Wayland the
   first allocation is exactly that size, so nothing corrects it; on X11
-  the first allocation differs and the resize happens. A minimal app
-  (`nsh init --template rust`, a 900 x 600 window) shows the same, so it
-  is NSH's: DexDrop's main window is 1040.25 pt wide on Linux
-  (`MAIN_WIDTH`), a size GTK must round, which takes the backend's
-  explicit resize. It goes once NSH lays the root out at the size it
-  opens with.
+  DexDrop's hidden title bar makes the first allocation differ and the
+  resize happens. It is NSH's: a minimal app (`nsh init --template rust`,
+  a 900 x 600 window with the system's title bar) keeps its root 390 pt
+  wide on X11, where its first allocation is exactly 900 x 600, and fills
+  the window on Wayland, where the title bar makes it smaller; NSH's
+  `main` (86e6868) leaves the check as it is. DexDrop's main window is
+  1040.25 pt wide on Linux (`MAIN_WIDTH`), a size GTK must round, which
+  takes the backend's explicit resize on both. It goes once NSH lays the
+  root out at the size it opens with.
 - **Unchanged, so these stay.** NSH still defines getrandom's custom
   backend only with its JavaScript engine (`app/src/entropy.rs`); the
   web has no save dialog (`web::download`, a link to a Blob); an asset's
