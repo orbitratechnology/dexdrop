@@ -525,7 +525,11 @@ What it changed for DexDrop:
   the media browser's and Apps' Add) now report their height
   (`ui::foot_bar`), and toasts float above the shown page's, as the
   Design Guides put a phone's toast, "above the bottom toolbar"
-  (`tests/toasts.rs`).
+  (`tests/toasts.rs`). It found a second: a browser's upload asked while
+  "Share with a browser" showed, and the request's sheet came up under
+  that sheet, Accept out of reach until it was closed
+  (`tests/webshare.rs`). The requests' overlay is now mounted after every
+  page's sheet, so a device or a browser asking is always on top.
 
 ### 0.8.1 (patch release)
 

@@ -271,7 +271,6 @@ pub fn shell() -> impl IntoElement {
             move || dragging().get().0 && !crate::state::showing(Tab::Share, |r| *r == Route::Send),
             drop_hint,
         ))
-        .child(pages::transfer::request_overlay())
         // My Devices (ADR-026): adding one, and a device asking.
         .child(pages::mine::add_sheet())
         .child(pages::mine::request_sheet())
@@ -280,6 +279,10 @@ pub fn shell() -> impl IntoElement {
         .child(pages::send::code_overlay())
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
+        // A device or a browser asking to send: above any sheet a page has
+        // open (sharing with a browser on the network takes its uploads'
+        // requests while its sheet shows), so Accept is always the user's.
+        .child(pages::transfer::request_overlay())
         .child(toast_stack())
         .child(pages::close::banner())
         .child(when(nothing_over_the_page, escape_goes_back))
