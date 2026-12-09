@@ -75,8 +75,9 @@ recording=
 start_recording() {
   clear_dialogs
   recording=$1
-  sh_ "rm -f /sdcard/$recording.mp4"
-  adb -s "$serial" shell screenrecord --bit-rate 6000000 --time-limit 170 "/sdcard/$recording.mp4" >/dev/null 2>&1 &
+  # Outside shared storage, so the file picker's Recent does not list it.
+  sh_ "rm -f $dev/$recording.mp4"
+  adb -s "$serial" shell screenrecord --bit-rate 6000000 --time-limit 170 "$dev/$recording.mp4" >/dev/null 2>&1 &
   recorder=$!
   sleep 2
 }
@@ -86,7 +87,7 @@ stop_recording() {
   sh_ "pkill -INT screenrecord" >/dev/null 2>&1 || true
   wait "$recorder" 2>/dev/null || true
   sleep 2
-  adb -s "$serial" pull "/sdcard/$recording.mp4" "$out/$recording.mp4" >/dev/null ||
+  adb -s "$serial" pull "$dev/$recording.mp4" "$out/$recording.mp4" >/dev/null ||
     note "- (could not pull $recording.mp4)"
   [ -s "$out/$recording.mp4" ] && note "- Recorded $recording.mp4 ($(du -h "$out/$recording.mp4" | cut -f1))"
   recording=
@@ -132,6 +133,19 @@ ad alert accept >/dev/null 2>&1 || true
 ad wait text "Nearby" 60000 >/dev/null || { step launch-failed; fail "the home screen did not appear"; }
 # A system prompt the grants above did not cover (Android's "Nearby
 # devices" asks once per group): allowed, as the user would.
+# A phone's name rather than the emulator's model ("sdk gphone64 x86
+# 64"): set in the app's settings, as Settings' pencil would, with the
+# app stopped (the image's su reads and writes the app's storage).
+settings=$(sh_ "su 0 sh -c 'find /data/data/$pkg -name settings.json'" 2>/dev/null | tr -d '\r' | head -1)
+if [ -n "$settings" ]; then
+  sh_ "am force-stop $pkg"
+  printf '%s\n' "sed -i -E 's/(\"device_name\": *)\"[^\"]*\"/\\1\"Pixel 6\"/' $settings" >"$out/rename.sh"
+  adb -s "$serial" push "$out/rename.sh" "$dev/rename.sh" >/dev/null
+  sh_ "su 0 sh $dev/rename.sh"
+  rm -f "$out/rename.sh"
+  ad open "$pkg" --relaunch >/dev/null || fail "the app did not open again"
+  ad wait text "Nearby" 60000 >/dev/null || { step relaunch-failed; fail "Home did not appear after renaming"; }
+fi
 name=
 for _ in 1 2 3 4 5; do
   sleep 3
@@ -211,7 +225,7 @@ wait "$inbox" 2>/dev/null
 video="Holiday video.mp4"
 sh_ "head -c 40000000 /dev/urandom > '/sdcard/Download/$video'"
 sh_ "content call --method scan_volume --uri content://media --arg external_primary" >/dev/null 2>&1 || true
-dexdrop --local-only --max-rate 1 --state "$dev/laptop" receive --yes --name "My laptop" --dir "$dev/inbox" >"$out/cli-inbox2.log" 2>&1 &
+dexdrop --local-only --max-rate 2 --state "$dev/laptop" receive --yes --name "My laptop" --dir "$dev/inbox" >"$out/cli-inbox2.log" 2>&1 &
 inbox=$!
 home_page
 ad wait text "My laptop" 30000 >/dev/null 2>&1 || fail "the app does not list My laptop"
@@ -260,9 +274,10 @@ home_page
 start_recording play-connected-device
 sleep 2
 tap_only Settings || fail "could not open Settings"
-for _ in 1 2 3 4; do
-  ad wait text "Receive when DexDrop is closed" 2000 >/dev/null 2>&1 && break
+# "This phone" is near the end of the page, after Devices.
+for _ in 1 2 3 4 5 6; do
   ad scroll down >/dev/null 2>&1 || true
+  sleep 1
 done
 sleep 3
 step 30-setting
