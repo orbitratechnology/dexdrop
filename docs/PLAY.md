@@ -283,10 +283,9 @@ picker. Core use: **File transfer / file management**. Description:
 > and send them at full quality to another device. Selected items
 > are read in place and streamed directly to the receiving device; they
 > are not copied, uploaded to any server, or used for any other purpose.
-> The Android photo picker is not sufficient: it does not let the user
-> browse and select across the entire library by album with Select all,
-> and it hands the app copies of files, which doubles storage for large
-> videos. Received files are saved to Downloads.
+> The Android photo picker is not sufficient: it caps a selection at
+> 100 items and has no Select all, so a whole album or a day's photos
+> cannot be sent in one go. Received files are saved to Downloads.
 
 Play Console's form now has one box per permission, 250 characters
 each:
