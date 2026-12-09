@@ -101,7 +101,8 @@ adb -s "$serial" push "$cli" "$dev/dexdrop" >/dev/null || fail "could not push t
 sh_ "chmod 755 $dev/dexdrop"
 
 ad install "$pkg" "$apk" || { sleep 15; ad install "$pkg" "$apk"; } || fail "the app did not install"
-for p in POST_NOTIFICATIONS READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_AUDIO; do
+for p in POST_NOTIFICATIONS READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_AUDIO \
+  BLUETOOTH_SCAN BLUETOOTH_ADVERTISE BLUETOOTH_CONNECT NEARBY_WIFI_DEVICES; do
   sh_ pm grant "$pkg" "android.permission.$p" >/dev/null 2>&1 || true
 done
 
@@ -118,6 +119,12 @@ sh_ "content call --uri content://media --method scan_volume --arg external_prim
 ad open "$pkg" --relaunch >/dev/null || fail "the app did not open"
 ad alert accept >/dev/null 2>&1 || true
 ad wait text "Nearby" 60000 >/dev/null || { step launch-failed; fail "the home screen did not appear"; }
+# A system prompt the grants above did not cover (Android's "Nearby
+# devices" asks once per group): allowed, as the user would.
+for _ in 1 2 3; do
+  sleep 3
+  tap_only Allow || break
+done
 step 01-nearby
 name=$(grep -oE '"This device: Visible as [^"]+"' "$out/01-nearby.txt" | head -1 | sed -e 's/^"This device: Visible as //' -e 's/"$//')
 [ -n "$name" ] || fail "the app's name is not on Home (01-nearby.txt)"
