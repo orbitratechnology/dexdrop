@@ -89,7 +89,7 @@ Android's notifications):
 - **iOS 26.** As a transfer starts (the user just pressed Send or Accept,
   which iOS requires), DexDrop submits one *continued processing* task
   (`BGContinuedProcessingTaskRequest`, strategy *fail*: now or not at all)
-  under `<bundle>.transfer.<n>`. `Info.plist` permits `dev.dexdrop.app.transfer.*`
+  under `<bundle>.transfer.<n>`. `Info.plist` permits `app.dexdrop.transfer.*`
   (`BGTaskSchedulerPermittedIdentifiers`, in `app/nsh.json`).
   - iOS shows the task's title, subtitle and progress (the words of
     Android's notification) and lets the user stop it.

@@ -10,7 +10,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -33,6 +33,8 @@ struct Fake {
     prompts: bool,
     allow: AtomicBool,
     asked: Mutex<Vec<Radio>>,
+    /// How many times a system prompt has shown ([`answer_prompt`]).
+    shown: (Mutex<u32>, Condvar),
 }
 
 impl Fake {
@@ -42,11 +44,17 @@ impl Fake {
             prompts,
             allow: AtomicBool::new(true),
             asked: Mutex::new(Vec::new()),
+            shown: (Mutex::new(0), Condvar::new()),
         })
     }
 
     fn asked(&self) -> Vec<Radio> {
         self.asked.lock().unwrap().clone()
+    }
+
+    fn prompt_shown(&self) {
+        *self.shown.0.lock().unwrap() += 1;
+        self.shown.1.notify_all();
     }
 }
 
@@ -65,15 +73,21 @@ impl Backend for Fake {
     }
 
     fn switch_on(&self, radio: Radio) -> Switch {
+        let shown = *self.shown.0.lock().unwrap();
         self.asked.lock().unwrap().push(radio);
         if !self.prompts || self.allow.load(Ordering::SeqCst) {
             self.power.lock().unwrap().insert(radio, Power::On);
         }
-        if self.prompts {
-            Switch::Asked
-        } else {
-            Switch::On
+        if !self.prompts {
+            return Switch::On;
         }
+        // As on a phone that is quick to show it: the app has left the front
+        // for the system's prompt before this call returns.
+        let _ = self
+            .shown
+            .1
+            .wait_timeout_while(self.shown.0.lock().unwrap(), WAIT, |now| *now == shown);
+        Switch::Asked
     }
 }
 
@@ -131,9 +145,10 @@ fn until(app: &mut Headless, what: &str, f: impl Fn() -> bool) {
 
 /// The system's prompt shown and answered: the app leaves the front and
 /// comes back.
-fn answer_prompt(app: &mut Headless) {
+fn answer_prompt(app: &mut Headless, fake: &Fake) {
     app.set_environment("prompt shown", |e| e.lifecycle = Lifecycle::Inactive)
         .unwrap();
+    fake.prompt_shown();
     app.set_environment("prompt answered", |e| e.lifecycle = Lifecycle::Active)
         .unwrap();
 }
@@ -156,11 +171,11 @@ fn a_phone_asks_the_systems_way_one_radio_at_a_time() {
     until(&mut app, "Bluetooth asked for", || {
         fake.asked() == [Radio::Bluetooth]
     });
-    answer_prompt(&mut app);
+    answer_prompt(&mut app, &fake);
     until(&mut app, "then Wi-Fi", || {
         fake.asked() == [Radio::Bluetooth, Radio::Wifi]
     });
-    answer_prompt(&mut app);
+    answer_prompt(&mut app, &fake);
     until(&mut app, "both on", || {
         fake.power(Radio::Bluetooth) == Power::On && fake.power(Radio::Wifi) == Power::On
     });
@@ -182,14 +197,14 @@ fn a_radio_said_no_to_is_asked_again_only_when_it_matters() {
     fake.allow.store(false, Ordering::SeqCst);
     let (mut app, _dir, _one) = start(Os::Android, &fake);
     until(&mut app, "Bluetooth asked for", || fake.asked().len() == 1);
-    answer_prompt(&mut app);
+    answer_prompt(&mut app, &fake);
     app.wait_for_within("id:turn-on", WAIT).unwrap();
     app.wait_for_within("label:Turn on Bluetooth", WAIT)
         .unwrap();
 
     // In front again after a moment away (a notification shade): not
     // asked again.
-    answer_prompt(&mut app);
+    answer_prompt(&mut app, &fake);
     let _ = app.wait_for_within("id:never-shown", Duration::from_millis(500));
     assert_eq!(fake.asked().len(), 1, "asked again while in front");
 
@@ -203,14 +218,14 @@ fn a_radio_said_no_to_is_asked_again_only_when_it_matters() {
     lifecycle(&mut app, Lifecycle::Background);
     lifecycle(&mut app, Lifecycle::Active);
     until(&mut app, "asked on return", || fake.asked().len() == 2);
-    answer_prompt(&mut app);
+    answer_prompt(&mut app, &fake);
     app.wait_for_within("id:turn-on", WAIT).unwrap();
 
     // "Turn on Bluetooth" asks again, now allowed.
     fake.allow.store(true, Ordering::SeqCst);
     app.press("id:turn-on").unwrap();
     until(&mut app, "asked from Home", || fake.asked().len() == 3);
-    answer_prompt(&mut app);
+    answer_prompt(&mut app, &fake);
     app.wait_for_gone("id:turn-on", WAIT).unwrap();
     assert_eq!(fake.power(Radio::Bluetooth), Power::On);
     radios::set_backend(None);

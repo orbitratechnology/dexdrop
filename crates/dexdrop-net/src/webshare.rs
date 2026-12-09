@@ -75,6 +75,10 @@ const MAX_CONNECTIONS: usize = 64;
 const CHUNK: usize = 256 * 1024;
 /// An upload offer's list.
 const MAX_OFFER_BYTES: usize = 1024 * 1024;
+/// How much of a refused upload's body is read before the answer, and for
+/// how long (`refuse`).
+const REFUSED_BODY_BYTES: usize = 64 * 1024;
+const REFUSED_BODY_WAIT: Duration = Duration::from_secs(2);
 /// An accepted upload that no file arrives for in this long ends.
 const UPLOAD_IDLE: Duration = Duration::from_secs(10 * 60);
 
@@ -989,7 +993,7 @@ async fn offer_state(share: &Share, req: Request<Incoming>) -> Response<Body> {
 /// then saved as a transfer's files are.
 async fn upload(ctx: &Arc<Ctx>, share: &Arc<Share>, req: Request<Incoming>) -> Response<Body> {
     let Some(browser) = browser_id(&req) else {
-        return text(StatusCode::BAD_REQUEST, "Which browser?");
+        return refuse(req, text(StatusCode::BAD_REQUEST, "Which browser?")).await;
     };
     let mut parts = req
         .uri()
@@ -998,33 +1002,33 @@ async fn upload(ctx: &Arc<Ctx>, share: &Arc<Share>, req: Request<Incoming>) -> R
         .split('/');
     let key = parts.next().unwrap_or("").to_string();
     let Some(index) = parts.next().and_then(|i| i.parse::<u32>().ok()) else {
-        return text(StatusCode::NOT_FOUND, "No such file.");
+        return refuse(req, text(StatusCode::NOT_FOUND, "No such file.")).await;
     };
     // Where it goes, as a transfer's file would.
-    let plan = {
+    let plan = 'plan: {
         let mut uploads = lock(&share.uploads);
         let Some(u) = uploads.get_mut(&key).filter(|u| u.browser == browser) else {
-            return text(StatusCode::GONE, "Not expected.");
+            break 'plan Err(text(StatusCode::GONE, "Not expected."));
         };
         let Some(a) = &u.accepted else {
-            return text(StatusCode::FORBIDDEN, "Not accepted.");
+            break 'plan Err(text(StatusCode::FORBIDDEN, "Not accepted."));
         };
         let Some(entry) = u.entries.get(index as usize) else {
-            return text(StatusCode::NOT_FOUND, "No such file.");
+            break 'plan Err(text(StatusCode::NOT_FOUND, "No such file."));
         };
         if a.journal
             .files
             .get(&index)
             .is_some_and(|f| f.state == FileState::Done)
         {
-            return text(StatusCode::OK, "Already saved.");
+            break 'plan Err(text(StatusCode::OK, "Already saved."));
         }
         u.last = Instant::now();
         let comps = crate::session::mapped(&u.components[index as usize], &a.journal.renames);
         let root = a.journal.destination.clone();
         let planned = comps.iter().fold(root.clone(), |p, c| p.join(c));
         let temp = partial_path(&planned, &u.id, index);
-        (
+        Ok((
             u.id,
             root,
             planned,
@@ -1033,9 +1037,12 @@ async fn upload(ctx: &Arc<Ctx>, share: &Arc<Share>, req: Request<Incoming>) -> R
             a.journal.conflict,
             a.live.clone(),
             a.control.clone(),
-        )
+        ))
     };
-    let (id, root, planned, temp, size, conflict, live, control) = plan;
+    let (id, root, planned, temp, size, conflict, live, control) = match plan {
+        Ok(plan) => plan,
+        Err(answer) => return refuse(req, answer).await,
+    };
     let written = receive_body(req.into_body(), &root, &temp, size, &live, &control).await;
     match written {
         Ok(()) => {}
@@ -1088,6 +1095,19 @@ async fn upload(ctx: &Arc<Ctx>, share: &Arc<Share>, req: Request<Incoming>) -> R
 
 /// Writes a request's body to `temp` (under `root`, no link followed),
 /// exactly `size` bytes, counting them as they come.
+/// Answers an upload without taking it, after reading its body when the
+/// body is small. Closing a connection with data still arriving makes the
+/// system send a reset, which can reach the browser before the answer and
+/// discard it, so the page would see a network error instead of the
+/// refusal (a 403 before the user accepts, a 410 once the request is
+/// gone). A large body is not read: the connection then closes after the
+/// answer, as before.
+async fn refuse(req: Request<Incoming>, answer: Response<Body>) -> Response<Body> {
+    let body = Limited::new(req.into_body(), REFUSED_BODY_BYTES);
+    let _ = tokio::time::timeout(REFUSED_BODY_WAIT, body.collect()).await;
+    answer
+}
+
 async fn receive_body(
     mut body: Incoming,
     root: &std::path::Path,

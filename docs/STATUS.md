@@ -324,6 +324,7 @@ Audited 2026-11-23 against the PRD's technology stack.
 | Area | Status | Gap |
 |---|---|---|
 | Google Play (ADR-025) | Ready in the repository | `docs/PLAY.md`: the owner's one-time steps (app, keystore, service account, App content, screenshots, closed test for a personal account) |
+| Other Android stores (ADR-025) | Ready in the repository | CI's `dexdrop-android-stores` APK (arm64-v8a, armeabi-v7a) for Galaxy Store, AppGallery, vivo and Uptodown, uploaded by hand; `upload.jks` is Play's app signing key too, given to Play with PEPK at the first release (`docs/STORES.md`) |
 | Release blockers (16) | None open | Corruption, unauthenticated transfers, overwrite, traversal, unbounded memory, no resume, relay leaks: each covered by tests |
 | Discovery ≤ 3 s, setup ≤ 2 s (11.1) | Not measured | Needs real devices on a LAN |
 | Goodput vs reference (11.1) | Loopback only | `dexdrop-bench` on real Wi-Fi/Ethernet |
@@ -384,4 +385,4 @@ receive journal is a snapshot plus an append-only log of changed files: for
 5. **Desktop polish**: GNOME/KDE themselves (CI covers Wayland with Weston), a 20 GB transfer.
 6. **Identity keys**: macOS Keychain with signed builds.
 7. **Internet transfers in production:** run the project's own `iroh-relay` and point the apps at it; measure real NATs. (The web page is hosted: https://dexdrop.vercel.app/.)
-8. **Releases** (ADR-013, ADR-025, the owner's accounts and decisions): Google Play is set up (2 above); still open: Apple and Windows signing, App Store export compliance and its listing (`store.ios`), desktop self-updates (`nsh-updater` with a signing key, after signed builds), AppImage; confirm `dev.dexdrop.app` before the first store upload (an app's id cannot change once in a store).
+8. **Releases** (ADR-013, ADR-025, the owner's accounts and decisions): Google Play is set up (2 above); still open: Apple and Windows signing, App Store export compliance and its listing (`store.ios`), desktop self-updates (`nsh-updater` with a signing key, after signed builds), AppImage; the app's id is `app.dexdrop` (an app's id cannot change once in a store).

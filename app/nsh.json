@@ -1,6 +1,6 @@
 {
   "name": "DexDrop",
-  "id": "dev.dexdrop.app",
+  "id": "app.dexdrop",
   "version": "0.1.0",
   "build": 1,
   "nsh": ">=0.9.0, <0.10",
@@ -62,7 +62,7 @@
       "NSCameraUsageDescription": "DexDrop reads the QR code on your other device's screen to connect to it.",
       "NSBluetoothAlwaysUsageDescription": "DexDrop finds your devices nearby with Bluetooth, even with no Wi-Fi in common, and sends files to them directly.",
       "BGTaskSchedulerPermittedIdentifiers": [
-        "dev.dexdrop.app.transfer.*"
+        "app.dexdrop.transfer.*"
       ],
       "UIFileSharingEnabled": true,
       "LSSupportsOpeningDocumentsInPlace": true

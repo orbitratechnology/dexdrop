@@ -1,7 +1,7 @@
 # Packaging DexDrop
 
 How DexDrop is packaged for each platform, following NSH's packaging guide
-(https://nsh.dev/docs/packaging.md) for NSH 0.8.1. CI packages every target
+(https://nsh.dev/docs/packaging.md) for NSH 0.9.0. CI packages every target
 on every push (`.github/workflows/ci.yml`); the commands below are the ones
 it runs.
 
@@ -10,7 +10,7 @@ it runs.
 | Key | Value | Notes |
 |---|---|---|
 | `name` | `DexDrop` | Display name, output file names |
-| `id` | `dev.dexdrop.app` | Bundle id and Android package; also where the app keeps its data, so it never changes |
+| `id` | `app.dexdrop` | Bundle id and Android package (Google Play's package name, permanent once a bundle is uploaded); also where the app keeps its data, so it never changes. It was `dev.dexdrop.app` before the first store upload: builds up to v0.1.0-build.251 keep their data under that id, so a computer that ran one starts again with a new identity |
 | `version` | `0.1.0` | `CFBundleShortVersionString`, Android `versionName`; raise it for each release |
 | `build` | `1`, CI passes `--build <run number>` | `CFBundleVersion`, Android `versionCode`: grows with every build, so a newer APK installs over an older one |
 | `icon` | one file per platform (below) | |
@@ -23,7 +23,7 @@ it runs.
 | `android.allowBackup` | `false` | The app's data stays out of cloud backups and device-to-device transfers (NSH adds the data-extraction rules): the identity key is sealed by the Android Keystore and must not be copied to another phone (docs/PLAY.md, ADR-025) |
 | `android.permissions` | `REQUEST_INSTALL_PACKAGES` | Opening a received APK hands it to the system's installer |
 | `ios.infoPlist.NSCameraUsageDescription` | why DexDrop uses the camera | Scan QR (FR-024); `nsh-extra`'s `camera` feature would add a generic text |
-| `nsh` | `>=0.8.1, <0.9` | Every `nsh` command checks the CLI against it first and stops with one message, rather than build errors from another version |
+| `nsh` | `>=0.9.0, <0.10` | Every `nsh` command checks the CLI against it first and stops with one message, rather than build errors from another version |
 | `window` | title, 1040 × 720 by default, at least 360 × 560, the title bar hidden | The first window's launch settings, which it has from its first frame (the Linux runner's own default is a phone's size); the root sets the same in code for `cargo run` and the tests |
 | `ios.privacyManifest` | no tracking; disk space (`E174.1`: free space checked before receiving) and file timestamps (`3B52.1`: modification times of files the user picks) | Joined to NSH's own entries (`C617.1`, `35F9.1`) in the package; App Store Connect refuses an app whose required-reason APIs have no reason |
 
@@ -47,7 +47,7 @@ one (CI run 144: `simctl launch` refused it).
 
 On iOS, `app/nsh.json`'s `ios.infoPlist` permits the continued processing
 tasks that finish transfers after leaving DexDrop
-(`BGTaskSchedulerPermittedIdentifiers`: `dev.dexdrop.app.transfer.*`, its
+(`BGTaskSchedulerPermittedIdentifiers`: `app.dexdrop.transfer.*`, its
 prefix the bundle ID; docs/BACKGROUND.md). Changing the app's `id` changes
 it too.
 
@@ -109,6 +109,7 @@ first).
 | iOS simulator | `nsh package app --target ios-simulator --build N` | `DexDrop.app` |
 | Android | `nsh package app --target android --abi arm64-v8a,armeabi-v7a,x86_64 --build N [--keystore … --key-alias …]` | `DexDrop.apk` |
 | Android, Google Play | the same with `--format aab`, the upload keystore required | `DexDrop.aab` and its native debug symbols (`symbols/<abi>/libnsh.so`); `nsh publish android` uploads it (docs/PLAY.md) |
+| Android, other stores | the APK with `--abi arm64-v8a,armeabi-v7a`, the same keystore | `DexDrop.apk` for Galaxy Store, AppGallery, vivo and Uptodown (docs/STORES.md) |
 | Web | `nsh package app --target web --build N` | `DexDrop/`, a static site; CI's `dexdrop-web` artifact adds `deploy/vercel/vercel.json` and drops the `.br`/`.gz` copies, ready to deploy on Vercel (`deploy/vercel/README.md`) |
 
 ## Signing
@@ -137,10 +138,12 @@ Bundle with it (`--format aab`) and `nsh publish android` uploads it
 (docs/PLAY.md). Play App Signing then signs what phones install with
 Google's own key, so an APK from Releases and DexDrop from Google Play
 have different signatures: moving from one to the other takes an
-uninstall (the data goes with it).
+uninstall (the data goes with it), unless Play is given this key as its
+app signing key at the first release (docs/STORES.md, "One signature
+everywhere"), which the other stores need anyway.
 
 **iOS devices** need an Apple Distribution identity and an App Store
-provisioning profile for `dev.dexdrop.app`: `nsh package app --target ios
+provisioning profile for `app.dexdrop`: `nsh package app --target ios
 --sign "Apple Distribution: …" --profile AppStore.mobileprovision`, then
 `nsh publish ios` (App Store Connect API key, kept out of the repository).
 The App ID needs the Hotspot Configuration capability, so the profile
@@ -156,6 +159,75 @@ why. Not set up yet.
 **macOS** builds are ad hoc signed: fine on the Mac that built them;
 distribution needs a Developer ID signature and notarization. Not set up
 yet.
+
+## Size
+
+Almost all of a package is the app's native library: in the App Bundle,
+`lib/<abi>/libnsh.so` for three ABIs, stored uncompressed and 16 KB
+aligned, is 99% of it (`classes.dex` 0.8 MB, resources 0.4 MB). The
+bundle's own size (~200 MB at opt-level 3) is what CI uploads, not
+what anyone downloads: Google Play cuts it into one APK per ABI and
+compresses what it sends. `bundletool get-size total` on build 8cbede2's
+bundle, before the change below: arm64-v8a 33.1 MB, armeabi-v7a 30.2 MB,
+x86_64 35.0 MB to download, ~75 MB installed on arm64.
+
+- **Built for size.** `nsh package` builds the iOS and desktop apps in its
+  generated workspace's `runner` profile (fat LTO over one codegen unit,
+  `release`'s opt-level 3, symbols stripped); `.cargo/config.toml` sets
+  that profile's opt-level to `"s"` (the generated workspace reads the
+  file, as it does for the getrandom patch). Android's `libnsh.so` is
+  built with `cargo build --release` instead (nsh-cli's `rust_app.rs`,
+  `android_runtime`), and the generated workspace leaves `release` at
+  Cargo's defaults: no LTO, 16 codegen units, opt-level 3. CI's Android
+  packaging step sets it to the runner's settings and `"s"` with
+  `CARGO_PROFILE_RELEASE_LTO=fat`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`
+  and `CARGO_PROFILE_RELEASE_OPT_LEVEL=s`, there alone so the CLI's
+  release builds stay quick; a local `nsh package --target android`
+  matches CI's with the same three variables. Measured on Linux with the
+  runner's LTO, stripped:
+
+  | opt-level | Binary | Compressed | Link |
+  |---|---|---|---|
+  | 3 | 40.2 MB | 17.6 MB | 582 s |
+  | `"s"` (used) | 29.2 MB (−27%) | 12.9 MB | 440 s |
+  | `"z"` | 26.6 MB (−34%) | 11.7 MB | 426 s |
+
+  The packages themselves, main's CI build 8cbede2 against the same code
+  built this way:
+
+  | Package | Before | After |
+  |---|---|---|
+  | Linux app (`nsh package --target linux`) | 61.8 MB | 43.9 MB (`.tar.gz` 27.8 → 16.9 MB) |
+  | Android `libnsh.so`, arm64-v8a | 72.9 MB (33.4 MB compressed in the APK) | 46.8 MB (25.2 MB) |
+  | Android `libnsh.so`, armeabi-v7a | 49.8 MB (30.2 MB) | 34.7 MB (23.6 MB) |
+  | Android `libnsh.so`, x86_64 | 79.4 MB (35.0 MB) | 50.2 MB (26.0 MB) |
+  | Universal APK (three ABIs) | 99.2 MB | 75.7 MB |
+
+  Android gained most, as it had had no LTO at all: Cargo's default
+  `release` (opt-level 3, no LTO, 16 units) is 52.1 MB on Linux, 20.4 MB
+  compressed, against 29.2 and 12.9 MB with the runner's LTO and `"s"`.
+  The App Bundle's libraries add up to 132 MB instead of 202 MB, and the
+  store APK (arm64-v8a, armeabi-v7a) is about 49 MB. The fat LTO costs CI
+  time: the Android packaging step takes about 40 minutes instead of 15.
+  The libraries hold every feature of NSH's platform crate (editor, plot,
+  terminal, ...), which `nsh package` names for every Rust app
+  (`RUST_APP_PLATFORM` in nsh-cli); only TSX apps' runners are trimmed to
+  what they use.
+
+  Transfers are unchanged: the CLI built each way (`dexdrop bench`, 1 GB
+  and 3,000 files of 16 KiB, interleaved runs) shows the same rate and
+  2.5–3.3 s of CPU per GB at every level, because ring's and BLAKE3's
+  assembly and system calls do the work. Keeping the transfer crates at 3
+  and the rest at `"s"` measured the same, so one setting stays. `"z"`
+  saves 9% more but stops vectorizing loops (layout, images), for little.
+  The web build has its own `web` profile, already `"z"` in NSH.
+- **R8 and resource shrinking do not apply.** They are Gradle's, for
+  Java/Kotlin code and Android resources; NSH builds without Gradle, and
+  the whole dex and resources are 1.2 MB.
+- **Not possible: `panic = "abort"`.** A panic in a transfer becomes "an
+  internal error stopped the transfer" (`catch_unwind` in
+  `dexdrop_net::incoming`), and NSH catches panics too; abort would close
+  the app instead.
 
 ## Before a release
 

@@ -52,7 +52,7 @@ DESCRIPTION = (
     "install, no account."
 )
 TAGLINE = "Send files to your phone or computer from this browser. Encrypted end to end, no account."
-PUBLISHER = "Orbitra Technology"
+PUBLISHER = "Orbitra Tech (Pvt) Ltd"
 SOURCE = "https://github.com/orbitratechnology/dexdrop"
 # What the web page does, for structured data (what the page itself says).
 FEATURES = [

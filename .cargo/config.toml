@@ -17,3 +17,18 @@ nsh-system-controls = { path = "third_party/nsh-system-controls-0.2.0" }
 # reuse each other's builds instead of rebuilding for a changed profile.
 [profile.dev]
 debug = "line-tables-only"
+
+# Release apps optimized for size. `nsh package` builds the iOS and desktop
+# apps in its generated workspace's `runner` profile: `release` with fat LTO
+# over one codegen unit. This file overrides the manifest's settings, so only
+# opt-level changes. Android's library is built with `--release` instead, and
+# the web in NSH's own `web` profile (already "z"): CI's Android packaging
+# step sets `release` to the same with CARGO_PROFILE_RELEASE_* (ci.yml).
+# Measured with that LTO (docs/PACKAGING.md, "Size"): "s" makes the library
+# 27% smaller (40.2 → 29.2 MB stripped, 17.6 → 12.9 MB compressed) with the
+# same transfer speed and CPU time per GB, as ring's and BLAKE3's assembly
+# and system calls do the work, and links in less time. "z" saves 9% more
+# but stops vectorizing loops.
+[profile.runner]
+inherits = "release"
+opt-level = "s"

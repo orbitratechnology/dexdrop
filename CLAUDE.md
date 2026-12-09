@@ -113,4 +113,6 @@ state changes, update `docs/STATUS.md`; when a design decision changes,
   A feature that changes what leaves the device, or adds a permission,
   updates the policy and PLAY.md's Data safety and declaration answers.
   `targetSdk` is 36 and `allowBackup` false; keystores and the service
-  account's key never go in the repository.
+  account's key never go in the repository. The other Android stores
+  (Galaxy Store, AppGallery, vivo, Uptodown: `docs/STORES.md`) take the
+  `dexdrop-android-stores` APK, uploaded by hand.
