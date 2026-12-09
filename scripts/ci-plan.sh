@@ -40,8 +40,9 @@ map_files() {
         app/nsh.json | app/Cargo.toml | app/tsconfig.json | app/e2e/* | scripts/ci-plan.sh)
         out+=(all) ;;
       # Nothing to build.
+      # Play's videos are recorded by their own workflow, run by hand.
       docs/* | *.md | LICENSE* | .claude/* | .agents/* | skills-lock.json | .gitignore | \
-        .github/workflows/native-sim.yml) ;;
+        .github/workflows/native-sim.yml | .github/workflows/play-videos.yml | scripts/play-videos.sh) ;;
       # A platform's own code and checks.
       crates/dexdrop-net/android/* | crates/dexdrop-net/src/android_service.rs | \
         crates/dexdrop-net/src/jvm.rs | crates/dexdrop-net/src/apps.rs | \
@@ -186,7 +187,7 @@ plan() {
   areas=$(map_files <<<"$files")
   # A plan that found changed files but no area to run is suspect (a
   # failed command inside it): run everything rather than nothing.
-  if [ -z "${areas// /}" ] && grep -qvE '^(docs/|\.claude/|\.agents/|LICENSE|skills-lock\.json|\.gitignore|.*\.md$|\.github/workflows/native-sim\.yml$)' <<<"$files"; then
+  if [ -z "${areas// /}" ] && grep -qvE '^(docs/|\.claude/|\.agents/|LICENSE|skills-lock\.json|\.gitignore|.*\.md$|\.github/workflows/(native-sim|play-videos)\.yml$|scripts/play-videos\.sh$)' <<<"$files"; then
     echo "reason=changed since ${base:0:7}: no area found for code changes: everything" >&2
     emit "$(normalize all)" "$checks"
     return
@@ -209,6 +210,7 @@ self_test() {
     fi
   }
   expect "docs/TESTING.md,README.md" "" ""
+  expect "scripts/play-videos.sh,.github/workflows/play-videos.yml" "" ""
   expect ".agents/skills/nsh/SKILL.md,skills-lock.json,.claude/skills/nsh" "" ""
   expect "crates/dexdrop-core/src/manifest.rs" "" "engine app"
   expect "crates/dexdrop-net/android/dev/dexdrop/NsdBridge.java" "" "android engine app"
