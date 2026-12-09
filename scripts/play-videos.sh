@@ -130,7 +130,12 @@ sh_ "content call --uri content://media --method scan_volume --arg external_prim
 
 ad open "$pkg" --relaunch >/dev/null || fail "the app did not open"
 ad alert accept >/dev/null 2>&1 || true
-ad wait text "Nearby" 60000 >/dev/null || { step launch-failed; fail "the home screen did not appear"; }
+home=no
+for _ in 1 2 3 4; do
+  if ad wait text "Nearby" 20000 >/dev/null; then home=yes; break; fi
+  clear_dialogs
+done
+[ "$home" = yes ] || { step launch-failed; fail "the home screen did not appear"; }
 # A system prompt the grants above did not cover (Android's "Nearby
 # devices" asks once per group): allowed, as the user would.
 # A phone's name rather than the emulator's model ("sdk gphone64 x86
@@ -144,7 +149,12 @@ if [ -n "$settings" ]; then
   sh_ "su 0 sh $dev/rename.sh"
   rm -f "$out/rename.sh"
   ad open "$pkg" --relaunch >/dev/null || fail "the app did not open again"
-  ad wait text "Nearby" 60000 >/dev/null || { step relaunch-failed; fail "Home did not appear after renaming"; }
+  home=no
+  for _ in 1 2 3 4; do
+    if ad wait text "Nearby" 20000 >/dev/null; then home=yes; break; fi
+    clear_dialogs
+  done
+  [ "$home" = yes ] || { step relaunch-failed; fail "Home did not appear after renaming"; }
 fi
 name=
 for _ in 1 2 3 4 5; do
