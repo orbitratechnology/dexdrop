@@ -511,7 +511,12 @@ What it changed for DexDrop:
   camera has no live preview or scanner (ADR-016); `Permissions.front()`
   is still not public (NFC reaches it by reflection, ADR-015); a sheet's
   `grabber` is for detents, which DexDrop's sheets have none of, so
-  their handle stays a drawn one.
+  their handle stays a drawn one. The browser checks stay in Playwright:
+  `nsh test --target web` could not be tried on 0.9.0, as crates.io's
+  `nsh-testing` 0.9.0 was published one commit before the tag and does
+  not build for wasm32 (`Screen::chain`, "testing: Build Screen::chain
+  for wasm32", 24aaed6, the tag's own commit); the next release carries
+  it.
 - **Not taken up yet.** Named key actions and a JSON keymap (shortcuts a
   user could rebind), container queries, shared-element transitions,
   size classes (the layouts keep their own breakpoints), `MarkdownStream`:
