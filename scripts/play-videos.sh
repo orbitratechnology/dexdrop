@@ -50,10 +50,20 @@ click1() {
 tap() { click1 "$1" && return 0; ad scroll down >/dev/null 2>&1; click1 "$1"; }
 tap_only() { click1 "$1"; }
 front() { ad open "$pkg" >/dev/null 2>&1 || true; }
+# The emulator's own apps sometimes stop answering under CI's load ("Pixel
+# Launcher isn't responding", as in scripts/android-emu-check.sh): Wait,
+# then DexDrop in front again. A system permission prompt left: Allow.
+clear_dialogs() {
+  local _
+  for _ in 1 2 3; do
+    if click1 Wait || click1 Allow; then sleep 2; front; else return 0; fi
+  done
+}
 dexdrop() { sh_ "$dev/dexdrop $(printf "%q " "$@")"; }
 stop_cli() { sh_ "pkill -f '$dev/dexdrop'" >/dev/null 2>&1 || true; }
 home_page() { # back to Home from wherever the app is
   front
+  clear_dialogs
   sh_ cmd statusbar collapse >/dev/null 2>&1 || true
   tap_only Share || true
   tap_only Done || tap_only "Navigate up" || true
@@ -63,6 +73,7 @@ home_page() { # back to Home from wherever the app is
 # is finished, then pulled.
 recording=
 start_recording() {
+  clear_dialogs
   recording=$1
   sh_ "rm -f /sdcard/$recording.mp4"
   adb -s "$serial" shell screenrecord --bit-rate 6000000 --time-limit 170 "/sdcard/$recording.mp4" >/dev/null 2>&1 &
@@ -121,12 +132,14 @@ ad alert accept >/dev/null 2>&1 || true
 ad wait text "Nearby" 60000 >/dev/null || { step launch-failed; fail "the home screen did not appear"; }
 # A system prompt the grants above did not cover (Android's "Nearby
 # devices" asks once per group): allowed, as the user would.
-for _ in 1 2 3; do
+name=
+for _ in 1 2 3 4 5; do
   sleep 3
-  tap_only Allow || break
+  clear_dialogs
+  step 01-nearby
+  name=$(grep -oE '"This device: Visible as [^"]+"' "$out/01-nearby.txt" | head -1 | sed -e 's/^"This device: Visible as //' -e 's/"$//')
+  [ -n "$name" ] && break
 done
-step 01-nearby
-name=$(grep -oE '"This device: Visible as [^"]+"' "$out/01-nearby.txt" | head -1 | sed -e 's/^"This device: Visible as //' -e 's/"$//')
 [ -n "$name" ] || fail "the app's name is not on Home (01-nearby.txt)"
 
 # The laptop paired once, as a user would before (not recorded): it sends
