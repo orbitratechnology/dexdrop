@@ -504,6 +504,20 @@ What it changed for DexDrop:
 - **A patch goes, beside it.** The upgrade moved getrandom to 0.4.4,
   which fixes the `cfg` DexDrop patched in 0.4.3 for NSH's web builds
   (ADR-012), so that copy is gone.
+- **A workaround comes: Linux on Wayland.** CI's e2e on Wayland (a
+  headless Weston) found the main window 1040 x 720 but its root laid out
+  at the runner's phone-sized viewport, 390 x 844: one narrow column, Send
+  and Receive below the window's edge (X11 passed). NSH 0.9.0's GTK
+  backend skips laying a new window's root out at its size when it
+  believes the core already did (`core_laid_out_at_content_size`: a
+  whole-point default size, no restored placement), and on Wayland the
+  first allocation is exactly that size, so nothing corrects it; on X11
+  the first allocation differs and the resize happens. A minimal app
+  (`nsh init --template rust`, a 900 x 600 window) shows the same, so it
+  is NSH's: DexDrop's main window is 1040.25 pt wide on Linux
+  (`MAIN_WIDTH`), a size GTK must round, which takes the backend's
+  explicit resize. It goes once NSH lays the root out at the size it
+  opens with.
 - **Unchanged, so these stay.** NSH still defines getrandom's custom
   backend only with its JavaScript engine (`app/src/entropy.rs`); the
   web has no save dialog (`web::download`, a link to a Blob); an asset's
