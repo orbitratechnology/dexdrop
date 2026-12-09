@@ -1041,7 +1041,7 @@ pub fn text_page() -> impl IntoElement {
                 ui::icon_btn(Icon::Paste, "Paste", Variant::Secondary)
                     .test_id("paste-text")
                     .on_press(move || {
-                        let pasted = clipboard_string();
+                        let pasted = clipboard_text();
                         spawn(async move {
                             let text = pasted.await;
                             if text.is_empty() {
@@ -2059,7 +2059,7 @@ fn code_form() -> impl IntoElement {
         go(value, ready);
     };
     let paste = move || {
-        let pasted = clipboard_string();
+        let pasted = clipboard_text();
         spawn(async move {
             let text = pasted.await;
             if text.trim().is_empty() {

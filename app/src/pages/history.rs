@@ -88,7 +88,7 @@ pub fn page() -> impl IntoElement {
                             ui::bleed(ui::group()).child(
                                 // Virtualized (NSH lists): only the rows near the
                                 // screen exist, in the page's scroll view.
-                                virtual_list(
+                                list(
                                     move || active.with(Vec::len),
                                     move |at| {
                                         session_row(move || {
@@ -126,7 +126,7 @@ pub fn page() -> impl IntoElement {
                         )
                         .child(
                             ui::bleed(ui::group()).test_id("history-list").child(
-                                virtual_list(
+                                list(
                                     move || past.with(Vec::len),
                                     move |at| {
                                         row(move || past.with(|p| p.get(at.index()).cloned()))
@@ -586,7 +586,7 @@ fn details(e: HistoryEntry) -> impl IntoElement {
         view()
             .gap(px(space::S))
             .child(ui::section(if e.files == 1 { "File" } else { "Files" }))
-            .child(crate::files::list(items, e.files))
+            .child(crate::files::group(items, e.files))
     });
 
     view()

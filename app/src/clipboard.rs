@@ -228,7 +228,7 @@ fn offer_tick() {
     }
     let images = settings().images;
     spawn(async move {
-        let has = clipboard_has_string().await || (images && clipboard_has_image().await);
+        let has = clipboard_has_text().await || (images && clipboard_has_image().await);
         if has {
             offer().set(Offer(true));
         }
@@ -243,7 +243,7 @@ fn compare_text(since_away: bool) {
         return;
     }
     spawn(async move {
-        let text = clipboard_string().await;
+        let text = clipboard_text().await;
         seen(|s| s.reading = false);
         // An empty clipboard is seen too: the first copy after it goes.
         let hash = ClipContent::Text(text.clone()).hash();
@@ -292,7 +292,7 @@ async fn read(images: bool) -> Option<ClipContent> {
     if !files.is_empty() {
         return None;
     }
-    let text = clipboard_string().await;
+    let text = clipboard_text().await;
     if !text.is_empty() {
         return Some(ClipContent::Text(text));
     }
@@ -369,7 +369,7 @@ pub fn arrived(item: ClipArrival) {
         match item.content {
             ClipContent::Text(text) => {
                 // The write happens whatever becomes of its answer (NSH).
-                drop(set_clipboard(text));
+                drop(set_clipboard_text(text));
             }
             ClipContent::Html { text, html } => {
                 let mut item = ClipboardItem::default();

@@ -742,7 +742,7 @@ pub fn trusted_page() -> impl IntoElement {
                         engine::trusted().with(|engine::Trusted(trusted)| trusted.clone())
                     });
                     // Virtualized (NSH lists), in the page's scroll view.
-                    virtual_list(
+                    list(
                         move || trusted.with(Vec::len),
                         move |at| {
                             dynamic(move || {

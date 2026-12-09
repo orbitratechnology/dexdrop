@@ -20,7 +20,7 @@ futures-util = "0.3.34"
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
-getrandom = "0.4.3"
+getrandom = "0.4.4"
 if-addrs = "0.15.0"
 iroh = "1.5.0"
 # The Bluetooth handover's key agreement, encryption and signature

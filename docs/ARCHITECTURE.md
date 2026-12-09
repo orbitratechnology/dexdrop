@@ -442,6 +442,84 @@ Rust. Tests:
 the packaged APK's manifest back (permissions, queries, the share-sheet
 filters, the icon, the bridges' classes).
 
+### 0.9.0 (the API freeze)
+
+NSH 0.9.0 (https://github.com/longbridge/nsh/releases/tag/v0.9.0): the
+API freeze, the remaining Rust names aligned with TSX, and from now on a
+compatibility record (`longbridge/nsh-compat`) that every later release
+keeps. Its upgrade steps: `nsh update` once from 0.8.x (from 0.9 on,
+`nsh upgrade` upgrades NSH and `nsh update` the app's nshm), or the
+install script with `NSH_VERSION=v0.9.0`; the pins (`=0.9.0`),
+`nsh.json`'s range (`>=0.9.0, <0.10`), CI's `NSH_VERSION` and
+`native-sim.yml`'s (which was still 0.7.1) moved together; the agent
+skills follow NSH's `main` (`skills-lock.json`). Rust stays at 1.97+.
+What it changed for DexDrop:
+
+- **Renamed, applied.** `virtual_list` is `list` (`List`): DexDrop's own
+  `files::list` became `files::group` and the Apps section's `list`
+  parameter `apps`, which hid it. The clipboard's `set_clipboard`,
+  `clipboard_string` and `clipboard_has_string` are `set_clipboard_text`,
+  `clipboard_text` and `clipboard_has_text`. `Screen`, `Stack`, `Modal`,
+  `If::new`, `Each::new` and `MobilePlatform` were already gone from
+  DexDrop.
+- **A workaround goes: Android's tab bar color.** The bar is Material 3
+  Expressive's short bar (64 dp, taller for a larger font size), and NSH
+  paints it in the element's background color, else the theme's
+  `background`, the pages' own, again when light and dark change.
+  `dexdrop_net::system_bars` and `BarPaint.java` (which found the bar's
+  view by its class name and NSH's front activity by reflection, and set
+  its background before every frame) are gone, and `nsd.dex` with them.
+  `ui::ANDROID_TAB_BAR` is 64.
+- **Tab icons the app's own.** `TabBarItem::icon` takes a `TabIcon`, an SVG
+  or a symbol, and `selected_icon` the selected form. Android's tabs show
+  the app's icons (`assets/icons`, `TabIcon::svg`) instead of Android's
+  Holo-era menu drawables (`android:ic_menu_send`, …), so the bar matches
+  every other screen; iOS keeps SF Symbols, their filled forms while
+  selected, as the system's apps show them. A headless test reads the
+  bar's mounted `items` and `background`.
+- **Regenerable files in the cache.** `nsh_core::cache_dir()` is the
+  app's cache folder (Android's `cacheDir/nsh/<id>`, iOS's Caches, the
+  desktops' cache folder). The media thumbnails, video posters and app
+  icons go there instead of the state folder, where the system counted
+  them as the app's data and kept them forever; the old folders are
+  deleted once (`bridge::native::drop_old_caches`). The state folder is
+  `data_dir()`, unchanged on every platform (Android's
+  `filesDir/nsh/<id>`, as before), so an update keeps the identity,
+  trust and history.
+- **Work counts in the performance test.** `Headless::work_counts` gives
+  the views laid out and the texts measured anew, the same on every
+  machine: `tests/perf.rs` holds idle screens to none (they did 0) and
+  a long history to what a short one costs. Opening Settings' rename
+  field sends 48 mount items (42 on 0.8.1), most of them the rows below
+  moving; the bound is 50.
+- **WebP named.** With `default-features = false`, Linux's and Windows'
+  runtimes decode WebP only with their `webp` feature: the app names it,
+  as received and picked WebP pictures are shown.
+- **A patch comes, for a module.** `nsh-system-controls` (the system's
+  switch and segmented control, ADR-010) has no release for NSH 0.9 yet:
+  its 0.2.0 requires NSH 0.8, which would bring a second `nsh-core`.
+  `third_party/nsh-system-controls-0.2.0` is the same source with its
+  requirement raised to 0.9 (it compiles unchanged), patched in
+  `.cargo/config.toml`; it goes once a release requires 0.9.
+- **A patch goes, beside it.** The upgrade moved getrandom to 0.4.4,
+  which fixes the `cfg` DexDrop patched in 0.4.3 for NSH's web builds
+  (ADR-012), so that copy is gone.
+- **Unchanged, so these stay.** NSH still defines getrandom's custom
+  backend only with its JavaScript engine (`app/src/entropy.rs`); the
+  web has no save dialog (`web::download`, a link to a Blob); an asset's
+  source is known only where the app was built (`dev_assets`); the
+  camera has no live preview or scanner (ADR-016); `Permissions.front()`
+  is still not public (NFC reaches it by reflection, ADR-015); a sheet's
+  `grabber` is for detents, which DexDrop's sheets have none of, so
+  their handle stays a drawn one.
+- **Not taken up yet.** Named key actions and a JSON keymap (shortcuts a
+  user could rebind), container queries, shared-element transitions,
+  size classes (the layouts keep their own breakpoints), `MarkdownStream`:
+  nothing in DexDrop asks for them now.
+- **The stricter tests.** A panic on the engine thread now fails a
+  headless test, and a press through an interactive cover fails with
+  `ERR_NSH_TEST_COVERED`: the whole suite passes under them.
+
 ### 0.8.1 (patch release)
 
 NSH 0.8.1 (https://github.com/longbridge/nsh/releases/tag/v0.8.1): 108
@@ -868,11 +946,11 @@ build's page sends to them, and they send to it).
   downloads. A browser's transfer is not kept to resume, nor the browser
   as a device to reach later. Older apps read the flag's invitations
   without it (an `InvitationV2` fallback reads theirs).
-- **getrandom 0.4.3 is patched** (`third_party/`, `[patch.crates-io]` in
-  `.cargo/config.toml`, which NSH's generated web workspace reads too):
-  NSH's web builds use getrandom's custom backend (NSH supplies the
-  browser's entropy) while Iroh turns on its `wasm_js` feature, and 0.4.3
-  then fails to compile; one `cfg` guard fixes it (third_party/README.md).
+- **getrandom 0.4.4 at least**: NSH's web builds use getrandom's custom
+  backend (NSH supplies the browser's entropy) while Iroh turns on its
+  `wasm_js` feature, and 0.4.3 then failed to compile; DexDrop patched
+  one `cfg` guard (`third_party/`) until 0.4.4 fixed it the same way
+  (third_party/README.md, ADR-006's 0.9.0).
   That backend's function (`__getrandom_v03_custom`) NSH defines only
   where its JavaScript engine is linked, which a Rust app's web runtime is
   not: the app defines it with `crypto.getRandomValues`

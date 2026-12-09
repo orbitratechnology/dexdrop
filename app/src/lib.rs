@@ -53,7 +53,7 @@ fn native(registry: &mut Registry) {
 pub fn dev_assets() -> Option<std::path::PathBuf> {
     let dir = std::env::temp_dir().join("dexdrop-dev-assets");
     for file in assets!() {
-        // NSH 0.8.0: the source file is known only where it was built.
+        // The source file is known only where the app was built.
         let Some(source) = file.source else {
             continue;
         };

@@ -403,7 +403,7 @@ pub fn toasts_showing() -> Signal<ToastsShowing> {
 /// clipboard took it on Windows, macOS and the web; elsewhere it hands it
 /// over and cannot tell).
 pub fn copy(text: String, done: &'static str) {
-    let written = nsh_core::prelude::set_clipboard(text);
+    let written = nsh_core::prelude::set_clipboard_text(text);
     nsh_core::prelude::spawn(async move {
         match written.await {
             nsh_core::prelude::ClipboardWrite::Failed => toast(
