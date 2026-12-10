@@ -98,9 +98,6 @@
   "android": {
     "targetSdk": 36,
     "allowBackup": false,
-    "permissions": [
-      "REQUEST_INSTALL_PACKAGES"
-    ],
     "launchScreen": {
       "background": {
         "light": "#fbfaf8",

@@ -22,6 +22,6 @@ MADE FOR ANDROID
 • Browse your photos, videos and music in the app and send them as they are, without copies; documents come through Android's own picker.
 • Share to DexDrop from any app's share sheet.
 • Received files go to Downloads.
-• Send an installed app to another phone; opening a received app hands it to Android's installer, which asks you first.
+• Send an installed app to another phone.
 
 DexDrop also runs on Windows, macOS and Linux, and in a browser at dexdrop.vercel.app.

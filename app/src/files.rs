@@ -102,7 +102,9 @@ pub fn thumb(name: &str, preview: Option<&Path>, side: f32, radius: f32) -> View
     }
 }
 
-/// Opens a file: in its app on computers, through the share sheet on phones.
+/// Opens a file: in its app on computers, through the share sheet on phones
+/// (an APK too: DexDrop does not install apps, so it asks for no
+/// permission to, ADR-025).
 pub fn open(path: PathBuf) {
     // A referenced item (a photo in the library) is not a file to open.
     if dexdrop_core::asset::is_reference(&path) {
@@ -117,12 +119,7 @@ pub fn open(path: PathBuf) {
         crate::state::push(crate::state::Route::Viewer(path));
         return;
     }
-    // An APK on Android: the system's installer, which asks first.
-    let apk = path
-        .to_string_lossy()
-        .to_ascii_lowercase()
-        .ends_with(".apk");
-    if desktop_platform() || (apk && os() == nsh_core::platform::Os::Android) {
+    if desktop_platform() {
         let opened = open_path(path);
         spawn(async move {
             if let Err(err) = opened.await {

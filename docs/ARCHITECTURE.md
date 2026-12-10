@@ -393,7 +393,7 @@ covers them.
   launcher apps and the media-reading permissions (removed since,
   ADR-008); `nsh` adds them to every
   package of an app that links the crate, and to `nsh test`'s Android
-  host. The app's own `nsh.json` declares `REQUEST_INSTALL_PACKAGES`, the
+  host. The app's own `nsh.json` declares the
   adaptive icon (`icon.android`: foreground, white background, monochrome
   layer) and `android.launchScreen`. `scripts/patch-android-manifest.sh`
   and `app/android/res` are gone; `nsh package` signs the APK itself.
@@ -609,8 +609,8 @@ Android's `MediaBridge`, the media permissions in dexdrop-net's
 `nsh-platform-android` dependency); on iOS the `dexdrop-photos` crate
 (PhotoKit) with its `NSPhotoLibraryUsageDescription`, and the
 `photo-library:` items with their export to `staging`. Send › Apps stays,
-with its launcher `<queries>` and `REQUEST_INSTALL_PACKAGES` (sending apps
-and installing received APKs are core to the app).
+with its launcher `<queries>` (sending apps is core to the app; installing
+received APKs was dropped by ADR-025).
 
 **Consequences.** Sending a recent photo from a phone takes the system's
 picker (a few taps, and a copy, ADR-004) instead of one tap. CI fails an
@@ -2056,6 +2056,13 @@ Backward Compatibility guides (NSH 0.8), for the first store release.
   signature everywhere, or users cannot move between stores without an
   uninstall that loses their identity: the recommended path gives Play
   the same key as its app signing key at the first release.
+- **DexDrop does not install apps** (2026-12-10): no
+  `REQUEST_INSTALL_PACKAGES`. Google Play asks for a declaration and a
+  video of a core use for it, and on a phone nothing in DexDrop reached
+  the installer (only a keyboard shortcut did). Send › Apps still sends
+  an installed app as its APK; a received APK opens in the share sheet
+  like any other file, and the user installs it from their Files app.
+  CI fails if the manifest asks for the permission again.
 - **Release builds optimized for size** (2026-12-08): `.cargo/config.toml`
   sets NSH's `runner` profile (fat LTO, one codegen unit; the iOS and
   desktop builds) to opt-level `"s"`. Android's library is built with

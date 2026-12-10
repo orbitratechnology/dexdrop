@@ -86,11 +86,13 @@ every action, and the platform's own controls where NSH has them.
   their icon, name, version, size and last update (system apps behind a
   switch) and APK files from the phone's files; chosen apps are copied as
   `"Name 1.2.apk"` (apps installed as split APKs go as a folder of APKs).
-  APKs anywhere in the app show the app they install, and opening a
-  received APK hands it to the system's installer. Seeing other apps needs
-  a `<queries>` entry (declared by dexdrop-net's `Cargo.toml`) and
-  installing needs `REQUEST_INSTALL_PACKAGES` (`nsh.json`); CI reads both
-  back from the packaged APK.
+  APKs anywhere in the app show the app they install. DexDrop does not
+  install apps: a received APK opens in the share sheet, as other files do
+  on phones (ADR-025: no `REQUEST_INSTALL_PACKAGES`, so no Play
+  declaration), and the user installs it from their Files app. Seeing
+  other apps needs a `<queries>` entry (declared by dexdrop-net's
+  `Cargo.toml`); CI reads it back from the packaged APK, and fails if the
+  manifest asks to install apps.
 - **Media browser (ADR-009, docs/FILE_SELECTION.md):** phones browse
   their photos, videos, audio and large files in the app (Android's
   MediaStore, iOS's PhotoKit), several at once, and send them in place:

@@ -261,18 +261,12 @@ Actions › Play videos › Run workflow (`scripts/play-videos.sh`): its
 `play-videos` artifact has `play-photos.mp4`, `play-data-sync.mp4` and
 `play-connected-device.mp4`, with the CLI as "My laptop".
 
-*Install unknown apps* (`REQUEST_INSTALL_PACKAGES`). Core functionality:
-**File sharing, transfer or management**. Description:
-
-> DexDrop is a file-transfer app. Users can send an installed app (its
-> APK) from one of their own devices to another (Send › Apps). When the
-> user opens a received APK, DexDrop hands it to Android's package
-> installer, which asks the user to confirm. DexDrop never installs
-> anything by itself and does not download apps from the internet.
-
-Video: on phone A, Send › Apps, choose an app and send it to phone B; on
-phone B, accept, open the received APK, and show Android's install
-prompt.
+*Install unknown apps* (`REQUEST_INSTALL_PACKAGES`): **not asked for**
+since 10 December 2026 (ADR-025), so there is no declaration. Every
+build before it had it: a release that still holds one of their bundles asks
+for the declaration, so replace the bundle with a later build's before
+sending the release for review. A received APK opens in the share sheet;
+Send › Apps still sends apps.
 
 *Photo and video permissions* (`READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`).
 This is the declaration with the most rejection risk; the answer is that

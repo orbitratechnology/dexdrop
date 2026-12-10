@@ -21,7 +21,6 @@ it runs.
 | `macos.infoPlist.LSApplicationCategoryType` | `public.app-category.utilities` | The App Store's and Finder's category |
 | `android.targetSdk` | `36` | Android 16, what Google Play requires of new apps and updates since 31 August 2026 (NSH's default is 35); CI installs `platforms;android-36`. The level moves each August: check Play's requirement before the summer's releases. The scanner keeps its Back and orientation under 36 (ADR-025) |
 | `android.allowBackup` | `false` | The app's data stays out of cloud backups and device-to-device transfers (NSH adds the data-extraction rules): the identity key is sealed by the Android Keystore and must not be copied to another phone (docs/PLAY.md, ADR-025) |
-| `android.permissions` | `REQUEST_INSTALL_PACKAGES` | Opening a received APK hands it to the system's installer |
 | `ios.infoPlist.NSCameraUsageDescription` | why DexDrop uses the camera | Scan QR (FR-024); `nsh-extra`'s `camera` feature would add a generic text |
 | `nsh` | `>=0.8.1, <0.9` | Every `nsh` command checks the CLI against it first and stops with one message, rather than build errors from another version |
 | `window` | title, 1040 × 720 by default, at least 360 × 560, the title bar hidden | The first window's launch settings, which it has from its first frame (the Linux runner's own default is a phone's size); the root sets the same in code for `cargo run` and the tests |
@@ -77,8 +76,9 @@ and video permission declaration accepted before a release. The Play Console als
 what the foreground service's types do: `dataSync`, a user-started file
 transfer; `connectedDevice`, staying reachable by the user's nearby
 devices while DexDrop is closed (a setting, on by default, with a
-notification that says so and turns it off), and why the app installs packages (`REQUEST_INSTALL_PACKAGES`:
-received APKs, a file-transfer app's core use). Check a package's with
+notification that says so and turns it off). DexDrop asks for no
+`REQUEST_INSTALL_PACKAGES` (ADR-025), so Play has no install declaration
+for it. Check a package's with
 `aapt2 dump xmltree --file AndroidManifest.xml DexDrop.apk`; CI does.
 
 ## Icons
