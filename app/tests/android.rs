@@ -54,7 +54,7 @@ fn frame(app: &mut Headless, selector: &str) -> (f32, f32, f32, f32) {
 fn send_offers_its_choices_in_thumb_reach() {
     let (mut app, dir) = android(320.0, 640.0);
     let bottom = 640.0; // No tab bar on a pushed page, no inset headless.
-    let bar_top = 640.0 - 80.0; // Where Android's tab bar starts on a root.
+    let bar_top = 640.0 - 64.0; // Where Android's tab bar starts on a root.
     app.press("id:send").unwrap();
     app.wait_for_within("id:pick-apps", Duration::from_secs(5))
         .unwrap();

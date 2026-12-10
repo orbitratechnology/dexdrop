@@ -452,6 +452,9 @@ fn tapping_phones_sends_with_no_device_to_choose() {
     // asks its user, accepts, and has the file.
     let rt = tokio::runtime::Runtime::new().unwrap();
     let (pixel, mut events, _done, theirs) = rt.block_on(other_phone(dir.path()));
+    // The two failed reads' toasts are still up: they float above Home's
+    // Send and Receive (`ui::foot_bar`), so Send takes the press (NSH 0.9
+    // refuses a press through a cover, `ERR_NSH_TEST_COVERED`).
     choose_a_file(&mut app, &dir);
     app.wait_for_within("id:tap-send", Duration::from_secs(5))
         .unwrap();

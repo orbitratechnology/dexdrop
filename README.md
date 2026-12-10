@@ -6,7 +6,7 @@ are verified with BLAKE3, and resume where they left off if the connection
 drops.
 
 Built as a Rust-only [Native Shell (NSH)](https://nsh.dev) app (pinned to NSH
-`v0.8.1`) on top of a UI-independent Rust transfer engine.
+`v0.9.0`) on top of a UI-independent Rust transfer engine.
 
 ## Download
 
@@ -105,17 +105,17 @@ docs/                   architecture, protocol and status
 
 ## Building
 
-Requirements: Rust (stable, 1.97+, which NSH 0.8.x needs) and, for the app, NSH `v0.8.1`:
+Requirements: Rust (stable, 1.97+, which NSH 0.9.x needs) and, for the app, NSH `v0.9.0`:
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.8.1 sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh
 ```
 
 On Windows: Git, Rust from https://rustup.rs (it offers Visual Studio's C++
 build tools, which Rust needs there), then NSH in PowerShell:
 
 ```powershell
-$env:NSH_VERSION = "v0.8.1"; irm https://nsh.dev/install.ps1 | iex
+$env:NSH_VERSION = "v0.9.0"; irm https://nsh.dev/install.ps1 | iex
 ```
 
 Linux additionally needs GTK 4.14+ and clang to build and test; packaging

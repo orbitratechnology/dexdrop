@@ -8,7 +8,7 @@ use dexdrop_core::api::{Command, NoticeKind, TransferState};
 use nsh_base::{nav_page, nav_stack, theme};
 use nsh_core::{
     element::{AccessibilityRole, NavPage},
-    mobile::{TabBarItem, tab_bar},
+    mobile::{TabBarItem, TabIcon, tab_bar},
     prelude::*,
 };
 
@@ -271,7 +271,6 @@ pub fn shell() -> impl IntoElement {
             move || dragging().get().0 && !crate::state::showing(Tab::Share, |r| *r == Route::Send),
             drop_hint,
         ))
-        .child(pages::transfer::request_overlay())
         // My Devices (ADR-026): adding one, and a device asking.
         .child(pages::mine::add_sheet())
         .child(pages::mine::request_sheet())
@@ -280,6 +279,10 @@ pub fn shell() -> impl IntoElement {
         .child(pages::send::code_overlay())
         .child(overlay_sheet())
         .child(when(needs_local_network_intro, local_network_intro))
+        // A device or a browser asking to send: above any sheet a page has
+        // open (sharing with a browser on the network takes its uploads'
+        // requests while its sheet shows), so Accept is always the user's.
+        .child(pages::transfer::request_overlay())
         .child(toast_stack())
         .child(pages::close::banner())
         .child(when(nothing_over_the_page, escape_goes_back))
@@ -736,26 +739,22 @@ fn drawn_tab_bar() -> impl IntoElement {
 }
 
 /// The system's tab bar on phones: `UITabBar` on iOS (Liquid Glass on iOS
-/// 26), Material 3's navigation bar on Android, painted there in the app's
-/// background (NSH sets only its tint, and Material's surface color took the
-/// wallpaper's; `dexdrop_net::system_bars`), again when light and dark
-/// change. It sits on the pages as NSH's guide shows: since NSH 0.8.1 a
-/// touch on its items is the bar's on Android too (#4056; 0.8.0 gave it to
-/// the page under it, and DexDrop wrapped the bar in a view of its own).
+/// 26), Material 3 Expressive's navigation bar on Android. On Android NSH
+/// 0.9 paints it in the theme's `background`, the pages' own, changing with
+/// light and dark (DexDrop painted it itself before); iOS keeps the
+/// system's material. A touch on its items is the bar's (NSH 0.8.1, #4056).
 fn native_tab_bar() -> impl IntoElement {
-    #[cfg(not(target_arch = "wasm32"))]
-    if os() == nsh_core::platform::Os::Android {
-        effect(move || {
-            let background = nsh_core::element::color(theme().background);
-            dexdrop_net::system_bars::tab_bar_color(&background.to_hex());
-        });
-    }
     tab_bar()
         .items(move || {
             let n = activity();
             Tab::ALL
                 .map(|t| {
-                    let item = TabBarItem::new(t.title()).icon(tab_icon(t));
+                    let (icon, selected) = tab_icons(t);
+                    let item = TabBarItem::new(t.title()).icon(icon);
+                    let item = match selected {
+                        Some(selected) => item.selected_icon(selected),
+                        None => item,
+                    };
                     if t == Tab::History && n > 0 {
                         item.badge(n.to_string())
                     } else {
@@ -777,18 +776,26 @@ fn native_tab_bar() -> impl IntoElement {
         .bottom_0()
 }
 
-/// The tab's icon by the platform's name: an SF Symbol on iOS, one of
-/// Android's own drawables there.
-fn tab_icon(t: Tab) -> &'static str {
-    let ios = os().name() == "ios";
-    match (t, ios) {
-        (Tab::Share, true) => "paperplane",
-        (Tab::History, true) => "clock",
-        (Tab::Settings, true) => "gearshape",
-        (Tab::Share, false) => "android:ic_menu_send",
-        (Tab::History, false) => "android:ic_menu_recent_history",
-        (Tab::Settings, false) => "android:ic_menu_manage",
+/// A tab's icon and its icon while selected. iOS: SF Symbols, the filled
+/// form while selected, as the system's own apps show them. Android: the
+/// app's own icons (`assets/icons`, the family every other screen uses),
+/// which the bar tints through their alpha, one form in both states:
+/// Material's indicator behind the selected one marks it.
+fn tab_icons(t: Tab) -> (TabIcon, Option<TabIcon>) {
+    if os().name() == "ios" {
+        let (icon, filled) = match t {
+            Tab::Share => ("paperplane", "paperplane.fill"),
+            Tab::History => ("clock", "clock.fill"),
+            Tab::Settings => ("gearshape", "gearshape.fill"),
+        };
+        return (TabIcon::symbol(icon), Some(TabIcon::symbol(filled)));
     }
+    let svg = match t {
+        Tab::Share => include_str!("../assets/icons/paperplane.svg"),
+        Tab::History => include_str!("../assets/icons/clock.svg"),
+        Tab::Settings => include_str!("../assets/icons/gear.svg"),
+    };
+    (TabIcon::svg(svg), None)
 }
 
 // ---------------------------------------------------------------- desktop

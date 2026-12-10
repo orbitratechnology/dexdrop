@@ -74,3 +74,58 @@ fn escape_dismisses_a_toast_before_going_back() {
     app.wait_for_within("id:receive", Duration::from_secs(5))
         .unwrap();
 }
+
+/// (x, y, width, height) of the one view `selector` matches.
+fn frame(app: &mut Headless, selector: &str) -> (f32, f32, f32, f32) {
+    let id = app
+        .screen()
+        .id(selector)
+        .unwrap_or_else(|e| panic!("{selector}: {e}"));
+    let b = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.id == id)
+        .expect("laid out")
+        .bounds;
+    (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
+}
+
+/// On a phone a toast floats above the bar at the shown page's foot
+/// (`ui::foot_bar`), as the Design Guides put it ("above the bottom
+/// toolbar"), not over it: a toast raised on Receive and still up back on
+/// Home sits above Send and Receive, and Send takes the press (NSH 0.9's
+/// tests refuse a press through a cover).
+#[test]
+fn a_phones_toast_floats_above_the_pages_own_bar() {
+    for (os, w, h) in [(Os::Android, 360.0, 760.0), (Os::Ios, 390.0, 844.0)] {
+        let (mut app, _dir) = start(|c| {
+            c.clock = Clock::manual(SystemTime::now());
+            c.viewport = size(px(w), px(h));
+            c.environment.window = c.viewport;
+            c.environment.os = os;
+            c.environment.platform = Some(if os == Os::Ios { "ios" } else { "android" });
+        });
+        app.press("id:receive").unwrap();
+        app.wait_for_within("label:QR code invitation", Duration::from_secs(10))
+            .unwrap();
+        app.press("id:copy-invitation").unwrap();
+        app.wait_for("text:Invitation copied.").unwrap();
+        app.back().unwrap();
+        app.wait_for_gone("id:copy-invitation", Duration::from_secs(5))
+            .unwrap();
+        app.settle();
+        assert!(app.shows("Invitation copied."), "{os:?}: the toast went");
+        let toast = frame(&mut app, "role:alert");
+        let send = frame(&mut app, "id:send");
+        let receive = frame(&mut app, "id:receive");
+        let top = send.1.min(receive.1);
+        assert!(
+            toast.1 + toast.3 <= top + 0.5,
+            "{os:?}: the toast ({toast:?}) covers Send and Receive (from {top})"
+        );
+        app.press("id:send").unwrap();
+        app.wait_for_within("id:pick-files", Duration::from_secs(5))
+            .unwrap();
+    }
+}

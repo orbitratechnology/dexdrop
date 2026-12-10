@@ -53,7 +53,7 @@ fn native(registry: &mut Registry) {
 pub fn dev_assets() -> Option<std::path::PathBuf> {
     let dir = std::env::temp_dir().join("dexdrop-dev-assets");
     for file in assets!() {
-        // NSH 0.8.0: the source file is known only where it was built.
+        // The source file is known only where the app was built.
         let Some(source) = file.source else {
             continue;
         };
@@ -63,6 +63,21 @@ pub fn dev_assets() -> Option<std::path::PathBuf> {
     }
     Some(dir)
 }
+
+/// The main window's width at first launch. On Linux a quarter point more:
+/// NSH 0.9.0's GTK backend skips laying the root out at a window's size when
+/// it believes the core already did (`core_laid_out_at_content_size`, a
+/// whole-point default size); when the window's first allocation is
+/// exactly that size (Wayland with DexDrop's hidden title bar; X11 with the
+/// system's), nothing corrects it and the root stays at the runner's
+/// phone-sized viewport (390 x 844: Send and Receive below the window's
+/// edge). A size GTK must round takes the backend's explicit resize.
+/// Remove once NSH lays the root out at the size it opens with.
+const MAIN_WIDTH: f32 = if cfg!(target_os = "linux") {
+    1040.25
+} else {
+    1040.0
+};
 
 /// The main window's attributes: its title, the least size its layouts
 /// fit, and on the desktops no system title bar: the app draws its own
@@ -122,7 +137,7 @@ pub fn App() -> impl IntoElement {
     // phone's on Linux), then where the user left it.
     app_window()
         .id("main")
-        .default_size(nsh_core::geometry::size(px(1040.0), px(720.0)))
+        .default_size(nsh_core::geometry::size(px(MAIN_WIDTH), px(720.0)))
         .restore_bounds(true)
         .attributes(window_attributes())
         // Closed with the menu-bar extra on, the app stays; the icon opens

@@ -791,7 +791,7 @@ fn file_section(
                 .self_stretch()
                 .gap(px(space::S))
                 .child(ui::section(if total == 1 { "File" } else { "Files" }))
-                .child(crate::files::list(items, total))
+                .child(crate::files::group(items, total))
         })
     })
 }

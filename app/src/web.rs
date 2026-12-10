@@ -1254,7 +1254,7 @@ fn invite_form(
 
 /// The clipboard's text into the field, whole.
 fn paste(entry: Signal<String>, whole: Signal<bool>) {
-    let pasted = clipboard_string();
+    let pasted = clipboard_text();
     spawn(async move {
         let text = pasted.await;
         if text.trim().is_empty() {

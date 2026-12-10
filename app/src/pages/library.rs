@@ -492,7 +492,7 @@ fn grid(b: Browser) -> impl IntoElement {
             let cols = cols();
             ((inner_width() - (cols - 1) as f32 * GAP) / cols as f32).floor()
         };
-        let list = virtual_list(
+        let list = list(
             move || b.items.with(Vec::len),
             move |at| {
                 let item = move || b.items.with(|i| i.get(at.index()).cloned());
@@ -968,6 +968,7 @@ fn add_bar(b: Browser) -> impl IntoElement {
         .left_0()
         .right_0()
         .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
+        .on_layout(ui::foot_bar(None))
         .px(px(space::L))
         .pt(px(space::S))
         .pb(px(space::L))

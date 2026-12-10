@@ -33,7 +33,6 @@ pub mod poster;
 pub mod radios;
 pub mod remote;
 pub mod session;
-pub mod system_bars;
 pub mod tls;
 mod webshare;
 /// The browser page this build serves on the local network (ADR-029).

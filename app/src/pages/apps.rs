@@ -97,7 +97,7 @@ pub fn page() -> impl IntoElement {
 fn load(apps: Signal<Apps>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let icons = crate::bridge::state_dir("app-icons");
+        let icons = crate::bridge::cache_dir().join("app-icons");
         let listing = blocking(move || dexdrop_net::apps::installed(&icons));
         spawn(async move {
             apps.set(match listing.await {
@@ -171,7 +171,7 @@ fn search(query: Signal<String>) -> impl IntoElement {
 /// A titled group of apps, each a row to tick.
 fn section(
     title: &'static str,
-    list: impl Fn() -> Vec<Listed> + Copy + 'static,
+    apps: impl Fn() -> Vec<Listed> + Copy + 'static,
     chosen: Signal<Vec<String>>,
 ) -> impl IntoElement {
     view()
@@ -183,7 +183,7 @@ fn section(
                 .justify_between()
                 .child(ui::section(title).flex_1())
                 .child(muted(move || {
-                    let n = list().len();
+                    let n = apps().len();
                     if n == 1 {
                         "1 app".to_owned()
                     } else {
@@ -192,17 +192,17 @@ fn section(
                 })),
         )
         .child(when(
-            move || list().is_empty(),
+            move || apps().is_empty(),
             || muted("None").px(px(space::L)),
         ))
         .child(when(
-            move || !list().is_empty(),
+            move || !apps().is_empty(),
             move || {
-                let rows = computed(list);
+                let rows = computed(apps);
                 // Virtualized (NSH lists): phones have hundreds of apps; only
                 // the rows near the screen exist.
                 ui::bleed(ui::flat_group()).child(
-                    virtual_list(
+                    list(
                         move || rows.with(Vec::len),
                         move |at| {
                             app_row(move || rows.with(|r| r.get(at.index()).cloned()), chosen)
@@ -315,6 +315,7 @@ fn add_bar(apps: Signal<Apps>, chosen: Signal<Vec<String>>) -> impl IntoElement 
         .left_0()
         .right_0()
         .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
+        .on_layout(ui::foot_bar(None))
         .px(px(space::L))
         .pb(px(space::L))
         .items_center()

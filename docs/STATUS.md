@@ -23,9 +23,11 @@ every action, and the platform's own controls where NSH has them.
 
 - **Navigation:** three tabs, *Share*, *History* and *Settings*, each a
   native navigation stack (`nav_stack`, back by swipe or the system's back
-  button). The tab bar is the system's (`UITabBar`, Liquid Glass on iOS 26;
-  Material 3 on Android); desktops and the web get a sidebar with the same
-  tabs. Under NSH 0.8.0 the pages beneath Android's bar took every press
+  button). The tab bar is the system's (`UITabBar`, Liquid Glass on iOS 26,
+  SF Symbols filled while selected; Material 3 Expressive on Android, in the
+  pages' background with the app's own SVG icons, both from NSH 0.9 without
+  a bridge of DexDrop's, 2026-12-09); desktops and the web get a sidebar
+  with the same tabs. Under NSH 0.8.0 the pages beneath Android's bar took every press
   on a tab, and no tab switched on phones (worked around 2026-12-03 with a
   view of the bar's size; NSH 0.8.1 fixed it, #4056, and the bar sits on
   the pages again; ADR-006). Pressing the tab already
@@ -293,7 +295,7 @@ Audited 2026-11-23 against the PRD's technology stack.
 
 | Layer | Recommended | DexDrop | Status |
 |---|---|---|---|
-| UI | NSH.dev | NSH 0.8.1, Rust-only (the system's switch and segmented control from `nsh-system-controls`, the share sheet from `nsh-extra`); native tab bar, headers, pickers, video | Done |
+| UI | NSH.dev | NSH 0.9.0, Rust-only (the system's switch and segmented control from `nsh-system-controls`, its 0.2.0 raised to NSH 0.9 in `third_party/` until a release does; the share sheet from `nsh-extra`); native tab bar, headers, pickers, video | Done |
 | Core | Rust + Tokio, UI-independent | `dexdrop-core` (protocol, identity, manifest, journal; no I/O) and `dexdrop-net` (engine on Tokio); the app only sends commands and renders events | Done |
 | Separate modules | discovery / connection / orchestration / streaming | `discovery/`, `tls.rs` + `remote.rs` (connection), `engine.rs` (orchestration), `session.rs` (streaming); sessions run over any `AsyncRead + AsyncWrite` (`BoxLink`), so a transport is swappable | Done |
 | Discovery | mDNS + DNS-SD, Bonjour, Android NSD | Bonjour on Apple, NSD on Android, mdns-sd on Windows and Linux (not Avahi's API; it shares the port) | Done |

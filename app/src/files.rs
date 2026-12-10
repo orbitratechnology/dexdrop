@@ -207,14 +207,14 @@ pub fn row(item: FileItem, previewed: bool) -> impl IntoElement {
 
 /// A list of files in a group, with the first [`PREVIEWED`] previewed and a
 /// line for those not listed.
-pub fn list(items: Vec<FileItem>, total: u64) -> impl IntoElement {
+pub fn group(items: Vec<FileItem>, total: u64) -> impl IntoElement {
     let listed = items.len() as u64;
     let items = signal(items);
     ui::group()
         // Virtualized (NSH lists): only the rows near the screen exist; a
         // recycled cell builds the row it shows now.
         .child(
-            virtual_list(listed as usize, move |at| {
+            list(listed as usize, move |at| {
                 dynamic(move || {
                     let i = at.index();
                     items
@@ -334,7 +334,7 @@ pub fn want_app_card(path: &Path) {
             c.0.insert(path.to_owned(), None);
         });
         let file = path.to_owned();
-        let icons = crate::bridge::state_dir("app-icons");
+        let icons = crate::bridge::cache_dir().join("app-icons");
         let reading = blocking({
             let file = file.clone();
             move || dexdrop_net::apps::archive(&file, &icons)
@@ -437,7 +437,7 @@ pub fn poster(path: &Path) -> Option<PathBuf> {
         if !MAKING.with_borrow_mut(|m| m.insert(path.clone())) {
             return None;
         }
-        let cache = crate::bridge::state_dir("cache");
+        let cache = crate::bridge::cache_dir();
         Owner::detached().run(|| {
             spawn(async move {
                 let asked = path.clone();

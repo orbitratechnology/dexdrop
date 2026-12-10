@@ -32,7 +32,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NSH_VERSION: v0.8.1
+  NSH_VERSION: v0.9.0
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -637,7 +637,7 @@ jobs:
           fi
           "$aapt2" dump resources "$apk" | grep -q "ic_launcher" || { echo "::error::no launcher icon"; exit 1; }
           unzip -o -q "$apk" 'classes*.dex' -d "$RUNNER_TEMP/dex"
-          for class in NsdBridge TransferService TransferActions AssetsBridge PickerActivity DirectLinkBridge BleBridge ShareActivity BarPaint; do
+          for class in NsdBridge TransferService TransferActions AssetsBridge PickerActivity DirectLinkBridge BleBridge ShareActivity; do
             grep -qa "Ldev/dexdrop/$class;" "$RUNNER_TEMP"/dex/classes*.dex || { echo "::error::dev.dexdrop.$class (dexdrop-net's nsd.dex) is not in the APK"; exit 1; }
           done
           for class in NfcBridge ApduService; do

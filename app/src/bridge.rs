@@ -114,10 +114,10 @@ mod native {
         let platform = os().name();
         let (state, downloads) = dirs(platform);
         // The device's media and documents, sent from where they are
-        // (docs/FILE_SELECTION.md); their thumbnails in the state's cache.
-        dexdrop_net::assets::register_platform(&state.join("cache"));
+        // (docs/FILE_SELECTION.md); their thumbnails in the app's cache.
+        dexdrop_net::assets::register_platform(&super::cache_dir());
         #[cfg(target_os = "ios")]
-        dexdrop_photos::register(&state.join("cache"));
+        dexdrop_photos::register(&super::cache_dir());
         let mut config = EngineConfig::new(state, downloads, platform);
         config.discovery = std::env::var_os("DEXDROP_NO_DISCOVERY").is_none();
         // iOS and macOS ask before an app uses the local network: say why
@@ -208,6 +208,7 @@ mod native {
         if matches!(platform, "android" | "ios") {
             move_old_received(platform);
         }
+        drop_old_caches();
         Ok(events)
     }
 
@@ -227,6 +228,25 @@ mod native {
             }
             None => {}
         }
+    }
+
+    /// Earlier versions kept what [`super::cache_dir`] holds now
+    /// (thumbnails, video posters, app icons) in the state folder, where the
+    /// system counts it as the app's data: delete it once there is a cache
+    /// folder.
+    fn drop_old_caches() {
+        if nsh_core::cache_dir().is_none() {
+            return;
+        }
+        let old = [super::state_dir("cache"), super::state_dir("app-icons")];
+        let deleting = blocking(move || {
+            for dir in old {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        });
+        spawn(async move {
+            let _ = deleting.await;
+        });
     }
 
     /// Earlier versions kept received files in the app's own storage on
@@ -414,11 +434,22 @@ pub fn default_download_dir() -> std::path::PathBuf {
     native::dirs(os().name()).1
 }
 
-/// A folder of the app's own state (`staging`, `app-icons`), in the
-/// engine's state folder: the engine cleans `staging` up.
+/// A folder of the app's own state (`staging`), in the engine's state
+/// folder: the engine cleans `staging` up.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn state_dir(name: &str) -> std::path::PathBuf {
     native::dirs(os().name()).0.join(name)
+}
+
+/// The folder of what the app can make again (thumbnails, video posters,
+/// app icons): the system's cache folder for the app (`nsh_core::cache_dir`,
+/// NSH 0.9), which the system may empty and does not count as the app's
+/// data; the state folder where there is none (headless tests, caching
+/// off). Read on the engine thread, as NSH says, and handed to background
+/// work.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn cache_dir() -> std::path::PathBuf {
+    nsh_core::cache_dir().unwrap_or_else(|| state_dir("cache"))
 }
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]

@@ -236,7 +236,7 @@ fn the_radar_keeps_still_with_less_motion() {
 
 /// On Android the tabs are the system's own (Material 3's bar, which the
 /// app paints in its background on the device): no tabs drawn by the app,
-/// Send and Receive clear of the system bar's 80 dp; a tab opens its page.
+/// Send and Receive clear of the system bar's 64 dp; a tab opens its page.
 #[test]
 fn android_tabs_are_the_systems() {
     let (mut app, _dir) = start(as_android);
@@ -246,7 +246,7 @@ fn android_tabs_are_the_systems() {
     );
     for name in ["id:send", "id:receive"] {
         let f = frame(&mut app, name);
-        assert!(f.1 + f.3 <= 760.0 - 80.0, "{name} is under the tabs");
+        assert!(f.1 + f.3 <= 760.0 - 64.0, "{name} is under the tabs");
     }
     app.press_key("mod+3").unwrap();
     app.wait_for_within("id:save-to", Duration::from_secs(5))
@@ -276,6 +276,114 @@ fn android_tab_bar_is_the_systems_at_the_bottom() {
         (bar.origin.y.0 + bar.size.height.0 - 760.0).abs() < 1.0,
         "not along the bottom edge: {bar:?}"
     );
+}
+
+/// The system's tab bar as NSH 0.9 draws it: on Android in the pages'
+/// background (the theme's, light and dark; no bridge of DexDrop's paints
+/// it) with the app's own SVG icons, which the bar tints; on an iPhone in
+/// the system's material (no background) with SF Symbols, filled while
+/// selected. Read from what the app mounts: the bar's `items` and
+/// `background` props.
+#[test]
+fn the_tab_bars_icons_and_color_are_the_platforms() {
+    use nsh_core::MountItem;
+    use std::sync::{Arc, Mutex};
+    for (os, w, h, dark) in [
+        (Os::Android, 360.0, 760.0, false),
+        (Os::Android, 360.0, 760.0, true),
+        (Os::Ios, 390.0, 844.0, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        for state in [dir.path().to_path_buf(), dir.path().join("state")] {
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(
+                state.join("settings.json"),
+                r#"{"local_network_explained":true,"device_name":"Test"}"#,
+            )
+            .unwrap();
+        }
+        // SAFETY: every test sets the same values before starting the app.
+        unsafe {
+            std::env::set_var("DEXDROP_NO_DISCOVERY", "1");
+            std::env::set_var("DEXDROP_KEY_STORE", "file");
+        }
+        let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+        config.data_dir = Some(dir.path().to_path_buf());
+        config.viewport = size(px(w), px(h));
+        config.environment.window = config.viewport;
+        config.environment.os = os;
+        config.environment.platform = Some(if os == Os::Ios { "ios" } else { "android" });
+        if dark {
+            config.environment.color_scheme = nsh_core::platform::ColorScheme::Dark;
+        }
+        let mut app = Headless::start(config).unwrap();
+        type Props = Arc<Mutex<std::collections::HashMap<String, serde_json::Value>>>;
+        let props: Props = Arc::default();
+        let seen = props.clone();
+        app.observe(move |_, batch| {
+            for item in &batch.items {
+                if let MountItem::ComponentProps { props, .. } = item {
+                    for (name, value) in props {
+                        if let Some(value) = value
+                            && matches!(&**name, "items" | "background")
+                        {
+                            seen.lock()
+                                .unwrap()
+                                .insert(name.to_string(), serde_json::to_value(value).unwrap());
+                        }
+                    }
+                }
+            }
+        });
+        app.wait_for("Nearby").unwrap();
+        app.settle();
+        let props = props.lock().unwrap().clone();
+        let items = props
+            .get("items")
+            .unwrap_or_else(|| panic!("{os:?}: the bar's items were not mounted"));
+        let tabs = items.as_array().expect("a list of tabs");
+        assert_eq!(tabs.len(), 3, "{os:?}: {items}");
+        let background = props.get("background").and_then(|b| b.as_str());
+        if os == Os::Android {
+            for tab in tabs {
+                let svg = tab["svg"].as_str().unwrap_or_default();
+                assert!(svg.starts_with("<svg"), "{tab}: not the app's SVG icon");
+                assert!(tab.get("icon").is_none(), "{tab}: a system drawable");
+            }
+            // theme.json's `background`: #0a0a0c in dark; in light an
+            // oklch near white (#f6f7f9).
+            let color = background
+                .expect("Android's bar has the pages' background")
+                .to_ascii_lowercase();
+            if dark {
+                assert_eq!(color, "#0a0a0c", "not the dark pages' background");
+            } else {
+                assert!(
+                    color.starts_with("#f"),
+                    "not the light pages' background: {color}"
+                );
+            }
+        } else {
+            let icons: Vec<(&str, &str)> = tabs
+                .iter()
+                .map(|t| {
+                    (
+                        t["icon"].as_str().unwrap_or_default(),
+                        t["selectedIcon"].as_str().unwrap_or_default(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                icons,
+                [
+                    ("paperplane", "paperplane.fill"),
+                    ("clock", "clock.fill"),
+                    ("gearshape", "gearshape.fill")
+                ]
+            );
+            assert_eq!(background, None, "iOS's bar keeps the system's material");
+        }
+    }
 }
 
 /// Home on a phone: "Nearby" takes its row (a word measured narrower than

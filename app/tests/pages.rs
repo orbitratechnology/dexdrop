@@ -70,7 +70,7 @@ fn pushed_pages_have_the_whole_height_on_phones() {
     // (os, width, height, home indicator or navigation, the tab bar above it)
     for (os, w, h, inset, bar) in [
         (Os::Ios, 390.0, 844.0, 34.0, 96.0 - 34.0),
-        (Os::Android, 360.0, 760.0, 24.0, 80.0),
+        (Os::Android, 360.0, 760.0, 24.0, 64.0),
     ] {
         let (mut app, dir) = phone(os, w, h, inset);
         // Home, a root: its buttons sit above the tab bar.

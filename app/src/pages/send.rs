@@ -768,6 +768,7 @@ fn dock() -> impl IntoElement {
         .left_0()
         .right_0()
         .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
+        .on_layout(ui::foot_bar(None))
         .px(px(space::L))
         .pt(px(space::S))
         .pb(px(space::L))
@@ -1041,7 +1042,7 @@ pub fn text_page() -> impl IntoElement {
                 ui::icon_btn(Icon::Paste, "Paste", Variant::Secondary)
                     .test_id("paste-text")
                     .on_press(move || {
-                        let pasted = clipboard_string();
+                        let pasted = clipboard_text();
                         spawn(async move {
                             let text = pasted.await;
                             if text.is_empty() {
@@ -1458,6 +1459,7 @@ fn next_bar() -> impl IntoElement {
         .left_0()
         .right_0()
         .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
+        .on_layout(ui::foot_bar(None))
         .px(px(space::L))
         .pb(px(space::L))
         .items_center()
@@ -1804,6 +1806,7 @@ fn progress_bar(group: TransferId) -> impl IntoElement {
         .left_0()
         .right_0()
         .bottom(move || -> Length { px(ui::page_bottom(false)).into() })
+        .on_layout(ui::foot_bar(None))
         .px(px(space::L))
         .pb(px(space::L))
         .items_center()
@@ -2059,7 +2062,7 @@ fn code_form() -> impl IntoElement {
         go(value, ready);
     };
     let paste = move || {
-        let pasted = clipboard_string();
+        let pasted = clipboard_text();
         spawn(async move {
             let text = pasted.await;
             if text.trim().is_empty() {

@@ -2,7 +2,10 @@
 //! guide measures it (https://nsh.dev/docs/performance/): mount items per
 //! tap ("a handful, not dozens" for small changes), nothing at all while
 //! idle (no signal written every frame), and long lists that cost what
-//! short ones do (virtualized). Headless, on NSH's real engine.
+//! short ones do (virtualized). Headless, on NSH's real engine. Beside the
+//! mount items, NSH's work counts (`Headless::work_counts`, NSH 0.9): the
+//! views laid out anew and the texts measured anew, which are the same on
+//! every machine where a timing is not.
 
 use std::{
     sync::{Arc, Mutex},
@@ -81,6 +84,15 @@ fn start_with(entries: usize, manual: bool) -> (Headless, tempfile::TempDir, See
     (app, dir, seen)
 }
 
+/// The layouts and text measures the app did from `before` to now.
+fn work_since(app: &Headless, before: nsh_core::WorkCounts) -> (u64, u64) {
+    let now = app.work_counts().unwrap();
+    (
+        now.layouts - before.layouts,
+        now.text_measures - before.text_measures,
+    )
+}
+
 /// The mount items sent since the last call.
 fn taken(seen: &Seen) -> usize {
     seen.lock().unwrap().drain(..).map(|(_, n)| n).sum()
@@ -112,14 +124,17 @@ fn quiet(app: &mut Headless, seen: &Seen) {
 #[test]
 fn long_history_costs_what_a_short_one_does() {
     let mut cost = Vec::new();
+    let mut work = Vec::new();
     for n in [20, 2000] {
         // The manual clock: each pause moves the app's clock at once
         // (docs/testing: no real waits).
         let (mut app, _dir, seen) = start_with(n, true);
+        let before = app.work_counts().unwrap();
         app.press_key("mod+2").unwrap();
         app.wait_for("Earlier").unwrap();
         app.wait(Duration::from_millis(300)).unwrap();
         let open = taken(&seen);
+        let (open_layouts, open_texts) = work_since(&app, before);
         app.press_key("mod+3").unwrap();
         app.wait_for("Privacy").unwrap();
         app.wait(Duration::from_millis(300)).unwrap();
@@ -128,10 +143,24 @@ fn long_history_costs_what_a_short_one_does() {
         app.wait_for("Earlier").unwrap();
         app.wait(Duration::from_millis(300)).unwrap();
         let filter = taken(&seen);
-        eprintln!("history of {n}: open {open} mount items, back to it {filter}");
+        eprintln!(
+            "history of {n}: open {open} mount items ({open_layouts} layouts, \
+             {open_texts} text measures), back to it {filter}"
+        );
         cost.push((open, filter));
+        work.push((open_layouts, open_texts));
     }
     let (small, large) = (cost[0], cost[1]);
+    let (small_work, large_work) = (work[0], work[1]);
+    assert!(
+        large_work.0 <= small_work.0 * 2 + 100 && large_work.1 <= small_work.1 * 2 + 50,
+        "opening a history of 2000 laid out {} views and measured {} texts \
+         against {} and {} for 20",
+        large_work.0,
+        large_work.1,
+        small_work.0,
+        small_work.1
+    );
     assert!(
         large.1 <= 10,
         "coming back to History sent {} mount items: the tab was rebuilt",
@@ -150,6 +179,12 @@ fn long_history_costs_what_a_short_one_does() {
         small.1
     );
 }
+
+/// What an idle screen may lay out and measure in 2 s: none on NSH 0.9
+/// (each screen did 0 of both); a little room for a report from the
+/// engine's thread landing late, as `idle <= 4` leaves for mount items.
+const IDLE_LAYOUTS: u64 = 20;
+const IDLE_TEXTS: u64 = 4;
 
 /// Nothing is sent while nothing changes: no signal written every frame
 /// (animations run natively), on every tab.
@@ -170,12 +205,20 @@ fn idle_screens_send_nothing() {
         // Let the page settle (fresh rows measure, the engine reports in).
         app.wait(Duration::from_millis(1500)).unwrap();
         taken(&seen);
+        let before = app.work_counts().unwrap();
         app.wait(Duration::from_secs(2)).unwrap();
         let idle = taken(&seen);
-        eprintln!("{shows}: {idle} mount items in 2 s idle");
+        let (layouts, texts) = work_since(&app, before);
+        eprintln!(
+            "{shows}: {idle} mount items, {layouts} layouts, {texts} text measures in 2 s idle"
+        );
         assert!(
             idle <= 4,
             "{shows} sent {idle} mount items in 2 s while idle"
+        );
+        assert!(
+            layouts <= IDLE_LAYOUTS && texts <= IDLE_TEXTS,
+            "{shows} laid out {layouts} views and measured {texts} texts in 2 s while idle"
         );
     }
 }
@@ -193,9 +236,10 @@ fn small_changes_send_small_updates() {
     let steps: Vec<(String, usize)> = seen.lock().unwrap().drain(..).collect();
     let rename: usize = steps.iter().map(|(_, n)| n).sum();
     eprintln!("rename field opened: {rename} mount items");
-    // 37 before Save had an icon, 42 with it.
+    // 37 before Save had an icon, 42 with it; 48 on NSH 0.9 (16 of them
+    // the rows below moving down, `Frame`).
     assert!(
-        rename <= 45,
+        rename <= 50,
         "opening the rename field sent {rename} mount items, by step: {steps:?}"
     );
 }

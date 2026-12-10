@@ -353,7 +353,7 @@ fn take_overlay() -> impl IntoElement {
 
 /// Takes the invitation on the clipboard.
 fn paste_take() {
-    let pasted = clipboard_string();
+    let pasted = clipboard_text();
     spawn(async move {
         let text = pasted.await;
         if text.trim().is_empty() {
