@@ -1401,11 +1401,17 @@ async fn a_receive_rate_cap_slows_the_transfer() {
 /// refused, saying why.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn accepted_transfers_reserve_their_space() {
-    let a = Node::start("Alice").await;
+    // Small chunks, so the receiver's cap below paces the first file: it
+    // paces between chunks, and at the default 4 MB the whole file is one
+    // chunk that lands at full speed before any wait. A Windows runner then
+    // had it written before the second was accepted, at 300 KB/s and at
+    // 100 KB/s alike (runs 48278819383, 48778709299).
+    let a = Node::start_with("Alice", |c| {
+        c.chunk_size = 64 * 1024;
+    })
+    .await;
     // Slow enough that the first file still needs more than 1 MB while the
-    // second is offered and accepted, however slow the machine: at 300 KB/s
-    // a Windows runner had written most of it by then, so the second fitted
-    // (run 48278819383).
+    // second is offered and accepted, however slow the machine.
     let mut b = Node::start_with("Bob", |c| {
         c.max_receive_rate = Some(100_000);
         c.free_space = Some(5_000_000);
