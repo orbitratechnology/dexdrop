@@ -3,7 +3,10 @@
 Legend: **Done** (implemented and tested), **Partial**, **Open**.
 "Verified" means exercised in this repository's tests, by running the app on
 Linux, or by the end-to-end checks that drive the packaged apps on GitHub's
-Windows, macOS and Linux runners and the iOS Simulator on every CI run.
+Windows, macOS and Linux runners and the iOS Simulator in CI. Since 11
+December 2026 CI builds and checks macOS and iOS only when a run asks for
+them (docs/TESTING.md, "CI"): what this page says of them was verified
+before, and is not checked again on every run.
 
 ## Platforms (PRD 8.1, Phase 0 exit criteria)
 

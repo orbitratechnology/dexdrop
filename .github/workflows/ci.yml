@@ -76,7 +76,9 @@ jobs:
           scripts/ci-plan.sh 2> reason.txt | tee -a "$GITHUB_OUTPUT" > plan.txt
           { echo "### Plan"; echo; sed 's/^reason=//' reason.txt; echo; echo '```'; cat plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-  # The engine and protocol on every desktop OS: no UI toolkit needed.
+  # The engine and protocol on Linux and Windows: no UI toolkit needed. On
+  # macOS too (with the iOS lint) only in a run that builds Apple, off by
+  # default (scripts/ci-plan.sh).
   engine:
     name: Engine tests (${{ matrix.os }})
     needs: plan
@@ -84,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-15]
+        os: ${{ fromJSON(needs.plan.outputs.apple == 'true' && '["ubuntu-24.04", "windows-latest", "macos-15"]' || '["ubuntu-24.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -1093,9 +1095,16 @@ jobs:
   release:
     name: Release
     needs: [package-linux, package-android, package-windows, package-apple]
+    # Without the macOS package when the run built no Apple (off by
+    # default, scripts/ci-plan.sh); the others must have succeeded.
     if: >-
+      !cancelled() &&
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      needs.package-linux.result == 'success' &&
+      needs.package-android.result == 'success' &&
+      needs.package-windows.result == 'success' &&
+      (needs.package-apple.result == 'success' || needs.package-apple.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -1113,10 +1122,13 @@ jobs:
           cp "$(ls $a/dexdrop-android/*.apk | head -1)" release/DexDrop-android.apk
           cp $a/dexdrop-windows-x86_64/dist/windows/DexDrop-setup.exe release/DexDrop-windows-x64-setup.exe
           cp $a/dexdrop-windows-x86_64/dist/windows/DexDrop.zip release/DexDrop-windows-x64-portable.zip
-          cp $a/dexdrop-macos-arm64-unsigned/dist/release/DexDrop-macos-arm64.zip release/
           cp $a/dexdrop-linux-x86_64/dist/linux/DexDrop.tar.gz release/DexDrop-linux-x64.tar.gz
+          # macOS only from a run that built Apple (off by default).
+          if [ -d $a/dexdrop-macos-arm64-unsigned ]; then
+            cp $a/dexdrop-macos-arm64-unsigned/dist/release/DexDrop-macos-arm64.zip release/
+            cp $a/dexdrop-macos-arm64-unsigned/dist/release/dexdrop-cli-macos-arm64.tar.gz release/
+          fi
           # The command line: executable again (artifacts drop the bit).
-          cp $a/dexdrop-macos-arm64-unsigned/dist/release/dexdrop-cli-macos-arm64.tar.gz release/
           install -D -m 755 $a/dexdrop-linux-x86_64/target/release/dexdrop cli-linux/dexdrop
           tar -C cli-linux -czf release/dexdrop-cli-linux-x64.tar.gz dexdrop
           (cd $a/dexdrop-windows-x86_64/target/release && zip -q "$GITHUB_WORKSPACE/release/dexdrop-cli-windows-x64.zip" dexdrop.exe)
@@ -1135,6 +1147,12 @@ jobs:
             tag="v$version-build.$GITHUB_RUN_NUMBER"
             title="DexDrop $version (build $GITHUB_RUN_NUMBER)"
           fi
+          # The macOS row only when the run built it (off by default): last,
+          # so that without it the table just ends.
+          MACOS_ROW=""
+          if [ -f release/DexDrop-macos-arm64.zip ]; then
+            MACOS_ROW='| macOS (Apple silicon) | `DexDrop-macos-arm64.zip`: unsigned, so the first time open it with right-click › Open |'
+          fi
           cat > notes.md <<NOTES
           Built from \`${GITHUB_SHA::7}\` by [CI run $GITHUB_RUN_NUMBER]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID), its tests and device checks passed.
 
@@ -1142,9 +1160,9 @@ jobs:
           |---|---|
           | Android 8+ | \`DexDrop-android.apk\` (allow installs from this source when asked) |
           | Windows 10/11 (x64) | \`DexDrop-windows-x64-setup.exe\`, or \`DexDrop-windows-x64-portable.zip\` |
-          | macOS (Apple silicon) | \`DexDrop-macos-arm64.zip\`: unsigned, so the first time open it with right-click › Open |
           | Linux (x64) | \`DexDrop-linux-x64.tar.gz\` |
           | Command line | \`dexdrop-cli-*\` for each system |
+          ${MACOS_ROW}
 
           iPhone and iPad builds go through TestFlight and the App Store, not here. \`SHA256SUMS.txt\` lists each file's checksum.
           NOTES

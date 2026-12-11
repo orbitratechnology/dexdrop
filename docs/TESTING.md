@@ -308,13 +308,24 @@ Add an id when a test needs a control; add it to this table.
 
 ## CI
 
-**Releases.** A push to `main` builds everything; when the four packages
-(Android, Windows, Apple, Linux) built and passed their checks, the
+**macOS and iOS are off** (11 December 2026): DexDrop ships on Android and
+Windows for now and its owner has no Apple devices, so no run builds or
+checks them unless it names them: `[ci apple]` in a commit message, or
+Run workflow with `apple`. `all`, a push to `main`, a tag and changed
+Apple code leave them out (`scripts/ci-plan.sh`). That skips Package
+macOS and iOS simulator, App e2e (macOS, iOS simulator) and the engine
+tests on `macos-15` (with the iOS lint), the macOS runners' 50, 31 and
+14 minutes. Apple code still compiles where other targets do not stop
+it, but nothing checks it: build Apple again before relying on it.
+
+**Releases.** A push to `main` builds everything but Apple; when the
+packages (Android, Windows, Linux, and Apple in a run that builds it)
+built and passed their checks, the
 **Release** job publishes `v<version>-build.<run>` (`app/nsh.json`'s
 version, the run's build number) as the latest release: the APK, the
 Windows installer and portable zip, the Mac app zipped with `ditto`
-(permissions and signature kept), the Linux app, the command line for
-each and `SHA256SUMS.txt`. A `v*` tag publishes a release under its own
+(permissions and signature kept) when the run built it, the Linux app,
+the command line for each and `SHA256SUMS.txt`. A `v*` tag publishes a release under its own
 name. A package whose checks fail publishes nothing. The
 `native-sim-build` release is the simulator app for native-sim sessions,
 a pre-release that is never the latest.
@@ -333,7 +344,7 @@ A run does only what it needs. Its first job, **Plan**
 (`scripts/ci-plan.sh`, whose rules check themselves first with
 `--self-test`), decides which jobs run and says why in the run's summary:
 
-- **Everything** on a push to `main`, on a `v*` tag, on every pull request, and when the
+- **Everything** (but Apple, above) on a push to `main`, on a `v*` tag, on every pull request, and when the
   workflow, `Cargo.lock`, `Cargo.toml`, `app/nsh.json`, `app/Cargo.toml`,
   `app/e2e/` or a path no rule knows changes.
 - **Run workflow** (Actions › CI): choose `platforms` (`android`, `apple`,
@@ -344,12 +355,12 @@ A run does only what it needs. Its first job, **Plan**
   checked App Bundle to (`android` or `all`, checks on).
 - **A commit message tag**, in the subject line or on a line of its own
   (a tag quoted inside a sentence is not one): `[ci android]`,
-  `[ci apple windows]`, `[ci all]`, `[ci none]`; `build` in it skips the
+  `[ci apple windows]`, `[ci all]` (without Apple), `[ci none]`; `build` in it skips the
   checks (`[ci android build]`). GitHub's `[skip ci]` skips the run.
 - **Otherwise the files changed** since the branch's last successful
   run (so a run cancelled by the next push is not skipped; else since the
   last push, and since `main` for a new branch): docs alone run nothing; engine crates run the
-  engine tests on three OSes and the app UI tests; app code runs the app UI
+  engine tests (Linux and Windows) and the app UI tests; app code runs the app UI
   tests; a platform's own code runs its package and checks (Android: the
   Java bridges, `jvm.rs`, `apps.rs`, `assets.rs`, `nsd.rs`,
   `app/src/android.rs`, `scripts/android-*`; Apple: `dexdrop-photos`; both phones: `dexdrop-nfc`, `dexdrop-scan`, `scripts/build-aar.sh`; Apple also
@@ -426,7 +437,7 @@ when the cache hit. So:
 
 - Only `main` saves (`save-if`); branch and tag runs restore `main`'s.
 - Only the jobs CI waits longest for save: Package web (every package job
-  waits for it), Linux, Android, Windows and Apple. Engine tests, App UI
+  waits for it), Linux, Android, Windows and Apple (when a run builds it). Engine tests, App UI
   tests, Web page in a browser and App e2e Apple do not (`save-if: false`):
   they finish well before the packaging jobs. With a larger limit, saving
   them is one line each.

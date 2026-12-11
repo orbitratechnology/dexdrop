@@ -8,7 +8,10 @@
 #   checks   tests, e2e and device checks (false: build packages only)
 #
 # Everything runs on a push to main, on a pull request, and when the run is
-# asked for "all". Otherwise, in this order:
+# asked for "all", except macOS and iOS (`apple`): they are off since
+# 11 December 2026 (no Apple devices to ship to; docs/TESTING.md, "CI") and
+# run only when a run names them (`[ci apple]`, or a manual run's `apple`);
+# `all` and changed Apple code do not. Otherwise, in this order:
 #
 # 1. A manual run (workflow_dispatch) names its platforms (PLATFORMS: auto,
 #    all, android, apple, windows, linux, web, engine, app) and whether to
@@ -27,6 +30,9 @@
 set -euo pipefail
 
 AREAS=(engine app linux web android apple windows)
+# What `all` and the changed files run: every area but `apple`, which only
+# a run that names it builds (above).
+AUTO_AREAS=(engine app linux web android windows)
 
 # The areas files need: one path a line on stdin, the changed lines of Rust
 # (unified diff) in $DIFF. Prints area words; `all` for everything.
@@ -112,7 +118,7 @@ normalize() {
   local w out=()
   for w in $(tr ',' ' ' <<<"$*"); do
     case "$w" in
-      all) out+=("${AREAS[@]}") ;;
+      all) out+=("${AUTO_AREAS[@]}") ;;
       ios | macos | mac | iphone) out+=(apple) ;;
       engine | app | linux | web | android | apple | windows) out+=("$w") ;;
     esac
@@ -192,8 +198,11 @@ plan() {
     emit "$(normalize all)" "$checks"
     return
   fi
+  # Apple code changed alone runs nothing Apple: only a run naming it does.
+  areas=$(normalize "$areas")
+  areas=${areas//apple /}
   echo "reason=changed since ${base:0:7}: $(grep -c . <<<"$files" || true) files -> ${areas:-nothing}" >&2
-  emit "$(normalize "$areas")" "$checks"
+  emit "$areas" "$checks"
 }
 
 self_test() {
@@ -251,9 +260,16 @@ self_test() {
   grep -qx "android=true" <<<"$out" && grep -qx "apple=false" <<<"$out" &&
     grep -qx "checks=false" <<<"$out" || { echo "FAIL: dispatch android" >&2; failed=1; }
   out=$(EVENT=push REF=refs/heads/main plan 2>/dev/null)
-  [ "$(grep -c '=true' <<<"$out")" = 8 ] || { echo "FAIL: main runs everything" >&2; failed=1; }
+  [ "$(grep -c '=true' <<<"$out")" = 7 ] && grep -qx "apple=false" <<<"$out" ||
+    { echo "FAIL: main runs everything but Apple" >&2; failed=1; }
   out=$(EVENT=push REF=refs/tags/v1.0.0 plan 2>/dev/null)
-  [ "$(grep -c '=true' <<<"$out")" = 8 ] || { echo "FAIL: a release tag runs everything" >&2; failed=1; }
+  [ "$(grep -c '=true' <<<"$out")" = 7 ] && grep -qx "apple=false" <<<"$out" ||
+    { echo "FAIL: a release tag runs everything but Apple" >&2; failed=1; }
+  out=$(EVENT=push REF=refs/heads/x MESSAGE=$'Fix\n\n[ci all]' plan 2>/dev/null)
+  grep -qx "android=true" <<<"$out" && grep -qx "apple=false" <<<"$out" ||
+    { echo "FAIL: [ci all] leaves Apple out" >&2; failed=1; }
+  out=$(EVENT=workflow_dispatch PLATFORMS=apple plan 2>/dev/null)
+  grep -qx "apple=true" <<<"$out" || { echo "FAIL: a manual apple run" >&2; failed=1; }
   out=$(EVENT=push REF=refs/heads/x MESSAGE=$'Fix\n\n[ci apple build]' plan 2>/dev/null)
   grep -qx "apple=true" <<<"$out" && grep -qx "engine=false" <<<"$out" &&
     grep -qx "checks=false" <<<"$out" || { echo "FAIL: [ci apple build]" >&2; failed=1; }
