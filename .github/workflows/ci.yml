@@ -94,6 +94,10 @@ jobs:
           # The engine's iOS code (the direct link's joiner) is linted too.
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-ios' || '' }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Restores nothing saved by another job; saving would evict the
+          # packaging jobs' caches (docs/TESTING.md, "CI caches").
+          save-if: false
       - run: cargo fmt --all --check
         if: runner.os == 'Linux'
       - run: cargo clippy -p dexdrop-core -p dexdrop-net -p dexdrop-web -p dexdrop-cli --all-targets --features dexdrop-net/test-relay,dexdrop-web/test-relay -- -D warnings
@@ -149,6 +153,10 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Restores nothing saved by another job; saving would evict the
+          # packaging jobs' caches (docs/TESTING.md, "CI caches").
+          save-if: false
       # GTK 4 only: since NSH 0.7.1 the Linux backend loads GStreamer at run
       # time, so building needs none of its development files.
       - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang
@@ -179,6 +187,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          # Saved from main only, and only by the jobs CI waits longest for:
+          # the repository keeps 10 GB of caches, and a run of every job saves
+          # more, so they evicted each other (docs/TESTING.md, "CI caches").
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           # NSH builds the app's runners and hosts in app/target
           # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
           workspaces: |
@@ -189,9 +201,10 @@ jobs:
       # <Video>, NSH 0.7.1).
       - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xvfb imagemagick
       - name: Install NSH
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ env.NSH_VERSION }}
+          cache: false
       - run: nsh -V
       # NSH's check for a Rust app: cargo check --all-targets, then the e2e
       # test's TypeScript against NSH's types (app/tsconfig.json).
@@ -257,6 +270,12 @@ jobs:
         with:
           name: desktop-check-linux
           path: dist/desktop-check
+      # NSH's build that describes the app (app/target/describe, about 0.7 GB
+      # compressed) stays out of the cache: it rebuilds in two to five minutes.
+      - name: Leave NSH's describe build out of the cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: rm -rf app/target/describe
 
   package-web:
     name: Package web preview
@@ -270,6 +289,10 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
+          # Saved from main only, and only by the jobs CI waits longest for:
+          # the repository keeps 10 GB of caches, and a run of every job saves
+          # more, so they evicted each other (docs/TESTING.md, "CI caches").
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           # NSH builds the app's runners and hosts in app/target
           # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
           workspaces: |
@@ -280,9 +303,10 @@ jobs:
       # (NSH 0.7.1 loads it at run time).
       - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang llvm
       - name: Install NSH
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ env.NSH_VERSION }}
+          cache: false
       # The page calls browser APIs from Rust (Iroh's WebSocket, the
       # browser's name): `nsh` runs the wasm-bindgen CLI of the version NSH
       # links, which app/Cargo.toml pins (nsh.dev/docs/web, "Browser APIs
@@ -309,6 +333,12 @@ jobs:
         with:
           name: dexdrop-web
           path: dist/web/DexDrop
+      # NSH's build that describes the app (app/target/describe, about 0.7 GB
+      # compressed) stays out of the cache: it rebuilds in two to five minutes.
+      - name: Leave NSH's describe build out of the cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: rm -rf app/target/describe
 
   # The page in a real browser (headless Chrome, Playwright), against the
   # CLI as the device: over the internet through its relay (ADR-012), and
@@ -324,6 +354,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Restores nothing saved by another job; saving would evict the
+          # packaging jobs' caches (docs/TESTING.md, "CI caches").
+          save-if: false
       - uses: actions/download-artifact@v4
         with:
           name: dexdrop-web
@@ -491,6 +525,10 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
+          # Saved from main only, and only by the jobs CI waits longest for:
+          # the repository keeps 10 GB of caches, and a run of every job saves
+          # more, so they evicted each other (docs/TESTING.md, "CI caches").
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           # NSH builds the app's runners and hosts in app/target
           # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
           workspaces: |
@@ -509,10 +547,11 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;${NDK_VERSION}"
       - run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - name: Install NSH
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - run: nsh component add android
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ env.NSH_VERSION }}
+          cache: false
+          components: android
       # Signed with the project's release keystore when the repository has
       # one (secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and
       # NSH_KEYSTORE_PASSWORD; docs/PACKAGING.md, "Signing"), so each build installs
@@ -703,6 +742,12 @@ jobs:
         with:
           name: android-check
           path: dist/android-check
+      # NSH's build that describes the app (app/target/describe, about 0.7 GB
+      # compressed) stays out of the cache: it rebuilds in two to five minutes.
+      - name: Leave NSH's describe build out of the cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: rm -rf app/target/describe
 
   package-windows:
     name: Package Windows
@@ -724,16 +769,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          # Saved from main only, and only by the jobs CI waits longest for:
+          # the repository keeps 10 GB of caches, and a run of every job saves
+          # more, so they evicted each other (docs/TESTING.md, "CI caches").
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           # NSH builds the app's runners and hosts in app/target
           # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
           workspaces: |
             . -> target
             app -> target
       - name: Install NSH
-        shell: pwsh
-        run: |
-          irm https://nsh.dev/install.ps1 | iex
-          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ env.NSH_VERSION }}
+          cache: false
       - run: nsh package app --target windows --build ${{ github.run_number }} -o dist/windows
       # Explorer's Send to menu (PRD 10.4): the installer adds a shortcut
       # that runs DexDrop with the files (they join Send), and removes it
@@ -810,6 +859,12 @@ jobs:
         with:
           name: desktop-check-windows
           path: dist/desktop-check
+      # NSH's build that describes the app (app/target/describe, about 0.7 GB
+      # compressed) stays out of the cache: it rebuilds in two to five minutes.
+      - name: Leave NSH's describe build out of the cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: rm -rf app/target/describe
 
   # macOS app and the iOS simulator build: no paid Apple Developer Program
   # membership is needed for either (PRD 1.1, 8.2).
@@ -838,6 +893,10 @@ jobs:
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
+          # Saved from main only, and only by the jobs CI waits longest for:
+          # the repository keeps 10 GB of caches, and a run of every job saves
+          # more, so they evicted each other (docs/TESTING.md, "CI caches").
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           # NSH builds the app's runners and hosts in app/target
           # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
           workspaces: |
@@ -856,9 +915,10 @@ jobs:
           fi
           xcodebuild -version
       - name: Install NSH
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ env.NSH_VERSION }}
+          cache: false
       - run: nsh package app --target macos --build ${{ github.run_number }} -o dist/macos
       - run: nsh package app --target ios-simulator --build ${{ github.run_number }} -o dist/ios-simulator
       - run: cargo build --release -p dexdrop-cli
@@ -951,6 +1011,12 @@ jobs:
         with:
           name: ios-simulator-screens
           path: dist/ios-screens
+      # NSH's build that describes the app (app/target/describe, about 0.7 GB
+      # compressed) stays out of the cache: it rebuilds in two to five minutes.
+      - name: Leave NSH's describe build out of the cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: rm -rf app/target/describe
 
   # NSH's runner (app/e2e) on the Mac and in the iOS simulator: the same file
   # as on every platform. A job of its own, beside packaging: `nsh test`
@@ -971,6 +1037,9 @@ jobs:
           targets: aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
         with:
+          # Restores nothing saved by another job; saving would evict the
+          # packaging jobs' caches (docs/TESTING.md, "CI caches").
+          save-if: false
           # NSH builds the app's runners and hosts in app/target
           # (docs/cli: CARGO_TARGET_DIR defaults to the app's target/).
           workspaces: |
@@ -982,9 +1051,10 @@ jobs:
           [ -z "$x" ] || sudo xcode-select -s "$x/Contents/Developer"
           xcodebuild -version
       - name: Install NSH
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ env.NSH_VERSION }}
+          cache: false
       - name: App e2e (nsh test, macOS)
         timeout-minutes: 45
         # No Bluetooth (ADR-018): nothing to find, and the system's prompt
@@ -1136,9 +1206,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
       - name: Install NSH
         if: env.PLAY_KEY != ''
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ env.NSH_VERSION }}
+          cache: false
       - name: Upload to Google Play
         if: env.PLAY_KEY != ''
         working-directory: app

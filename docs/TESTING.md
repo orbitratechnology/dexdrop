@@ -408,3 +408,37 @@ five targets included. Its e2e steps: Linux 14 min (a slow runner; 4.7–7.5
 min before), Windows 7 min, macOS 11.7 min, iOS simulator 6.6 min,
 Android 7.3 min (3.1–3.4 s a test), then the Android agent-device check in
 92 s. Build times dominate everywhere; the tests themselves take seconds.
+
+**CI caches** (10 December 2026). The caches stopped hitting: run 288 on
+`main` (7e50e8f) restored none, and the branch run before it one (Package
+Android). A run of every job saved 17.8 GB of `rust-cache` (Package
+Android 3.5, Linux 3.2, Windows 2.6, App e2e Apple 2.1, Package Apple 1.4,
+App UI tests 1.1, Package web 1.0, Engine tests 0.8–0.9 each, Web page in
+a browser 0.35), and every branch run saved its own as well. A repository
+keeps 10 GB free (more is a paid repository setting, Settings › Actions),
+and GitHub evicts the oldest past it, so each run evicted what the next
+needed and every NSH build started cold: the e2e's development host took
+23 min on Windows, 14 on Linux, 11 for Android's x86_64, 9 each on macOS
+and the iOS simulator (its crates come at `opt-level = 3` even in a debug
+build: NSH's generated workspace sets `[profile.dev.package."*"]`), and
+`nsh package` 9–23 min, against 2.8 min for the Linux host in run 64,
+when the cache hit. So:
+
+- Only `main` saves (`save-if`); branch and tag runs restore `main`'s.
+- Only the jobs CI waits longest for save: Package web (every package job
+  waits for it), Linux, Android, Windows and Apple. Engine tests, App UI
+  tests, Web page in a browser and App e2e Apple do not (`save-if: false`):
+  they finish well before the packaging jobs. With a larger limit, saving
+  them is one line each.
+- NSH's describe build (`app/target/describe`, 2.8 GB on disk, 0.66 GB
+  compressed; its own `describe` profile, without debug info) is deleted
+  before the cache is saved: it rebuilds in 2–5 min.
+- An optimized e2e host does not reuse the package's build in NSH 0.9.0:
+  `nsh test --release` built the crates in debug again (9 min on 4 cores)
+  and then in the `release` profile, not the package's `runner`, so the e2e
+  stays a debug build.
+
+NSH itself comes from `native-shell/setup-nsh` (NSH's documented action,
+pinned to its v1.0.0 commit) at `NSH_VERSION`, with `cache: false`: the
+download takes 3–6 s, less than a cache restore, and the cache space goes
+to Cargo. Android's job asks it for the `android` component.
