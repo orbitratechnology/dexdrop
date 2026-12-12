@@ -677,15 +677,25 @@ fn progress(id: TransferId) -> impl IntoElement {
                         .absolute(),
                 )
                 // Only the outcome selects what shows (progress ticks do
-                // not), so the result pops in once.
+                // not), so the result comes once. The percentage and the
+                // result are one shared pair (docs/animation, "Shared
+                // elements"), each a row across the ring centered in it:
+                // the result fades in rising from where the number was,
+                // which fades out (NSH moves a pair only when its two
+                // frames differ: their heights do).
                 .child(dynamic(move || {
                     let (finished, failed) = outcome.get();
+                    let centre = |end| {
+                        ui::shared_bounds(
+                            format!("transfer-centre-{}", dexdrop_core::hex(&id)),
+                            end,
+                        )
+                        .self_stretch()
+                        .items_center()
+                    };
                     if finished || failed {
-                        let pop_in = motion().entering(MotionPreset::ZoomIn);
-                        view()
-                            .bind_motion(&pop_in)
-                            .items_center()
-                            .justify_center()
+                        centre("outcome")
+                            .test_id("transfer-outcome")
                             // The outcome's illustration, filling the ring.
                             .child(ui::art(
                                 if failed {
@@ -697,8 +707,8 @@ fn progress(id: TransferId) -> impl IntoElement {
                             ))
                             .into_element()
                     } else {
-                        view()
-                            .items_center()
+                        centre("percent")
+                            .test_id("transfer-percent")
                             .child(
                                 text(move || format!("{}%", (s().progress() * 100.0).floor()))
                                     // Digits of one width: the number does

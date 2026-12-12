@@ -857,6 +857,19 @@ DexDrop was audited against them; the decisions:
   - Desktop "Open With" by file type: Windows and Linux match by extension,
     and DexDrop takes any file, so it lists none (docs/PACKAGING.md).
   - No updater yet: it matters once desktop builds are distributed.
+- **Shared transitions** (2026-12-12, NSH 0.9's `sharedBounds`,
+  docs/animation "Shared elements"): where a page gives way to its next
+  state in place, the two are one shared pair (`ui::shared_bounds`, on
+  `motion::shared`): the transfer page's percentage and its result, and
+  the browser page's picture from step to step (radar, progress ring,
+  outcome). Not between pages: views a stack pushes never pair with the
+  page below, and every route of the app is a push (iOS's zoom
+  transition aside, with iOS builds off). Not on Home's actions either:
+  Send and Receive and the choice's actions are drawn in the same frame,
+  and NSH moves a pair only when its frames differ; a morph of the Send
+  button into the round one would need both restyled around a clipping
+  view, not tried without a device to see it (docs/TESTING.md, "Shared
+  transitions").
 
 ## ADR-011: The direct link — the receiver hosts, the invitation carries it
 

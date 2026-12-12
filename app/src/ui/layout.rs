@@ -211,3 +211,27 @@ pub fn set_window_scope() {
 pub fn in_window<R>(f: impl FnOnce() -> R) -> R {
     WINDOW_SCOPE.get().unwrap_or_else(Owner::detached).run(f)
 }
+
+/// One end of a shared transition (docs/animation, "Shared elements"): a
+/// view keyed `key` with `sharedBounds`. When a view with the same key
+/// leaves in the update this one comes in (a step of a page giving way to
+/// the next, in place), this one starts at the frame the other showed at
+/// and moves to its own with [`motion::shared`](super::motion::shared),
+/// while the other fades out and this one fades in. Its content keeps its
+/// own layout, so the views it holds should fill it the same way at both
+/// ends (a full-width row, the same centre): then only the space it takes
+/// changes while the two crossfade. Pairs form only within one update,
+/// never across pages a stack pushes. With reduced motion it is placed at
+/// once.
+///
+/// `end` names this end among its siblings (`Element::key`), differently
+/// at each end: a region made again matches an unnamed element with the
+/// old one of its kind and keeps that view, so nothing would leave and
+/// nothing would pair.
+pub fn shared_bounds(key: impl Into<std::sync::Arc<str>>, end: &'static str) -> View {
+    let key: std::sync::Arc<str> = key.into();
+    view()
+        .key(end)
+        .shared_bounds(Some(key))
+        .shared_transition(Some(super::motion::shared()))
+}

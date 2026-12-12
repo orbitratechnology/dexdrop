@@ -104,6 +104,16 @@ pub mod motion {
     /// Press scales: a button, an icon button or tile.
     pub const PRESS: f32 = 0.97;
     pub const PRESS_ICON: f32 = 0.95;
+
+    /// How a shared element moves from where its pair showed to its own
+    /// place (docs/animation, "Shared elements"): the radar's spring
+    /// (`SLOW`), damped further, as the two ends differ and an overshoot
+    /// would read as a bounce. NSH places it at once with reduced motion.
+    pub fn shared() -> nsh_core::element::LayoutTransition {
+        nsh_core::element::LayoutTransition::spring(
+            nsh_core::element::Spring::new(SLOW).damping_ratio(0.9),
+        )
+    }
 }
 
 // ---------------------------------------------------------------- color
