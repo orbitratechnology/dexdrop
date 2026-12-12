@@ -335,8 +335,11 @@ alike, before it passed.
 - Play videos (`.github/workflows/play-videos.yml`, run by hand, or by a branch push that changes it) records
   the videos Google Play's permission declarations ask for on an emulator
   (`scripts/play-videos.sh`, agent-device, the CLI inside the emulator as
-  "My laptop"), from a CI run's APK; artifact `play-videos`. CI's plan
-  runs nothing for these two files.
+  "My laptop"), from a CI run's APK; artifact `play-videos`. Beside them,
+  not for Play, the transfer page's shared transition as a person sees it
+  (`transfer-result.mp4`, and `transfer-result-slow.mp4` with Android's
+  animator 5× slower); Run workflow's `only: transition` records those
+  alone. CI's plan runs nothing for these two files.
 
 ## CI
 

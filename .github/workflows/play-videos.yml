@@ -1,8 +1,9 @@
 # The videos Google Play's permission declarations ask for (docs/PLAY.md,
 # "Permission declarations"), recorded on an emulator from a CI run's APK
-# by scripts/play-videos.sh. Run by hand (Actions › Play videos › Run
-# workflow), or by a branch push that changes the recording; the videos are
-# the run's `play-videos` artifact.
+# by scripts/play-videos.sh, with the transfer page's shared transition
+# beside them. Run by hand (Actions › Play videos › Run workflow), or by a
+# branch push that changes the recording; the videos are the run's
+# `play-videos` artifact.
 name: Play videos
 
 on:
@@ -14,6 +15,10 @@ on:
     inputs:
       run:
         description: "The CI run whose dexdrop-android APK to record (empty: the latest successful run on main)"
+        required: false
+        default: ""
+      only:
+        description: "transition: only the transfer page's shared transition (empty: every video)"
         required: false
         default: ""
 
@@ -84,7 +89,7 @@ jobs:
           disable-animations: false
           disk-size: 6G
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash scripts/play-videos.sh "$(ls dist/android/*.apk | head -1)" target/x86_64-linux-android/release/dexdrop dist/play-videos
+          script: bash scripts/play-videos.sh "$(ls dist/android/*.apk | head -1)" target/x86_64-linux-android/release/dexdrop dist/play-videos "${{ inputs.only || '' }}"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

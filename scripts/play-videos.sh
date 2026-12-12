@@ -12,7 +12,15 @@
 #                            setting, the app closed, "Ready to receive",
 #                            a file from the laptop arriving.
 #
-#   scripts/play-videos.sh <app .apk> <dexdrop CLI for the emulator> <output dir>
+# and, not for Play, the transfer page's shared transition (ADR-010: the
+# percentage gives way to the result in place):
+#
+#   transfer-result.mp4      a file sent to the laptop, its page until Sent.
+#   transfer-result-slow.mp4 the same with Android's animations 5× slower.
+#
+#   scripts/play-videos.sh <app .apk> <dexdrop CLI for the emulator> <output dir> [only]
+#
+# `only`: `transition` records the last two alone; empty, all of them.
 #
 # Each video is recorded with Android's screenrecord. Needs adb,
 # agent-device, zbarimg and ImageMagick (the album's photos).
@@ -21,6 +29,7 @@ set -uo pipefail
 apk=${1:?apk}
 cli=${2:?cli}
 out=${3:-dist/play-videos}
+only=${4:-}
 pkg=app.dexdrop
 dev=/data/local/tmp/dexdrop-videos
 mkdir -p "$out"
@@ -194,6 +203,7 @@ done
 wait "$pair" || fail "the pairing send failed (cli-pair.log)"
 note "- My laptop (the CLI) paired and trusted"
 
+if [ "$only" != transition ]; then
 # 1. Photos: Send › Photos, the album, Select all, to the laptop.
 dexdrop --local-only --max-rate 8 --state "$dev/laptop" receive --yes --name "My laptop" --dir "$dev/inbox" >"$out/cli-inbox.log" 2>&1 &
 inbox=$!
@@ -313,6 +323,56 @@ sleep 6
 step 32-received
 sh_ cmd statusbar collapse
 stop_recording
+fi
+
+# 4. A transfer's page (not for Play): the percentage gives way to the
+#    result in place, one shared pair (docs/animation, "Shared elements").
+#    A 6 MB file at the laptop's 1.5 MB/s cap: a few seconds of progress.
+#    Then again with Android's animator 5× slower, to see the move itself.
+for speed in 1 5; do
+  clip=transfer-result
+  [ "$speed" = 1 ] || clip=transfer-result-slow
+  file="Trip video $speed.mp4"
+  sh_ "head -c 6000000 /dev/urandom > '/sdcard/Download/$file'"
+  sh_ "content call --method scan_volume --uri content://media --arg external_primary" >/dev/null 2>&1 || true
+  sh_ settings put global animator_duration_scale "$speed" >/dev/null 2>&1 || true
+  dexdrop --local-only --max-rate 1.5 --state "$dev/laptop" receive --yes --name "My laptop" --dir "$dev/inbox" >"$out/cli-$clip.log" 2>&1 &
+  inbox=$!
+  ad open "$pkg" >/dev/null 2>&1 || true
+  home_page
+  ad wait text "My laptop" 30000 >/dev/null 2>&1 || fail "the app does not list My laptop ($clip)"
+  tap_only Send || fail "could not open Send ($clip)"
+  tap Files || fail "could not open the file picker ($clip)"
+  picked=no
+  for _ in 1 2 3 4 5 6; do
+    if tap_only "$file"; then picked=yes; break; fi
+    tap_only "Show roots" || true
+    tap_only "Downloads" || true
+    sleep 2
+  done
+  [ "$picked" = yes ] || { step "40-picker-$speed"; fail "could not pick $file"; }
+  tap_only "Select" || true
+  ad wait 'label="Choose device"' 20000 >/dev/null 2>&1 || true
+  sleep 1
+  tap_only "Choose device" || { step "41-no-choose-$speed"; fail "could not tap Choose device ($clip)"; }
+  ad wait 'label="Send to My laptop"' 15000 >/dev/null 2>&1 || true
+  ad scroll down >/dev/null 2>&1 || true
+  start_recording "$clip"
+  sleep 1
+  tap_only "Send to My laptop" || { step "41-no-send-$speed"; fail "could not send to My laptop ($clip)"; }
+  ad wait 'label="See progress"' 15000 >/dev/null 2>&1 && tap_only "See progress"
+  ad wait text "Sent" 90000 >/dev/null 2>&1 || ad wait text "Completed" 20000 >/dev/null 2>&1 ||
+    note "- ($clip: the page did not say Sent in time)"
+  sleep $((3 * speed))
+  step "42-$clip"
+  stop_recording
+  stop_cli
+  kill "$inbox" 2>/dev/null
+  wait "$inbox" 2>/dev/null
+  sh_ "rm -f '/sdcard/Download/$file'"
+  tap_only Done || true
+done
+sh_ settings put global animator_duration_scale 1 >/dev/null 2>&1 || true
 
 demo exit
 note ""
