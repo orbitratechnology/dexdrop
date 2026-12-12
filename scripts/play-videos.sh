@@ -337,6 +337,9 @@ sh_ cmd statusbar collapse
 stop_recording
 fi
 
+size=$(sh_ wm size | tr -d '\r' | sed -n 's/.*: \([0-9]*\)x\([0-9]*\)$/\1 \2/p' | tail -1)
+read -r w h <<<"${size:-1080 2400}"
+
 # 4. A transfer's page (not for Play): the percentage gives way to the
 #    result in place, one shared pair (docs/animation, "Shared elements").
 #    A 24 MB file at the laptop's 2 MB/s cap: the first megabytes fill the
@@ -380,11 +383,12 @@ for speed in 1 5; do
   start_recording "$clip"
   sleep 1
   tap_only "Send to My laptop" || { step "41-no-send-$speed"; fail "could not send to My laptop ($clip)"; }
-  # At once, not once the screen settles: it does not while the row's
-  # progress moves, so the page opened only when the file was in (run
-  # 49010977060).
-  ad wait 'label="See progress"' 15000 >/dev/null 2>&1 &&
-    ad click 'label="See progress"' >/dev/null 2>&1
+  # See progress at once, as a finger would: agent-device's reads take a
+  # second or more while the row's progress moves, and its taps landed
+  # only once the file was in (runs 49010977060, 49014158602). The button
+  # sits across the foot of the page, above the gesture bar.
+  sleep 2
+  sh_ input tap $((w / 2)) $((h * 925 / 1000))
   ad wait text "Sent" 90000 >/dev/null 2>&1 || ad wait text "Completed" 20000 >/dev/null 2>&1 ||
     note "- ($clip: the page did not say Sent in time)"
   sleep $((3 * speed))
