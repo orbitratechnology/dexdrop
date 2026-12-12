@@ -15,7 +15,7 @@
 # and, not for Play, the transfer page's shared transition (ADR-010: the
 # percentage gives way to the result in place):
 #
-#   transfer-result.mp4      a file sent to the laptop, its page until Sent.
+#   transfer-result.mp4      24 MB sent to the laptop, its page until Sent.
 #   transfer-result-slow.mp4 the same with Android's animations 5× slower.
 #
 #   scripts/play-videos.sh <app .apk> <dexdrop CLI for the emulator> <output dir> [only]
@@ -339,16 +339,18 @@ fi
 
 # 4. A transfer's page (not for Play): the percentage gives way to the
 #    result in place, one shared pair (docs/animation, "Shared elements").
-#    A 6 MB file at the laptop's 1.5 MB/s cap: a few seconds of progress.
+#    A 24 MB file at the laptop's 2 MB/s cap: the first megabytes fill the
+#    network's buffers at once (6 MB showed 100% before its page opened,
+#    run 49009962953), then the page counts up for about 10 s.
 #    Then again with Android's animator 5× slower, to see the move itself.
 for speed in 1 5; do
   clip=transfer-result
   [ "$speed" = 1 ] || clip=transfer-result-slow
   file="Trip video $speed.mp4"
-  sh_ "head -c 6000000 /dev/urandom > '/sdcard/Download/$file'"
+  sh_ "head -c 24000000 /dev/urandom > '/sdcard/Download/$file'"
   sh_ "content call --method scan_volume --uri content://media --arg external_primary" >/dev/null 2>&1 || true
   sh_ settings put global animator_duration_scale "$speed" >/dev/null 2>&1 || true
-  dexdrop --local-only --max-rate 1.5 --state "$dev/laptop" receive --yes --name "My laptop" --dir "$dev/inbox" >"$out/cli-$clip.log" 2>&1 &
+  dexdrop --local-only --max-rate 2 --state "$dev/laptop" receive --yes --name "My laptop" --dir "$dev/inbox" >"$out/cli-$clip.log" 2>&1 &
   inbox=$!
   ad open "$pkg" >/dev/null 2>&1 || true
   home_page
