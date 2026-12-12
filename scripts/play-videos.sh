@@ -374,7 +374,11 @@ for speed in 1 5; do
   start_recording "$clip"
   sleep 1
   tap_only "Send to My laptop" || { step "41-no-send-$speed"; fail "could not send to My laptop ($clip)"; }
-  ad wait 'label="See progress"' 15000 >/dev/null 2>&1 && tap_only "See progress"
+  # At once, not once the screen settles: it does not while the row's
+  # progress moves, so the page opened only when the file was in (run
+  # 49010977060).
+  ad wait 'label="See progress"' 15000 >/dev/null 2>&1 &&
+    ad click 'label="See progress"' >/dev/null 2>&1
   ad wait text "Sent" 90000 >/dev/null 2>&1 || ad wait text "Completed" 20000 >/dev/null 2>&1 ||
     note "- ($clip: the page did not say Sent in time)"
   sleep $((3 * speed))
