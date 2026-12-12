@@ -355,8 +355,9 @@ for speed in 1 5; do
   ad open "$pkg" >/dev/null 2>&1 || true
   home_page
   ad wait text "My laptop" 30000 >/dev/null 2>&1 || fail "the app does not list My laptop ($clip)"
-  tap_only Send || fail "could not open Send ($clip)"
-  tap Files || fail "could not open the file picker ($clip)"
+  tap_only Send || { step "40-no-send-$speed"; fail "could not open Send ($clip)"; }
+  ad wait text "Files" 15000 >/dev/null 2>&1 || true
+  tap Files || { step "40-no-files-$speed"; fail "could not open the file picker ($clip)"; }
   picked=no
   for _ in 1 2 3 4 5 6; do
     if tap_only "$file"; then picked=yes; break; fi
