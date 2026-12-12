@@ -140,6 +140,15 @@ fn open_at_login_follows_the_system() {
 
     app.press("label:Open at login").unwrap();
     login_switch(&mut app, false);
+    // The switch moves at once and the login item changes after, off the
+    // UI thread: CI's runner once looked before it had (run 49007167326).
+    let asked = |login: &LoginItem| !login.calls.lock().unwrap().is_empty();
+    for _ in 0..100 {
+        if asked(&login) {
+            break;
+        }
+        let _ = app.wait_for_within("id:never-shown", Duration::from_millis(50));
+    }
     assert!(!*login.on.lock().unwrap());
     assert_eq!(login.calls.lock().unwrap().as_slice(), [false]);
 
