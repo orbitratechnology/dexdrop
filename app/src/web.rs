@@ -814,7 +814,7 @@ fn home(
     let none = move || device().is_none();
     view()
         .gap(px(space::XL))
-        .child(hero("home", radar(me, device, none)))
+        .child(radar(me, device, none))
         .child(heading(pasted, entry, sheet))
         .child(when(
             move || files.with(|f| !f.is_empty()),
@@ -1273,9 +1273,7 @@ const RING: f32 = 200.0;
 /// The step a transfer is on, on the page as the apps' transfer page shows
 /// it: the radar while it reaches the device and while it asks (with the
 /// number to compare), the progress ring while files go, and how it ended.
-/// Each step's words rise in; its picture (radar, ring or outcome) does
-/// not: it is one shared pair with the step's before it, and Home's radar,
-/// so it stays or crossfades in place ([`hero`]).
+/// Each step rises in.
 fn progress(
     me: ReadSignal<String>,
     now: Phase,
@@ -1283,18 +1281,7 @@ fn progress(
     phase: Signal<Phase>,
 ) -> impl IntoElement {
     let rise = motion().entering(MotionPreset::FadeInUp);
-    let words = view()
-        .bind_motion(&rise)
-        .self_stretch()
-        .items_center()
-        .gap(px(space::M));
-    let stage = |picture: View, words: View| {
-        view()
-            .items_center()
-            .gap(px(space::M))
-            .child(picture)
-            .child(words)
-    };
+    let stage = view().bind_motion(&rise).items_center().gap(px(space::M));
     let lines = |title: SharedString, id: &str| {
         ui::title(title)
             .test_id(id)
@@ -1304,38 +1291,34 @@ fn progress(
             .text_center()
     };
     match now {
-        Phase::Ready => view(),
+        Phase::Ready => stage,
         Phase::Connecting { device } => {
             let name = device.clone();
-            stage(
-                hero("connecting", radar(me, move || Some(name.clone()), || true)),
-                words
-                    .child(lines(
-                        format!("Reaching {device}…").into(),
-                        "web-connecting",
-                    ))
-                    .child(muted("Encrypted end to end").text_center()),
-            )
+            stage
+                .child(radar(me, move || Some(name.clone()), || true))
+                .child(lines(
+                    format!("Reaching {device}…").into(),
+                    "web-connecting",
+                ))
+                .child(muted("Encrypted end to end").text_center())
         }
         Phase::Waiting { device, sas } => {
             let name = device.clone();
-            stage(
-                hero("waiting", radar(me, move || Some(name.clone()), || false)),
-                words
-                    .child(muted(format!("Check that {device} shows this number")).text_center())
-                    .child(sas_text(&sas))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(space::S))
-                            .child(ui::spinner(16.0))
-                            .child(
-                                muted(format!("Waiting for {device} to accept…"))
-                                    .test_id("web-waiting"),
-                            ),
-                    ),
-            )
+            stage
+                .child(radar(me, move || Some(name.clone()), || false))
+                .child(muted(format!("Check that {device} shows this number")).text_center())
+                .child(sas_text(&sas))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::S))
+                        .child(ui::spinner(16.0))
+                        .child(
+                            muted(format!("Waiting for {device} to accept…"))
+                                .test_id("web-waiting"),
+                        ),
+                )
         }
         Phase::Sending { device, sas, .. } => {
             let sent = move || match phase.get() {
@@ -1349,18 +1332,13 @@ fn progress(
                     sent() as f64 / all as f64
                 }
             };
-            stage(
-                hero("sending", ring(value)),
-                words
-                    .child(lines(format!("Sending to {device}").into(), "web-sending"))
-                    .child(muted(move || {
-                        format!("{} of {}", format::bytes(sent()), format::bytes(all))
-                    }))
-                    .child(
-                        muted(format!("Verification number {sas}"))
-                            .text_size(px(ui::size::CAPTION)),
-                    ),
-            )
+            stage
+                .child(ring(value))
+                .child(lines(format!("Sending to {device}").into(), "web-sending"))
+                .child(muted(move || {
+                    format!("{} of {}", format::bytes(sent()), format::bytes(all))
+                }))
+                .child(muted(format!("Verification number {sas}")).text_size(px(ui::size::CAPTION)))
         }
         Phase::Receiving { device, sas, .. } => {
             let got = move || match phase.get() {
@@ -1372,79 +1350,66 @@ fn progress(
                 (_, Some(_)) => 1.0,
                 _ => 0.0,
             };
-            stage(
-                hero("receiving", ring(value)),
-                words
-                    .child(lines(
-                        format!("Receiving from {device}").into(),
-                        "web-receiving",
-                    ))
-                    .child(
-                        muted(move || match got() {
-                            (n, Some(all)) => {
-                                format!("{} of {}", format::bytes(n), format::bytes(all))
-                            }
-                            _ => format!("Waiting for {device} to send…"),
-                        })
-                        .text_center(),
-                    )
-                    .child(
-                        muted(format!("Verification number {sas}"))
-                            .text_size(px(ui::size::CAPTION)),
-                    ),
-            )
+            stage
+                .child(ring(value))
+                .child(lines(
+                    format!("Receiving from {device}").into(),
+                    "web-receiving",
+                ))
+                .child(
+                    muted(move || match got() {
+                        (n, Some(all)) => {
+                            format!("{} of {}", format::bytes(n), format::bytes(all))
+                        }
+                        _ => format!("Waiting for {device} to send…"),
+                    })
+                    .text_center(),
+                )
+                .child(muted(format!("Verification number {sas}")).text_size(px(ui::size::CAPTION)))
         }
         Phase::Done {
             device,
             files,
             failed,
-        } => stage(
-            hero("done", outcome(ui::Art::Done)),
-            words
-                .child(lines(
-                    match files - failed.min(files) {
-                        1 => format!("Sent 1 file to {device}"),
-                        n => format!("Sent {n} files to {device}"),
-                    }
-                    .into(),
-                    "web-done",
-                ))
-                .child(when(
-                    move || failed > 0,
-                    move || {
-                        muted(format!("{failed} could not be saved on {device}.")).text_center()
-                    },
-                )),
-        ),
+        } => stage
+            .child(outcome(ui::Art::Done))
+            .child(lines(
+                match files - failed.min(files) {
+                    1 => format!("Sent 1 file to {device}"),
+                    n => format!("Sent {n} files to {device}"),
+                }
+                .into(),
+                "web-done",
+            ))
+            .child(when(
+                move || failed > 0,
+                move || muted(format!("{failed} could not be saved on {device}.")).text_center(),
+            )),
         Phase::Received {
             device,
             files,
             failed,
-        } => stage(
-            hero("received", outcome(ui::Art::Done)),
-            received(words, lines, device, files, failed),
-        ),
-        Phase::Failed { title, why } => stage(
-            hero("failed", outcome(ui::Art::Failed)),
-            words
-                .child(lines(title.into(), "web-failed"))
-                .child(muted(why).text_center().w_full().max_w(px(360.0))),
-        ),
+        } => received(stage, lines, device, files, failed),
+        Phase::Failed { title, why } => stage
+            .child(outcome(ui::Art::Failed))
+            .child(lines(title.into(), "web-failed"))
+            .child(muted(why).text_center().w_full().max_w(px(360.0))),
     }
 }
 
 /// What arrived: the files, each with Save when there are several (Save
-/// all is at the bottom), under the outcome. A browser keeps them in
-/// memory until the page leaves; saving hands them to its downloads.
+/// all is at the bottom). A browser keeps them in memory until the page
+/// leaves; saving hands them to its downloads.
 fn received(
-    words: View,
+    stage: View,
     lines: impl Fn(SharedString, &str) -> Text,
     device: String,
     files: Got,
     failed: u64,
 ) -> View {
     let n = files.0.len();
-    words
+    stage
+        .child(outcome(ui::Art::Done))
         .child(lines(
             match n {
                 1 => format!("Received 1 file from {device}"),
@@ -1651,26 +1616,6 @@ fn ring(value: impl Fn() -> f64 + Copy + 'static) -> impl IntoElement {
                 .font_weight(FontWeight::BOLD)
                 .text_color(move || theme().foreground),
         )
-}
-
-/// The picture of Home and of each step (the radar, the progress ring, how
-/// it ended), across the column: one shared pair from step to step
-/// (`ui::shared_bounds`, docs/animation "Shared elements"). Across the
-/// column and centered at both ends, so the old picture fades out and the
-/// new one fades in where each is drawn while the space under them
-/// changes to the new one's height: the radar gives way to the progress
-/// ring so. NSH moves a pair only when its frames differ, so the radar
-/// from Home to reaching and waiting (the same radar) stays where it is
-/// rather than rising in again, and the ring gives way to the outcome (as
-/// tall) at once, which pops in (`outcome`). `step` names it
-/// (`ui::shared_bounds`'s `end`), each step's differing from the one
-/// before, and its test id (`web-hero-sending`).
-fn hero(step: &'static str, picture: impl IntoElement + 'static) -> View {
-    ui::shared_bounds("web-hero", step)
-        .test_id(&format!("web-hero-{step}"))
-        .self_stretch()
-        .items_center()
-        .child(picture)
 }
 
 /// How it ended, in the apps' illustration, popping in.

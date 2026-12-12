@@ -860,15 +860,17 @@ DexDrop was audited against them; the decisions:
 - **Shared transitions** (2026-12-12, NSH 0.9's `sharedBounds`,
   docs/animation "Shared elements"): where a page gives way to its next
   state in place, the two are one shared pair (`ui::shared_bounds`, on
-  `motion::shared`): the transfer page's percentage and its result, and
-  the browser page's picture from step to step (radar, progress ring,
-  outcome). Not between pages: views a stack pushes never pair with the
-  page below, and every route of the app is a push (iOS's zoom
-  transition aside, with iOS builds off). Not on Home's actions either:
-  Send and Receive and the choice's actions are drawn in the same frame,
-  and NSH moves a pair only when its frames differ; a morph of the Send
-  button into the round one would need both restyled around a clipping
-  view, not tried without a device to see it (docs/TESTING.md, "Shared
+  `motion::shared`): the transfer page's percentage and its result. Not
+  between pages: views a stack pushes never pair with the page below,
+  and every route of the app is a push (iOS's zoom transition aside,
+  with iOS builds off). Not on Home's actions: Send and Receive and the
+  choice's actions are drawn in the same frame, and NSH moves a pair only
+  when its frames differ; a morph of the Send button into the round one
+  would need both restyled around a clipping view, not tried without a
+  device to see it. Not on the web: NSH 0.9.0's web backend throws on the
+  crossfade and the page stops, so the browser's page, which keyed its
+  picture from step to step, went back to its steps rising in
+  (docs/upstream/nsh-web-shared-bounds.md; docs/TESTING.md, "Shared
   transitions").
 
 ## ADR-011: The direct link — the receiver hosts, the invitation carries it

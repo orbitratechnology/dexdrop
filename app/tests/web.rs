@@ -25,9 +25,6 @@ use nsh_testing::Headless;
 #[path = "common/shot.rs"]
 mod shot;
 
-#[path = "common/shared.rs"]
-mod shared;
-
 /// What the page asked the link to send, by device.
 #[derive(Clone, Debug)]
 struct Asked {
@@ -80,11 +77,6 @@ impl Link for Fake {
             match invitation.name.as_str() {
                 "Busy" => Ok(Sent::Declined(RejectReason::Declined)),
                 "Slow" => std::future::pending().await,
-                // Half sent, then sending on: the progress ring stays.
-                "Steady" => {
-                    update(Update::Sent(total / 2));
-                    std::future::pending().await
-                }
                 _ => {
                     update(Update::Sent(total / 2));
                     update(Update::Sent(total));
@@ -268,31 +260,6 @@ fn a_browser_sends_chosen_files_with_a_pasted_invitation() {
     app.wait_for_within("id:web-receive", WAIT).unwrap();
     assert!(app.shows("Send and receive"));
     assert!(!app.shows("photo.jpg"));
-}
-
-/// The page's picture is one shared pair from step to step (docs/animation,
-/// "Shared elements"): sending, Home's radar gives way to the progress
-/// ring in place, the ring starting where the radar was.
-#[test]
-fn the_radar_gives_way_to_the_progress_ring_in_place() {
-    let (mut app, _dir) = start(390.0, 760.0);
-    let moves = shared::Moves::watch(&mut app);
-    app.press("id:web-send").unwrap();
-    app.on_pick(|_| vec![picked("a.bin", 10_000)]);
-    app.press("id:web-choose").unwrap();
-    app.wait_for_within("a.bin", WAIT).unwrap();
-    app.wait_for_within("id:web-invitation", WAIT).unwrap();
-    app.set_clipboard(Some(invitation("Steady", true)));
-    app.press("id:web-paste").unwrap();
-    app.wait_for_within("id:web-hero-sending", WAIT).unwrap();
-    app.settle();
-    assert!(
-        moves.moved("web-hero-sending"),
-        "the ring did not take the radar's place"
-    );
-
-    app.press("id:web-cancel").unwrap();
-    app.wait_for_within("id:web-send", WAIT).unwrap();
 }
 
 /// The device first (its invitation pasted from Receive's sheet), then

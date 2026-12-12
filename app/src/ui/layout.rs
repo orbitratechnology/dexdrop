@@ -228,6 +228,9 @@ pub fn in_window<R>(f: impl FnOnce() -> R) -> R {
 /// at each end: a region made again matches an unnamed element with the
 /// old one of its kind and keeps that view, so nothing would leave and
 /// nothing would pair.
+///
+/// Not for the web: NSH 0.9.0's web backend throws on the crossfade, and
+/// the page stops (`docs/upstream/nsh-web-shared-bounds.md`).
 pub fn shared_bounds(key: impl Into<std::sync::Arc<str>>, end: &'static str) -> View {
     let key: std::sync::Arc<str> = key.into();
     view()

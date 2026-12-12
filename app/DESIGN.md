@@ -173,10 +173,10 @@ remaining check.
 | Unusable text | The reason shows under the field, with the alert mark | Instant |
 | Field focus | Border becomes `ring` in `instant` | Instant |
 | A file chosen or removed | Its row appears or leaves with the group; the count beside Files changes | Instant |
-| Send or Receive starts | The heading and files give way to the step: its words rise in (FadeInUp), its picture does not. The picture (reaching: the radar sweeping round the device; the number to compare under the radar; the progress ring; the outcome) is one shared pair from step to step (`ui::shared_bounds`, `motion::shared`), across the column: the radar stays where it is from Home to reaching and waiting; the progress ring takes its place, the radar fading out and the ring in where each is drawn while the space shrinks to the ring's. The bottom button becomes Cancel | Appears at once |
+| Send or Receive starts | The heading and files give way to the step, rising in (FadeInUp): reaching (the radar sweeping round the device), the number to compare, the progress ring, the outcome; the bottom button becomes Cancel | Appears at once |
 | Progress | `ui::progress_ring` draws round to the percentage in its middle, each update | Same (a value) |
 | Waiting for the other side | A small spinner beside the words | Pulses |
-| Done, failed or received | The apps' illustration pops in (ZoomIn): as tall as the ring before it, so their shared pair does not move (NSH moves a pair only when its frames differ); the bottom button becomes Done, Try again, or Done and Save all | Appears at once |
+| Done, failed or received | The apps' illustration pops in (ZoomIn); the bottom button becomes Done, Try again, or Done and Save all | Appears at once |
 | Page loading (before the app runs) | NSH's spinner in the primary color under the icon | Still |
 
 ### Sending to a browser (the apps)
