@@ -67,6 +67,10 @@ clear_dialogs() {
   for _ in 1 2 3; do
     if click1 Wait || click1 Allow; then sleep 2; front; else return 0; fi
   done
+  # Still not answering after three Waits (run 49007865808): the launcher
+  # is closed, which Android starts again by itself.
+  click1 "Close app" && { sleep 3; front; }
+  return 0
 }
 dexdrop() { sh_ "$dev/dexdrop $(printf "%q " "$@")"; }
 stop_cli() { sh_ "pkill -f '$dev/dexdrop'" >/dev/null 2>&1 || true; }
@@ -159,7 +163,7 @@ if [ -n "$settings" ]; then
   rm -f "$out/rename.sh"
   ad open "$pkg" --relaunch >/dev/null || fail "the app did not open again"
   home=no
-  for _ in 1 2 3 4; do
+  for _ in 1 2 3 4 5 6; do
     if ad wait text "Nearby" 20000 >/dev/null; then home=yes; break; fi
     clear_dialogs
   done
