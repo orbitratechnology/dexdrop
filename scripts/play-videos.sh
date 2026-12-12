@@ -67,9 +67,13 @@ clear_dialogs() {
   for _ in 1 2 3; do
     if click1 Wait || click1 Allow; then sleep 2; front; else return 0; fi
   done
-  # Still not answering after three Waits (run 49007865808): the launcher
-  # is closed, which Android starts again by itself.
-  click1 "Close app" && { sleep 3; front; }
+  # Still not answering after three Waits (runs 49007865808, 49008906732):
+  # Back dismisses the dialog as Wait does.
+  if ad snapshot 2>/dev/null | grep -q "isn't responding"; then
+    sh_ input keyevent KEYCODE_BACK
+    sleep 2
+    front
+  fi
   return 0
 }
 dexdrop() { sh_ "$dev/dexdrop $(printf "%q " "$@")"; }
@@ -109,6 +113,10 @@ stop_recording() {
 note "## Videos for Google Play's declarations"
 note ""
 note "- Emulator: $(sh_ getprop ro.product.model | tr -d '\r'), Android $(sh_ getprop ro.build.version.release | tr -d '\r')"
+# No "… isn't responding" or crash dialogs over the recordings: the
+# emulator's launcher stops answering under CI's load (runs 49007865808,
+# 49008906732), which is not the app's to show.
+sh_ settings put global hide_error_dialogs 1 >/dev/null 2>&1 || true
 sh_ svc bluetooth enable >/dev/null 2>&1 || true
 sh_ svc wifi enable >/dev/null 2>&1 || true
 # A clean status bar: a fixed time, full battery and signal, no
