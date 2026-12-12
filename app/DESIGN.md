@@ -251,7 +251,7 @@ remaining check.
 | Change | Motion | Reduced |
 |---|---|---|
 | Progress | Ring redraws per tick; bars ease `base` | Bars jump |
-| Finished or failed | The percentage gives way to the result in place, one shared pair (`ui::shared_bounds`, `motion::shared`), each a row across the ring: the result fades in rising from where the number was, which fades out. Opened on a finished transfer, the result is simply there | Appears |
+| Finished or failed | The percentage gives way to the result in place, one shared pair (`ui::shared_bounds`, `motion::shared`), each a row across the ring: the result rises into place from where the number was, its frame growing from the number's (Android clips it to that frame, so it is revealed from the bottom up; recorded on the emulator, `transfer-result-slow.mp4`), and the number goes at once (the crossfade's fade-out of the old view does not show on Android). Opened on a finished transfer, the result is simply there | Appears |
 | Pause / Resume / Stop: hover and press | Wash, scale 0.95 | No scale |
 | Pause ↔ Resume | The new control grows in (ZoomIn): a glyph swap | Instant |
 | iOS bar buttons | Pause or Resume and More (Stop Transfer) as UIKit's own buttons beside the title (Liquid Glass on iOS 26); the page's controls stay in thumb reach | Platform's |
