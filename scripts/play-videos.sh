@@ -357,7 +357,12 @@ for speed in 1 5; do
   ad wait text "My laptop" 30000 >/dev/null 2>&1 || fail "the app does not list My laptop ($clip)"
   tap_only Send || { step "40-no-send-$speed"; fail "could not open Send ($clip)"; }
   ad wait text "Files" 15000 >/dev/null 2>&1 || true
-  tap Files || { step "40-no-files-$speed"; fail "could not open the file picker ($clip)"; }
+  # The tap may land while its settle times out on a slow emulator (run
+  # 49012509710 had the picker open): the picker showing is what counts.
+  tap_only Files || true
+  ad wait text "Show roots" 20000 >/dev/null 2>&1 ||
+    { tap Files || true; ad wait text "Show roots" 20000 >/dev/null 2>&1; } ||
+    { step "40-no-files-$speed"; fail "could not open the file picker ($clip)"; }
   picked=no
   for _ in 1 2 3 4 5 6; do
     if tap_only "$file"; then picked=yes; break; fi
