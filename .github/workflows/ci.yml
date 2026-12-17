@@ -394,6 +394,13 @@ jobs:
       # receives (accepting), its invitation goes to app/e2e/web.test.ts in
       # headless Chrome, which writes text and sends it through the CLI's
       # Iroh relay; then the file is checked where the CLI saved it.
+      # The runner's first build of the page takes about 20 minutes, longer
+      # than the CLIs' invitations last (run 49975952533: both expired), so
+      # it is built here, before the CLIs start: a filter no test matches
+      # builds everything and runs nothing.
+      - name: Build the page for NSH's web runner
+        working-directory: app
+        run: nsh test e2e/web.test.ts --target web --filter build-only
       - name: A browser sends to and receives from a device (nsh test, headless Chrome)
         run: |
           out=dist/web-check
