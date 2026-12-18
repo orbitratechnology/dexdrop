@@ -101,7 +101,9 @@ fn pushed_pages_have_the_whole_height_on_phones() {
         );
         // A press there is the page's, not the bar's.
         app.press("id:next").unwrap();
-        app.wait_for_within("text:Send to", Duration::from_secs(5))
+        // The devices page: its title is the system header's, which NSH
+        // 0.10's headless engine leaves out on phones, so its contents.
+        app.wait_for_within("id:send-to-browser", Duration::from_secs(5))
             .unwrap();
     }
 }

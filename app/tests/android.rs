@@ -135,7 +135,10 @@ fn send_offers_its_choices_in_thumb_reach() {
         next.1 + next.3
     );
     app.press("id:next").unwrap();
-    app.wait_for_within("text:Send to", Duration::from_secs(5))
+    // The devices page: its title is Android's own header's, which no
+    // test reads as text (NSH 0.10's headless engine leaves out the drawn
+    // header that Android never mounts), so what the page holds says so.
+    app.wait_for_within("id:send-to-browser", Duration::from_secs(5))
         .unwrap();
 }
 

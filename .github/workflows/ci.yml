@@ -32,7 +32,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NSH_VERSION: v0.9.0
+  NSH_VERSION: v0.10.0
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -342,9 +342,10 @@ jobs:
         shell: bash
         run: rm -rf app/target/describe
 
-  # The page in a real browser (headless Chrome, Playwright), against the
-  # CLI as the device: over the internet through its relay (ADR-012), and
-  # served by the CLI on this machine's network with no internet (ADR-029).
+  # The page in a real browser (headless Chrome), against the CLI as the
+  # device: over the internet through its relay (ADR-012) with NSH's own
+  # test runner, and served by the CLI on this machine's network with no
+  # internet (ADR-029) with Playwright.
   # Apart from package-web, so the app packages that embed its page wait
   # only for the page itself.
   web-e2e:
@@ -355,15 +356,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
           # Restores nothing saved by another job; saving would evict the
           # packaging jobs' caches (docs/TESTING.md, "CI caches").
           save-if: false
+          workspaces: |
+            . -> target
+            app -> target
       - uses: actions/download-artifact@v4
         with:
           name: dexdrop-web
           path: dist/web/DexDrop
+      # `nsh test --target web` builds the page's development host: as
+      # package-web, the CLI's describe helper links GTK, the WebAssembly
+      # build's C code needs clang and llvm-ar, and the page's browser APIs
+      # the wasm-bindgen CLI of the version NSH links.
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang llvm
+      - name: Install NSH
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ env.NSH_VERSION }}
+          cache: false
+      - name: Install the wasm-bindgen CLI
+        run: |
+          v=0.2.129
+          curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/wasm-bindgen-$v-x86_64-unknown-linux-musl.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/wasm-bindgen-$v-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
       # The CLI with the page inside (dexdrop-webbundle), which `share`
       # serves to the browser on this network.
       - run: cargo build --release -p dexdrop-cli
@@ -373,6 +394,13 @@ jobs:
       # receives (accepting), its invitation goes to app/e2e/web.test.ts in
       # headless Chrome, which writes text and sends it through the CLI's
       # Iroh relay; then the file is checked where the CLI saved it.
+      # The runner's first build of the page takes about 20 minutes, longer
+      # than the CLIs' invitations last (run 49975952533: both expired), so
+      # it is built here, before the CLIs start: a filter no test matches
+      # builds everything and runs nothing.
+      - name: Build the page for NSH's web runner
+        working-directory: app
+        run: nsh test e2e/web.test.ts --target web --filter build-only
       - name: A browser sends to and receives from a device (nsh test, headless Chrome)
         run: |
           out=dist/web-check
@@ -397,16 +425,14 @@ jobs:
           inv=$(grep -B1 'A browser can use it too.' "$out/receive.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
           browser_inv=$(grep -B1 'A browser can open it too' "$out/send.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
           status=0
-          # NSH 0.8.0's `nsh test --target web` sees nothing on screen in
-          # any app's page (docs/TESTING.md), so e2e/web.test.ts's two
-          # checks run in Playwright against the packaged site, on the
-          # runner's Chrome; e2e/invitations.ts still gets the invitations
-          # for when NSH's runner works again.
+          # NSH's runner (`nsh test --target web`, the runner's Chrome) runs
+          # the page's development build; the test reads the invitations
+          # from e2e/invitations.ts, as the runner does not pass on its
+          # environment. Until NSH 0.10 these two checks ran in Playwright
+          # (its runner saw nothing on 0.8, did not build on 0.9).
           printf 'export const invitation = "%s";\nexport const fromDevice = "%s";\n' \
             "$inv" "$browser_inv" > app/e2e/invitations.ts
-          npm install --prefix "$RUNNER_TEMP/pw" --no-save --silent playwright-core@1.63.0
-          NODE_PATH="$RUNNER_TEMP/pw/node_modules" DEXDROP_CHROME=/usr/bin/google-chrome DEXDROP_SHOTS="$out" \
-            node app/e2e/web-browser.cjs dist/web/DexDrop "$inv" "$browser_inv" \
+          (cd app && nsh test e2e/web.test.ts --target web --junit "../$out/e2e-web.xml") \
             > "$out/e2e-web.log" 2>&1 || status=$?
           cat "$out/e2e-web.log"
           kill "$receiver" 2>/dev/null || true
@@ -921,7 +947,9 @@ jobs:
         with:
           version: ${{ env.NSH_VERSION }}
           cache: false
-      - run: nsh package app --target macos --build ${{ github.run_number }} -o dist/macos
+      # Ad hoc signed (`--sign -`): since NSH 0.10 a macOS package is signed
+      # only with `--sign`, and the app's entitlements apply only when it is.
+      - run: nsh package app --target macos --sign - --build ${{ github.run_number }} -o dist/macos
       - run: nsh package app --target ios-simulator --build ${{ github.run_number }} -o dist/ios-simulator
       - run: cargo build --release -p dexdrop-cli
       # For the release (the release job): the app zipped by the Mac's own

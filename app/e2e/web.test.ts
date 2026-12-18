@@ -1,9 +1,3 @@
-// NSH 0.8.0: its web runner sees nothing on screen in any app's page (0.8.1
-// lists no fix for it; on 0.9.0 crates.io's nsh-testing does not build for
-// wasm32, fixed in the tag's last commit, after it was published), so
-// CI runs these same two checks in Playwright (e2e/web-browser.cjs); this
-// file stays for when `nsh test --target web` works again.
-//
 // DexDrop in a real browser (FR-083, ADR-012): the web build's page sends
 // to a device and receives from one over the internet, through the
 // device's Iroh relay, from headless Chrome with NSH's test runner:
@@ -15,9 +9,9 @@
 // prints its invitation; `dexdrop send browser <file>` prints one for a
 // browser to take the file. CI starts both, writes their invitations into
 // e2e/invitations.ts (the test runner does not pass on its environment),
-// then checks what the first received and that the second sent. A browser's file picker cannot be answered on a real platform,
-// so the first test sends written text, which goes as a text file all the
-// same.
+// then checks what the first received and that the second sent. A
+// browser's file picker cannot be answered on a real platform, so the first
+// test sends written text, which goes as a text file all the same.
 import { expect, open, test } from "nsh/test";
 import { fromDevice, invitation } from "./invitations";
 

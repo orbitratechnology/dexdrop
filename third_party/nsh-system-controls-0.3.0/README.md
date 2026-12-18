@@ -26,7 +26,7 @@ nsh add nsh-system-controls
 
 This installs the newest release from [crates.io](https://crates.io/crates/nsh-system-controls); `nsh add nsh-system-controls@0.2` picks a version, and `nsh add github:native-shell/nsh-system-controls` takes the default branch from GitHub instead.
 
-It needs NSH 0.8. There is nothing to set up in `nsh.json`: the app that `nsh` builds registers the controls, and on Android it packages their Java classes too.
+It needs NSH 0.9 (nsh-system-controls 0.2 works with NSH 0.8). There is nothing to set up in `nsh.json`: the app that `nsh` builds registers the controls, and on Android it packages their Java classes too.
 
 ## Use from TSX
 

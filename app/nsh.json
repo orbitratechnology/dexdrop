@@ -3,7 +3,7 @@
   "id": "app.dexdrop",
   "version": "0.1.0",
   "build": 1,
-  "nsh": ">=0.9.0, <0.10",
+  "nsh": ">=0.10.0, <0.11",
   "icon": {
     "ios": "icon-ios.png",
     "macos": "icon-macos.png",
