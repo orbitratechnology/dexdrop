@@ -147,6 +147,14 @@ pub fn body(content: impl IntoElement) -> impl IntoElement {
         // (docs/scrolling: "handled" for forms).
         .keyboard_taps(KeyboardTaps::Handled)
         .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
+        // Under the app's own header (the desktops' and the web's, with no
+        // line beneath it) the content fades out rather than being cut at
+        // a hard edge as it scrolls up (the Design Guides, "Scroll edges").
+        // iOS and Android keep their system headers' own treatment.
+        .fading_edge_length(move || nsh_core::FadingEdge {
+            start: px(if ui::mobile() { 0.0 } else { ui::SCROLL_FADE }),
+            end: px(0.0),
+        })
         .bg(move || nsh_base::theme().background)
         .child(
             view()

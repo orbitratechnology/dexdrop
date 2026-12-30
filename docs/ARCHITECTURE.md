@@ -442,6 +442,86 @@ Rust. Tests:
 the packaged APK's manifest back (permissions, queries, the share-sheet
 filters, the icon, the bridges' classes).
 
+### 0.10.0
+
+NSH 0.10.0 (https://github.com/longbridge/nsh/releases/tag/v0.10.0): 854
+pull requests since 0.9.0, the first release under the compatibility
+record, with a short list of breaking changes (mostly TSX's and the
+packaging crates'). Its upgrade steps: the CLI (`nsh upgrade`, or the
+install script with `NSH_VERSION=v0.10.0`); the pins (`=0.10.0`),
+`nsh.json`'s range (`>=0.10.0, <0.11`), CI's `NSH_VERSION` and
+`native-sim.yml`'s moved together; the agent skills follow NSH's `main`
+(`skills-lock.json`, `npx skills update`). Rust stays at 1.97+. Every
+workaround DexDrop keeps for NSH was checked against 0.10.0's source
+(the tag, 138a434). What it changed for DexDrop:
+
+- **One compile fix.** `AccessibilityValue` gained two hidden fields for
+  the editors' text boxes; the progress ring and the countdown fill them
+  with `..Default::default()`, as the release notes say for struct
+  literals. Nothing else in DexDrop's Rust broke.
+- **A workaround goes: shared transitions on the web.** 0.10.0's web
+  runtime queues each disappearing view with its own `delete` phase and
+  queues none without one (`detach`, `endLayoutAnimation`), so the
+  crossfade that threw on 0.9.0 ("Cannot read properties of null",
+  then "RefCell already borrowed") cannot. The browser's page keys its
+  picture from step to step again (radar, progress ring, outcome: one
+  shared pair, as before 6ace2bb), with its headless test
+  (`the_radar_gives_way_to_the_progress_ring_in_place`); the draft bug
+  report is gone. CI's browser job, which runs the page in Chrome, is
+  what shows it on the real backend.
+- **A workaround goes: Playwright for the browser check.** NSH's web
+  test runner works for a Rust app again (it saw nothing on 0.8; on 0.9
+  crates.io's `nsh-testing` did not build for wasm32). `e2e/web.test.ts`
+  ran locally against the development page, live network and clipboard
+  included, so CI's browser job runs it with `nsh test --target web`
+  and `e2e/web-browser.cjs` is gone. The offline check (ADR-029) stays
+  in Playwright: its page is served by the CLI from an IP address, which
+  the runner, opening `nsh.json`'s development build, cannot be.
+- **macOS packages are signed only when asked.** `nsh package --target
+  macos` leaves the app unsigned without `--sign`; CI passes `--sign -`,
+  so the release's app stays ad hoc signed, with its entitlements, as it
+  was.
+- **The Design Guides' new rules, applied.** "Transparency and
+  materials": a see-through surface that content lies under is frosted,
+  so the hint files dragged over the window show (`shell::drop_hint`, a
+  92% card) blurs the page behind it (`backdrop_blur`, 20 pt). "Scroll
+  edges": a scroll view's edge with no line beside it fades its content
+  (`fadingEdgeLength`) rather than cutting it; a page's body fades over
+  12 pt (`ui::SCROLL_FADE`) under the app's own header on the desktops
+  and the web, only while there is more above. iOS and Android keep
+  their system headers' own scroll-edge look; no page fades at its foot,
+  where the tab bar or a foot bar floats over it. Both are read from the
+  mounted batches in `tests/design.rs`.
+- **Theme tokens win over Tailwind's steps.** `theme.json` sets
+  `radius-xs` to `radius-2xl`, which now also round `nsh-base`'s own
+  controls (DexDrop's Rust uses `ui::radius`, already the theme's).
+- **The module patch moves up.** `nsh-system-controls` 0.3.0 is the
+  release of the source DexDrop patched for 0.9 (the same files) and
+  requires NSH 0.9; with 0.10 that would bring a second `nsh-core`.
+  `third_party/nsh-system-controls-0.3.0` raises it to 0.10 (it compiles
+  unchanged), patched in `.cargo/config.toml`; it goes once a release
+  requires 0.10.
+- **Unchanged, so these stay.** The GTK backend's
+  `core_laid_out_at_content_size` is the same function as 0.9.0's, so
+  Linux keeps its main window 1040.25 pt wide (`MAIN_WIDTH`). NSH still
+  defines getrandom's custom backend only in its JavaScript engine
+  (`nsh-js`; `app/src/entropy.rs`). `pick_save_path` is new for the
+  desktops, but the web still has no save dialog (`web::download`).
+  `nsh-extra`'s camera still has no live preview (ADR-016).
+  `Permissions.front()` is still package-private (NFC's reflection,
+  ADR-015). An asset's source is still known only where it was built
+  (`dev_assets`).
+- **Not taken up yet.** Android's shared text (`next_open_text`,
+  `Application.on("openText")`) reaches NSH's own activity only for the
+  MIME types `nsh.json` lists, while DexDrop's share-sheet entry is its
+  own `ShareActivity` (files read in place, ADR-009): taking text would
+  mean forwarding `EXTRA_TEXT` from it and declaring `text/plain`, which
+  also adds NSH's copying entry, a Java change worth a device to check.
+  Also `linkedSignal`, async `computed` and `<Loading>`, right-to-left
+  layout, `accentColor()`, `headerBackgroundOnScroll`, the tab bar's
+  `labelVisibility`: nothing in DexDrop asks for them now. Predictive
+  back for modal sheets is NSH's own and needs nothing of the app.
+
 ### 0.9.0 (the API freeze)
 
 NSH 0.9.0 (https://github.com/longbridge/nsh/releases/tag/v0.9.0): the
@@ -860,17 +940,15 @@ DexDrop was audited against them; the decisions:
 - **Shared transitions** (2026-12-12, NSH 0.9's `sharedBounds`,
   docs/animation "Shared elements"): where a page gives way to its next
   state in place, the two are one shared pair (`ui::shared_bounds`, on
-  `motion::shared`): the transfer page's percentage and its result. Not
-  between pages: views a stack pushes never pair with the page below,
-  and every route of the app is a push (iOS's zoom transition aside,
-  with iOS builds off). Not on Home's actions: Send and Receive and the
-  choice's actions are drawn in the same frame, and NSH moves a pair only
-  when its frames differ; a morph of the Send button into the round one
-  would need both restyled around a clipping view, not tried without a
-  device to see it. Not on the web: NSH 0.9.0's web backend throws on the
-  crossfade and the page stops, so the browser's page, which keyed its
-  picture from step to step, went back to its steps rising in
-  (docs/upstream/nsh-web-shared-bounds.md; docs/TESTING.md, "Shared
+  `motion::shared`): the transfer page's percentage and its result, and
+  the browser page's picture from step to step (radar, progress ring,
+  outcome). Not between pages: views a stack pushes never pair with the
+  page below, and every route of the app is a push (iOS's zoom
+  transition aside, with iOS builds off). Not on Home's actions either:
+  Send and Receive and the choice's actions are drawn in the same frame,
+  and NSH moves a pair only when its frames differ; a morph of the Send
+  button into the round one would need both restyled around a clipping
+  view, not tried without a device to see it (docs/TESTING.md, "Shared
   transitions").
 
 ## ADR-011: The direct link — the receiver hosts, the invitation carries it
@@ -2449,8 +2527,7 @@ is no network in common.
 - **The page** (`app/src/web_local.rs`) is local when its own address is an
   IP, it carries no invitation, and `/dexdrop/hello` there answers as a
   device (`web_local::device_at`); otherwise it is the internet page (a
-  copy of it served from an address, as CI's Playwright check does, stays
-  the internet page). It waits to be let in, lists the
+  copy of it served from an address stays the internet page). It waits to be let in, lists the
   device's files with Download (an `<a download>` to the file: the browser's
   own download) and Download all, and sends files chosen in the browser's
   file input with `XMLHttpRequest` (the `File` read from disk as it goes,

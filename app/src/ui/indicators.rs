@@ -42,6 +42,7 @@ pub fn countdown_bar(
                     }
                     .into(),
                 ),
+                ..Default::default()
             })
         })
         .h(px(4.0))

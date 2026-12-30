@@ -647,3 +647,131 @@ fn lists_run_edge_to_edge_on_phones() {
         "a Mac keeps the card inside the page: {list:?}"
     );
 }
+
+/// Starts the app as `env` sets it up, `observer` seeing every batch from
+/// the first one on (attached before the app's first page is applied).
+fn start_observed(
+    env: impl FnOnce(&mut EngineConfig),
+    observer: impl FnMut(&str, &nsh_core::MountBatch) + Send + 'static,
+) -> (Headless, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    for state in [dir.path().to_path_buf(), dir.path().join("state")] {
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("settings.json"),
+            r#"{"local_network_explained":true,"device_name":"Test"}"#,
+        )
+        .unwrap();
+    }
+    // SAFETY: every test sets the same values before starting the app.
+    unsafe {
+        std::env::set_var("DEXDROP_NO_DISCOVERY", "1");
+        std::env::set_var("DEXDROP_KEY_STORE", "file");
+    }
+    let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
+    config.data_dir = Some(dir.path().to_path_buf());
+    env(&mut config);
+    let mut app = Headless::start(config).unwrap();
+    app.observe(observer);
+    app.wait_for("Nearby").unwrap();
+    app.settle();
+    (app, dir)
+}
+
+/// The Design Guides' "Scroll edges" (NSH 0.10): under the app's own
+/// header, which no line parts from the page, a page's content fades out
+/// over 12 pt (`ui::SCROLL_FADE`) as it scrolls up instead of being cut at
+/// a hard edge; never at its foot, where the tab bar or a foot bar floats.
+/// iOS and Android keep their system headers' own treatment: no fade.
+/// Read from what the app mounts: each scroll view's `fadingEdgeLength`.
+#[test]
+fn pages_fade_out_under_the_apps_own_header() {
+    use nsh_core::MountItem;
+    use std::sync::{Arc, Mutex};
+    for (env, fades) in [(as_mac as fn(&mut EngineConfig), true), (as_android, false)] {
+        let edges: Arc<Mutex<Vec<(f32, f32)>>> = Arc::default();
+        let seen = edges.clone();
+        let (_app, _dir) = start_observed(env, move |_, batch| {
+            for item in &batch.items {
+                if let MountItem::ScrollBehavior { behavior, .. } = item {
+                    let f = behavior.fading_edge;
+                    seen.lock().unwrap().push((f.start.0, f.end.0));
+                }
+            }
+        });
+        let edges = edges.lock().unwrap().clone();
+        assert!(
+            edges.iter().all(|&(_, end)| end == 0.0),
+            "a page's foot fades: {edges:?}"
+        );
+        if fades {
+            assert!(
+                edges.contains(&(12.0, 0.0)),
+                "no page fades under the header: {edges:?}"
+            );
+        } else {
+            assert!(
+                edges.iter().all(|&(start, _)| start == 0.0),
+                "a page fades under the system's header: {edges:?}"
+            );
+        }
+    }
+}
+
+/// The Design Guides' "Transparency and materials" (NSH 0.10): the hint
+/// files dragged over the window show is a see-through card over the page,
+/// so it blurs what is behind it (a backdrop blur, 20 pt) rather than
+/// letting the page show through sharp. Read from the hint's mounted style.
+#[test]
+fn the_drop_hint_is_frosted() {
+    use nsh_core::{EventKind, EventPayload, Filter, MountItem, NodeId};
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex},
+    };
+    #[derive(Default)]
+    struct Seen {
+        hint: Option<NodeId>,
+        /// Each view's backdrop filters, as last mounted.
+        backdrops: HashMap<NodeId, Vec<Filter>>,
+    }
+    let seen: Arc<Mutex<Seen>> = Arc::default();
+    let into = seen.clone();
+    let (mut app, _dir) = start_observed(as_mac, move |_, batch| {
+        let mut seen = into.lock().unwrap();
+        for item in &batch.items {
+            match item {
+                MountItem::ViewProps { id, props }
+                    if props.test_id.as_deref() == Some("drop-hint") =>
+                {
+                    seen.hint = Some(*id);
+                }
+                MountItem::ViewStyle { id, style } => {
+                    let filters = style
+                        .effects
+                        .as_ref()
+                        .map(|e| e.backdrop_filters.clone())
+                        .unwrap_or_default();
+                    seen.backdrops.insert(*id, filters);
+                }
+                _ => {}
+            }
+        }
+    });
+    let target = app.screen().id("id:drop-target").unwrap();
+    app.engine().control().dispatch_event(
+        target,
+        EventKind::FileDragEnter,
+        EventPayload::FileDrop(vec!["file:///tmp/photo.jpg".into()]),
+    );
+    app.wait_for_within("Drop to send", Duration::from_secs(5))
+        .unwrap();
+    app.settle();
+    let seen = seen.lock().unwrap();
+    let hint = seen.hint.expect("no hint mounted");
+    let filters = seen.backdrops.get(&hint).cloned().unwrap_or_default();
+    assert!(
+        filters.contains(&Filter::Blur(px(20.0))),
+        "the hint does not blur the page behind it: {filters:?}"
+    );
+}

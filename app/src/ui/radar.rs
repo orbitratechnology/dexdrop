@@ -220,6 +220,7 @@ pub fn edge_progress(
                 max: Some(100.0),
                 now: Some((value().clamp(0.0, 1.0) * 100.0).round() as f32),
                 text: None,
+                ..Default::default()
             })
         })
         .pointer_events(PointerEvents::None)

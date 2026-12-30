@@ -65,9 +65,9 @@ pub fn dev_assets() -> Option<std::path::PathBuf> {
 }
 
 /// The main window's width at first launch. On Linux a quarter point more:
-/// NSH 0.9.0's GTK backend skips laying the root out at a window's size when
-/// it believes the core already did (`core_laid_out_at_content_size`, a
-/// whole-point default size); when the window's first allocation is
+/// NSH's GTK backend (0.9.0, the same in 0.10.0) skips laying the root out
+/// at a window's size when it believes the core already did
+/// (`core_laid_out_at_content_size`, a whole-point default size); when the window's first allocation is
 /// exactly that size (Wayland with DexDrop's hidden title bar; X11 with the
 /// system's), nothing corrects it and the root stays at the runner's
 /// phone-sized viewport (390 x 844: Send and Receive below the window's

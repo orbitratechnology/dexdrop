@@ -62,6 +62,7 @@ avatar code. Every stop keeps its white initial above 3:1.
 | Type (`ui::size`) | caption 12, small 14, body 16, heading 17, section 18, title 22, headline 28, display 34, figure 44. Nothing reads below 12. |
 | Radius (`ui::radius`, `theme.json` `radius-*`) | xs 4 (marks), sm 8, md 12 (controls, thumbnails), lg 16 (groups, cards), xl 20 (tiles, fields), 2xl 24 (dialogs, sheets, the QR code), full (capsules, circles). Shapes drawn in proportion (an app icon's squircle, a circle `side / 2`) keep their geometry. |
 | Motion (`ui::motion`) | instant 120 ms (hover, color), fast 180 ms (press, a control's state), base 240 ms (sliding, swapping, a progress fill), slow 360 ms (a dialog or sheet opening), slower 500 ms. Soft settle `cubic-bezier(0.22, 1, 0.36, 1)` for presses. Distances 4 / 8 / 16 pt. Press scales 0.97 (buttons, rows, tiles) and 0.95 (icon buttons, tabs). Loops: spin 800, pulse 1400, ping 2400, the radar's sweep 4000. Shared transitions (`motion::shared`): a spring of slow's response, damping 0.9 (the radar's glide without its overshoot, as the two ends differ). |
+| Surfaces (the Design Guides, NSH 0.10) | A see-through surface that content lies under is frosted: its translucent fill blurs what is behind it (`backdrop_blur`, 20 pt; the drop hint, a 92% card). Washes inside a surface (hover, selection, tints) stay plain alpha. A scroll view's edge with no line beside it fades its content over `ui::SCROLL_FADE` (12 pt, `fadingEdgeLength`) rather than cutting it: a page's body under the app's own header on the desktops and the web; iOS's and Android's system headers keep their own. |
 
 Reduced motion: NSH makes transitions instant and skips motions. The app
 also drops press scales (`ui::controls::pressed`), jumps the segmented
@@ -173,10 +174,10 @@ remaining check.
 | Unusable text | The reason shows under the field, with the alert mark | Instant |
 | Field focus | Border becomes `ring` in `instant` | Instant |
 | A file chosen or removed | Its row appears or leaves with the group; the count beside Files changes | Instant |
-| Send or Receive starts | The heading and files give way to the step, rising in (FadeInUp): reaching (the radar sweeping round the device), the number to compare, the progress ring, the outcome; the bottom button becomes Cancel | Appears at once |
+| Send or Receive starts | The heading and files give way to the step: its words rise in (FadeInUp), its picture does not. The picture (reaching: the radar sweeping round the device; the number to compare under the radar; the progress ring; the outcome) is one shared pair from step to step (`ui::shared_bounds`, `motion::shared`), across the column: the radar stays where it is from Home to reaching and waiting; the progress ring takes its place, the radar fading out and the ring in where each is drawn while the space shrinks to the ring's. The bottom button becomes Cancel | Appears at once |
 | Progress | `ui::progress_ring` draws round to the percentage in its middle, each update | Same (a value) |
 | Waiting for the other side | A small spinner beside the words | Pulses |
-| Done, failed or received | The apps' illustration pops in (ZoomIn); the bottom button becomes Done, Try again, or Done and Save all | Appears at once |
+| Done, failed or received | The apps' illustration pops in (ZoomIn): as tall as the ring before it, so their shared pair does not move (NSH moves a pair only when its frames differ); the bottom button becomes Done, Try again, or Done and Save all | Appears at once |
 | Page loading (before the app runs) | NSH's spinner in the primary color under the icon | Still |
 
 ### Sending to a browser (the apps)

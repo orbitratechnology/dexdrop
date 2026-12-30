@@ -4,10 +4,10 @@
 # workspace it generates under app/.nsh/, which reads this file (Cargo looks
 # for .cargo/config.toml from where it runs upward) but not our manifest.
 [patch.crates-io]
-# nsh-system-controls 0.2.0 requires NSH 0.8; no release targets NSH 0.9 yet.
-# The same source with its NSH requirement raised to 0.9 (third_party/README.md).
-# Drop this once a release requires NSH 0.9.
-nsh-system-controls = { path = "third_party/nsh-system-controls-0.2.0" }
+# nsh-system-controls 0.3.0 requires NSH 0.9; no release targets NSH 0.10 yet.
+# The same source with its NSH requirement raised to 0.10 (third_party/README.md).
+# Drop this once a release requires NSH 0.10.
+nsh-system-controls = { path = "third_party/nsh-system-controls-0.3.0" }
 
 # One debug-info setting for every dev build, ours and the ones `nsh` makes
 # in its generated workspace (which reads this file, not Cargo.toml): line
