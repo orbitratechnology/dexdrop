@@ -569,9 +569,7 @@ fn centered_title(title: pages::Title, home: bool) -> impl IntoElement {
                 .test_id(if home { "brand" } else { "header-title" })
                 .children(home.then(|| image(asset!("brand/icon.png")).size(px(28.0))))
                 .child(
-                    // A thin space at the end: Android cut "DexDrop" to
-                    // "DexDro" (`ui::fit`).
-                    text(move || ui::fit(&words()))
+                    text(move || words())
                         .text_size(px(ui::size::SECTION))
                         .font_weight(FontWeight::BOLD)
                         .text_color(move || theme().foreground),

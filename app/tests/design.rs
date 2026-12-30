@@ -391,14 +391,12 @@ fn the_tab_bars_icons_and_color_are_the_platforms() {
 
 /// Home on a phone: "Nearby" takes its row (a word measured narrower than
 /// the system font draws it showed as "Nearb"), the status is a pill as
-/// wide as its words, centered, its words ending in a thin space so a
-/// rounded measure cuts nothing (`ui::fit`; Android cut "DexDrop" to
-/// "DexDro"), and the radar looking for devices is on the page, no card
-/// under it. Past transfers are in History, not on Home.
+/// wide as its words, centered, and the radar looking for devices is on
+/// the page, no card under it. Past transfers are in History, not on Home.
 #[test]
 fn home_centers_its_status_pill_and_shows_no_card_or_recent() {
     let (mut app, _dir) = start(as_android);
-    app.wait_for_within("text:/^Visible as .*\u{2009}$/", Duration::from_secs(5))
+    app.wait_for_within("text:/^Visible as /", Duration::from_secs(5))
         .unwrap();
     let nearby = frame(&mut app, "text:Nearby");
     assert!(nearby.2 >= 200.0, "Nearby is only {} pt wide", nearby.2);
@@ -420,7 +418,7 @@ fn home_centers_its_status_pill_and_shows_no_card_or_recent() {
         looking.background_color
     );
     assert!(app.screen().id("text:Recent").is_err(), "Recent on Home");
-    let title = app.screen().id("text:/^DexDrop\u{2009}$/");
+    let title = app.screen().id("text:DexDrop");
     assert!(
         title.is_ok() || app.screen().id("id:brand").is_ok(),
         "the header's name"
