@@ -86,7 +86,7 @@ fn pushed_pages_have_the_whole_height_on_phones() {
             .unwrap();
         let file = dir.path().join("notes.txt");
         std::fs::write(&file, b"hello").unwrap();
-        app.on_pick_paths(vec![file]).unwrap();
+        app.on_open_dialog(vec![file]).unwrap();
         app.press("id:pick-files").unwrap();
         app.wait_for_within("id:next", Duration::from_secs(5))
             .unwrap();

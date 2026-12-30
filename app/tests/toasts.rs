@@ -3,6 +3,9 @@
 //! clock, and the first Escape dismisses the newest before Escape goes
 //! back.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::time::{Duration, SystemTime};
 
 use nsh_core::{element::Os, geometry::size, prelude::px, time::Clock};
@@ -27,7 +30,7 @@ fn start(env: impl FnOnce(&mut EngineConfig)) -> (Headless, tempfile::TempDir) {
     let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
     config.data_dir = Some(dir.path().to_path_buf());
     env(&mut config);
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     (app, dir)
 }

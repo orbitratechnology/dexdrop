@@ -98,7 +98,7 @@ fn chosen_devices_all_get_the_files() {
     let file = dir.path().join("plan.pdf");
     std::fs::write(&file, vec![9u8; 4096]).unwrap();
     app.wait_for_within("id:pick-files", WAIT).unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:pick-files").unwrap();
     app.wait_for_within("label:Send to 2 devices", WAIT)
         .unwrap();

@@ -66,12 +66,12 @@ fn shortcuts() {
 /// Opens Send and the system's file dialog (PRD 7.3: Cmd/Ctrl+O).
 fn send_files() {
     crate::state::open(Tab::Share, Route::Send);
-    pages::send::choose(nsh_core::file_dialog::OpenDialog::files());
+    pages::send::choose_files();
 }
 
 fn send_folder() {
     crate::state::open(Tab::Share, Route::Send);
-    pages::send::choose(nsh_core::file_dialog::OpenDialog::folders());
+    pages::send::choose_folders();
 }
 
 /// The application menu on macOS, Windows and Linux (PRD 7.3, 10.3), with
@@ -740,7 +740,7 @@ fn drawn_tab_bar() -> impl IntoElement {
 
 /// The system's tab bar on phones: `UITabBar` on iOS (Liquid Glass on iOS
 /// 26), Material 3 Expressive's navigation bar on Android. On Android NSH
-/// 0.9 paints it in the theme's `background`, the pages' own, changing with
+/// paints it in the theme's `background`, the pages' own, changing with
 /// light and dark (DexDrop painted it itself before); iOS keeps the
 /// system's material. A touch on its items is the bar's (NSH 0.8.1, #4056).
 fn native_tab_bar() -> impl IntoElement {

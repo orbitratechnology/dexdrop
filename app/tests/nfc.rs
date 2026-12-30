@@ -259,7 +259,7 @@ async fn other_phone(
 fn choose_a_file(app: &mut Headless, dir: &tempfile::TempDir) {
     let file = dir.path().join("talk.pdf");
     std::fs::write(&file, vec![7u8; 4096]).unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:send").unwrap();
     app.wait_for("id:pick-files").unwrap();
     app.press("id:pick-files").unwrap();

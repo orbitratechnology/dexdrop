@@ -36,7 +36,12 @@ rest is NSH work. iOS is where the platform itself is in the way.
     Full-screen intents are limited to calls and alarms from Android 14.
     The notification is the only allowed way, and DexDrop uses it.
   - iOS has no way to bring an app forward.
-- **Buttons on a notification.** NSH's `Notification` has a title, a body,
+- **Buttons on a notification.** NSH has them since 0.12.0
+  (`Notification::action`; a press reports the button's id in
+  `NotificationPress::action`), on every system whose notifications take
+  them, macOS and iOS included; pressing one also brings the app to the
+  front. DexDrop does not use them yet. As this was written (0.8), NSH's
+  `Notification` had a title, a body,
   a sound and a press, but no action buttons. On Apple platforms NSH is the
   notification center's delegate, and its foreign handler reports "only a
   press of the notification itself, not the actions of its category". So:
@@ -88,6 +93,9 @@ rest is NSH work. iOS is where the platform itself is in the way.
 
 ### 2. Accept and Decline on computers' notifications
 
+- **Now NSH's own (0.12.0): `Notification::action`**, Accept and Decline
+  answered by `NotificationPress::action`. The rest of this section is from
+  before it.
 - **Preferred: ask NSH** for action buttons on `Notification` (labels, and
   whether a button opens the app), reported like presses
   (`next_notification_action`), on every platform. That is the only route

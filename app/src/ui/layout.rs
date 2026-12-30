@@ -40,7 +40,7 @@ pub const ANDROID_TAB_BAR: f32 = 64.0;
 /// Whether the app draws its own tab bar: in a narrow window on a desktop
 /// or the web, which have no system tab bar. Phones show the system's
 /// (iOS's in the app's colors; Android's Material bar in the theme's
-/// background, which NSH 0.9 gives it).
+/// background, which NSH gives it).
 pub fn drawn_tabs() -> bool {
     !mobile()
 }

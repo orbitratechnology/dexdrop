@@ -15,6 +15,9 @@
 #[path = "common/shot.rs"]
 mod shot;
 
+#[path = "common/shown.rs"]
+mod shown;
+
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
@@ -163,7 +166,7 @@ fn a_request_shows_what_comes() {
 
         // One photo: its picture and its name, highlighted.
         send(&["Sunset over the harbour, July.png"]);
-        app.wait_for_within("id:request-item", WAIT).unwrap();
+        shown::appears(&mut app, "id:request-item", WAIT);
         assert!(app.shows("Sunset over the harbour, July.png"));
         assert!(
             app.screen()
@@ -180,7 +183,7 @@ fn a_request_shows_what_comes() {
 
         // Several: a list, each with its picture or kind.
         send(&["Sunset over the harbour, July.png", "notes.txt", "Trip"]);
-        app.wait_for_within("id:request-items", WAIT).unwrap();
+        shown::appears(&mut app, "id:request-items", WAIT);
         assert!(
             app.screen()
                 .matches("text:/^wants to send 2 files and a folder · /")
@@ -197,6 +200,7 @@ fn a_request_shows_what_comes() {
             "only the photo"
         );
         // Accept on screen, without scrolling.
+        shown::appears(&mut app, "id:accept", WAIT);
         let (_, y, _, h) = frame(&mut app, "id:accept");
         assert!(y + h <= 760.0, "Accept at {y} + {h} is off a 760 pt screen");
         {

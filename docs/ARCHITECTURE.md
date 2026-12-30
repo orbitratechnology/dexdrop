@@ -442,6 +442,63 @@ Rust. Tests:
 the packaged APK's manifest back (permissions, queries, the share-sheet
 filters, the icon, the bridges' classes).
 
+### 0.12.0 (from 0.9.0, over 0.10 and 0.11)
+
+NSH 0.12.0 (https://github.com/longbridge/nsh/releases/tag/v0.12.0), by its
+upgrade page's Breaking Changes of 0.10, 0.11 and 0.12
+(https://nsh.dev/releases/upgrade). The pins (`=0.12.0`), `nsh.json`'s range
+(`>=0.12.0, <0.13`), CI's and `native-sim.yml`'s `NSH_VERSION` and the agent
+skills moved together. Rust stays at 1.97+.
+
+- **Replaced: the file dialogs.** `pick_paths(OpenDialog)` is gone:
+  `file_dialog()` opens with `.open_file()`, `.open_files()`,
+  `.open_folder()` or `.open_folders()`. Several answer an empty list when
+  the user cancels, where `pick_paths` answered nothing, so an empty list
+  chooses nothing and takes the "Getting your files…" card away
+  (`a_cancelled_open_dialog_chooses_nothing` in `tests/design.rs`,
+  `a_cancelled_pick_leaves_nothing_behind` in `tests/android.rs`).
+- **Workarounds that go.**
+  - `app/src/entropy.rs`: NSH's web backend now defines getrandom's custom
+    backend for a Rust app too (ADR-012).
+  - `MAIN_WIDTH`: GTK lays a new window's root out at the size it opens
+    with, so the main window is a plain 1040 pt wide on Linux.
+  - The browser page's missing shared transition: NSH's web backend keeps
+    each leaving view's own transition, so the page's picture is one shared
+    pair again from step to step (ADR-010).
+  - CI's `CARGO_PROFILE_RELEASE_*` for Android: `nsh package` builds
+    Android's library in the `runner` profile like the others
+    (docs/PACKAGING.md, "Size").
+  - NFC's reflection into `Permissions.front()`: the app hands the bridge
+    NSH's own `presenting_activity` (ADR-015).
+  - `ui::fit`, the thin space after words in a box as wide as they
+    measure: NSH's Android text layout now takes a width that comes back a
+    rounding short as the whole pixel it was (`TextLayouts.toPixels`), so
+    the line fits; and one-line text that ends in a space misses 0.12's
+    faster plain lines.
+  - `ui::window_bar`'s view for its padding: a title bar adds the app's
+    padding to the room it keeps for the window controls.
+- **A patch stays, moved on.** `nsh-system-controls` 0.3.0, its newest
+  release, requires NSH 0.9, so `third_party/` holds 0.3.0 with that
+  requirement raised to 0.12 (third_party/README.md). `nsh package` still
+  reads patches from the app's `Cargo.toml` and `.cargo/config.toml`, not
+  from the workspace's root, so the patch stays in the latter.
+- **Taken as NSH now has it.** Desktop pages change at once, without a
+  slide, as the Design Guides have desktop pages (`app/DESIGN.md`, "Motion
+  inventory"); the phones' stacks keep the system's transitions.
+- **Set, because a default changed.** CI signs the macOS app ad hoc
+  (`--sign -`): since 0.10 a package is signed only when asked, and macOS
+  posts notifications only from a signed app. The device name's field turns
+  corrections off, which Windows now makes by default.
+- **Unchanged, so these stay.** Phones' document pickers copy what they
+  pick (`ShareActivity`, `PickerActivity`, ADR-009); no live QR scanner
+  (ADR-016); the clipboard is not watched; the web has no save dialog
+  (`web::download`); an asset's source is known only where the app was
+  built (`dev_assets`).
+- **Now possible, not taken up.** Buttons on notifications
+  (`Notification::action`; docs/BACKGROUND_REQUESTS.md), "now playing" and
+  media keys (`MediaSession`; docs/REMOTE_CONTROL.md) and a recorder for the
+  global shortcut (`ShortcutInput`).
+
 ### 0.9.0 (the API freeze)
 
 NSH 0.9.0 (https://github.com/longbridge/nsh/releases/tag/v0.9.0): the
@@ -860,18 +917,16 @@ DexDrop was audited against them; the decisions:
 - **Shared transitions** (2026-12-12, NSH 0.9's `sharedBounds`,
   docs/animation "Shared elements"): where a page gives way to its next
   state in place, the two are one shared pair (`ui::shared_bounds`, on
-  `motion::shared`): the transfer page's percentage and its result. Not
+  `motion::shared`): the transfer page's percentage and its result, and
+  the browser page's picture from step to step (radar, progress ring,
+  outcome; NSH 0.9.0's web backend threw on it, fixed since). Not
   between pages: views a stack pushes never pair with the page below,
   and every route of the app is a push (iOS's zoom transition aside,
   with iOS builds off). Not on Home's actions: Send and Receive and the
   choice's actions are drawn in the same frame, and NSH moves a pair only
   when its frames differ; a morph of the Send button into the round one
   would need both restyled around a clipping view, not tried without a
-  device to see it. Not on the web: NSH 0.9.0's web backend throws on the
-  crossfade and the page stops, so the browser's page, which keyed its
-  picture from step to step, went back to its steps rising in
-  (docs/upstream/nsh-web-shared-bounds.md; docs/TESTING.md, "Shared
-  transitions").
+  device to see it (docs/TESTING.md, "Shared transitions").
 
 ## ADR-011: The direct link — the receiver hosts, the invitation carries it
 
@@ -999,10 +1054,9 @@ build's page sends to them, and they send to it).
   `wasm_js` feature, and 0.4.3 then failed to compile; DexDrop patched
   one `cfg` guard (`third_party/`) until 0.4.4 fixed it the same way
   (third_party/README.md, ADR-006's 0.9.0).
-  That backend's function (`__getrandom_v03_custom`) NSH defines only
-  where its JavaScript engine is linked, which a Rust app's web runtime is
-  not: the app defines it with `crypto.getRandomValues`
-  (`app/src/entropy.rs`).
+  That backend's function (`__getrandom_v03_custom`) is NSH's
+  (`nsh-platform-web`), also in a Rust app since 0.12.0; before, the app
+  defined it itself.
 - **wasm-bindgen is pinned** to the version NSH links (0.2.129), whose CLI
   `nsh` runs on the page's Rust (Iroh's WebSocket, the user agent).
 - **Last words.** Dropping an Iroh connection's last handle closes it at
@@ -1261,9 +1315,9 @@ Status: accepted. Built and tested headless; not yet tried on phones
   start cannot leave reader mode on, which would also keep the phone from
   being read.
 - **Reader mode needs the activity in front.** The bridge follows
-  activities from the app's start. It seeds the first one from NSH
-  0.7.2's internal `Permissions.front()` by reflection, until NSH offers
-  `presenting_activity` to Rust.
+  activities from the app's start. The app tells it which one shows it
+  then, on the UI thread, with NSH's `presenting_activity`
+  (`dexdrop_nfc::use_presented_activity`).
 - **Android's lifecycle as its guides have it.** DexDrop's card is the
   preferred service while an activity of DexDrop's is resumed
   (`setPreferredService`, unset in `onPause`), so another app's card in

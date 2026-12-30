@@ -204,7 +204,7 @@ pub fn watch() {
                     MenuItem::new("Send Files…").on_select(|| {
                         show();
                         crate::state::open(Tab::Share, Route::Send);
-                        crate::pages::send::choose(nsh_core::file_dialog::OpenDialog::files());
+                        crate::pages::send::choose_files();
                     }),
                     MenuItem::new("Receive").on_select(|| {
                         show();

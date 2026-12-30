@@ -5,6 +5,9 @@
 //! would get), and quitting while a transfer runs, the system's logout or
 //! shutdown included (`QuitRequestOptions::system`).
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::{
     io,
     sync::{Arc, Mutex},
@@ -81,7 +84,7 @@ fn start_with(login: Option<Arc<LoginItem>>, settings: &str) -> (Headless, tempf
     if let Some(login) = login {
         config.login_item = Some(login);
     }
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for_within("Nearby", Duration::from_secs(10))
         .unwrap();
     (app, dir)

@@ -16,7 +16,9 @@ Checked against nsh.dev's docs for 0.8 (the MCP server's `docs` tool: `nsh`,
 `nsh-video`, `nshm`, `native-components`, `packaging`, `ios`) and the
 `nsh-extra` features:
 
-- **NSH has none of these features.** It has no media-session or
+- **NSH has none of these features.** (Since 0.12.0 it has `MediaSession`,
+  which publishes the app's *own* playback as "now playing" and takes its
+  media keys; controlling other apps' players still needs what follows.) It has no media-session or
   now-playing API, no volume API, no input injection and no screen capture.
   `nsh-extra` offers camera, location, photos, push, share and speech.
   `<Video>` plays a URL with the system's player and has no way to push

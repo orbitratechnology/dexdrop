@@ -19,7 +19,7 @@ Play Console declaration being accepted (a file-transfer app's core use).
 
 | API | Returns | Copies? | Memory | Streams? | Cancel | Notes |
 |---|---|---|---|---|---|---|
-| `pick_paths` (Rust, NSH #2138) | paths | **iOS/Android: yes**, app-owned copies (Android: app cache; iOS: `UIDocumentPicker` `asCopy: true`); desktops: no | constant | the copy is a file | the system picker's Cancel only | the only large-file path NSH has; `nsh-core` docs: "returns app-owned copies without loading the files into memory" |
+| `file_dialog` (Rust; `pick_paths` before NSH 0.12, #2138) | paths | **iOS/Android: yes**, app-owned copies (Android: app cache; iOS: `UIDocumentPicker` `asCopy: true`); desktops: no | constant | the copy is a file | the system picker's Cancel only | the only large-file path NSH has; `nsh-core` docs: "returns app-owned copies without loading the files into memory" |
 | `pick_files` (Rust) / `Picker.pickFiles` (JS) | bytes | read into memory | **whole file**, ≤ 512 MiB (`MAX_PICKED_FILE_BYTES`) | no | system Cancel | larger files come back `TooLarge` with name and size only |
 | `pick_images` / `Picker.pickImages` | bytes (re-encoded unless `PickFormat::Current`) | in memory | whole image | no | system Cancel | photo picker; no videos with paths |
 | `next_open_files` (share sheet, Open With) | paths | **Android: copies** into `nsh-shared-files` (16 files, 256 MiB each) | constant | — | — | `ShareReceiver.java` |
@@ -43,7 +43,7 @@ objc2 for Apple frameworks from Rust (no Swift needed).
   on a blocking thread into a bounded channel (`READ_AHEAD`), hashes
   (BLAKE3) and resumes from verified offsets by seeking. Memory is bounded;
   nothing is read whole except files under the small-file threshold.
-- Phones pick through `pick_paths` (a copy, moved into `staging`) or
+- Phones pick through `pick_paths` (`file_dialog` since NSH 0.12; a copy, moved into `staging`) or
   `pick_images`/`pick_files` (bytes, written to `staging`). `staging` is
   cleaned when nothing selects or sends a copy (ADR-004), but a 3 GB video
   costs 3 GB of extra storage while selected, and the copy takes time
@@ -56,10 +56,10 @@ objc2 for Apple frameworks from Rust (no Swift needed).
 
 | | What |
 |---|---|
-| Reuse | the engine's chunked, hashed, resumable sender; `ndk-context` + dex bridges; objc2; `nsh::permissions`; NSH lists (`virtual_list`) and images; `pick_paths` on the desktops |
+| Reuse | the engine's chunked, hashed, resumable sender; `ndk-context` + dex bridges; objc2; `nsh::permissions`; NSH lists (`virtual_list`) and images; `file_dialog` on the desktops |
 | Extend | the engine's source access: a reference path resolves through a provider (`dexdrop_core::asset`) instead of `std::fs`; `Manifest::build` and the sender's open/check/read accept any `Read + Seek` source with a size and mtime |
 | Implement in the app | Android: MediaStore browsing (paged), thumbnails (`loadThumbnail`), originals by file descriptor, a Storage Access Framework picker returning content URIs with persistable grants; iOS: PhotoKit browsing, `PHCachingImageManager` thumbnails, a streaming `PHAssetResourceManager` reader, a `UIDocumentPicker` opening in place with security scope; the browser UI |
-| Upstream | a path-based picker in JS; an option for `pick_paths` and share-in to return references (no copy) on mobile |
+| Upstream | a path-based picker in JS; an option for `file_dialog` and share-in to return references (no copy) on mobile |
 
 ## 2. Design
 

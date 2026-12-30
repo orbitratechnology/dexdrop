@@ -114,11 +114,9 @@ fn start(os: Os, fake: &Arc<Fake>) -> (Headless, tempfile::TempDir, MutexGuard<'
     let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
     config.data_dir = Some(dir.path().to_path_buf());
     let phone = matches!(os, Os::Android | Os::Ios);
-    config.viewport = if phone {
-        size(px(390.0), px(844.0))
-    } else {
-        size(px(1000.0), px(700.0))
-    };
+    if phone {
+        config.viewport = size(px(390.0), px(844.0));
+    }
     config.environment.window = config.viewport;
     config.environment.os = os;
     config.environment.platform = Some(match os {
@@ -127,6 +125,8 @@ fn start(os: Os, fake: &Arc<Fake>) -> (Headless, tempfile::TempDir, MutexGuard<'
         _ => "linux",
     });
     let mut app = Headless::start(config).unwrap();
+    // The alert may come with the first screen: it is the test's to answer.
+    app.answer_dialogs_myself();
     app.wait_for_within("Nearby", Duration::from_secs(10))
         .unwrap();
     (app, dir, one)
@@ -240,7 +240,6 @@ fn a_computer_asks_once_with_an_alert_then_turns_them_on() {
         &[(Radio::Bluetooth, Power::Off), (Radio::Wifi, Power::Off)],
     );
     let (mut app, _dir, _one) = start(Os::Linux, &fake);
-    app.answer_dialogs_myself();
     let launch = alert(&mut app);
     assert_eq!(launch.as_deref(), Some("Turn On Bluetooth and Wi-Fi?"));
     app.answer_dialog(DialogAnswer::Press("Not Now".into()))

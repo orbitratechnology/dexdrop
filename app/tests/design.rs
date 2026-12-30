@@ -1,6 +1,9 @@
 //! The layout the app promises, headless: Send and Receive within a
 //! thumb's reach, where received files go, segmented choices.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::time::Duration;
 
 use nsh_core::{element::Os, geometry::size, prelude::px};
@@ -25,7 +28,7 @@ fn start(env: impl FnOnce(&mut EngineConfig)) -> (Headless, tempfile::TempDir) {
     let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
     config.data_dir = Some(dir.path().to_path_buf());
     env(&mut config);
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     (app, dir)
 }
@@ -278,7 +281,7 @@ fn android_tab_bar_is_the_systems_at_the_bottom() {
     );
 }
 
-/// The system's tab bar as NSH 0.9 draws it: on Android in the pages'
+/// The system's tab bar as NSH draws it: on Android in the pages'
 /// background (the theme's, light and dark; no bridge of DexDrop's paints
 /// it) with the app's own SVG icons, which the bar tints; on an iPhone in
 /// the system's material (no background) with SF Symbols, filled while
@@ -316,7 +319,7 @@ fn the_tab_bars_icons_and_color_are_the_platforms() {
         if dark {
             config.environment.color_scheme = nsh_core::platform::ColorScheme::Dark;
         }
-        let mut app = Headless::start(config).unwrap();
+        let mut app = window::start(config).unwrap();
         type Props = Arc<Mutex<std::collections::HashMap<String, serde_json::Value>>>;
         let props: Props = Arc::default();
         let seen = props.clone();
@@ -424,6 +427,36 @@ fn home_centers_its_status_pill_and_shows_no_card_or_recent() {
     );
 }
 
+/// A computer's open dialog closed without a choice, for files and for folders:
+/// nothing is chosen and nothing is sent, and the next choice works.
+#[test]
+fn a_cancelled_open_dialog_chooses_nothing() {
+    let (mut app, dir) = start(as_mac);
+    app.on_open_dialog(Vec::new()).unwrap();
+    app.press("id:send").unwrap();
+    app.wait_for("id:pick-files").unwrap();
+    for (asked, pick) in [(1, "id:pick-files"), (2, "id:pick-folder")] {
+        app.press(pick).unwrap();
+        app.wait_until("the dialog", Duration::from_secs(5), |s| {
+            s.file_requests().len() == asked
+        })
+        .unwrap();
+        app.settle();
+        assert!(
+            app.screen().id("id:next").is_err(),
+            "{pick} chose something"
+        );
+    }
+
+    let file = dir.path().join("plan.pdf");
+    std::fs::write(&file, vec![1u8; 2048]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
+    app.press("id:pick-files").unwrap();
+    app.wait_for_within("id:next", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for("text:plan.pdf").unwrap();
+}
+
 /// A phone's picker hands over copies of picked files (NSH's `nsh-picker`
 /// in the app's cache): one taken out of the selection is deleted at
 /// once, not left to fill the app's storage.
@@ -434,7 +467,7 @@ fn a_picked_copy_goes_when_taken_out_of_the_selection() {
     std::fs::create_dir_all(&picker).unwrap();
     let copy = picker.join("clip.mp4");
     std::fs::write(&copy, vec![5u8; 64 * 1024]).unwrap();
-    app.on_pick_paths(vec![copy.clone()]).unwrap();
+    app.on_open_dialog(vec![copy.clone()]).unwrap();
     app.press("id:send").unwrap();
     app.wait_for("id:pick-files").unwrap();
     app.press("id:pick-files").unwrap();
@@ -543,7 +576,7 @@ fn empty_states_show_illustrations() {
     let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
     config.data_dir = Some(dir.path().to_path_buf());
     as_mac(&mut config);
-    let mut first = Headless::start(config).unwrap();
+    let mut first = window::start(config).unwrap();
     first
         .wait_for_within("id:art-devices", Duration::from_secs(10))
         .unwrap();
@@ -611,7 +644,7 @@ fn start_on_history(env: fn(&mut EngineConfig)) -> (Headless, tempfile::TempDir)
     let mut config = EngineConfig::new(Root::of::<dexdrop_app::App>());
     config.data_dir = Some(dir.path().to_path_buf());
     env(&mut config);
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     app.press_key("mod+2").unwrap();
     app.wait_for_within("id:history-list", Duration::from_secs(5))

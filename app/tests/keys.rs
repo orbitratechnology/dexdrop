@@ -1,6 +1,9 @@
 //! The keyboard and long presses, headless: shortcuts for the common
 //! actions, removing a past transfer and forgetting a device.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dexdrop_core::{
@@ -62,7 +65,7 @@ fn start_on(os: Os, platform: &'static str) -> (Headless, tempfile::TempDir) {
     config.environment.window = config.viewport;
     config.environment.os = os;
     config.environment.platform = Some(platform);
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     (app, dir)
 }

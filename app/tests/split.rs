@@ -2,6 +2,9 @@
 //! list beside the details of the transfer chosen in it, which stays
 //! marked; a narrower window pushes the details over the list as before.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::time::Duration;
 
 use nsh_core::{element::Os, geometry::size, prelude::px};
@@ -48,7 +51,7 @@ fn start(width: f32) -> (Headless, tempfile::TempDir) {
     config.environment.window = config.viewport;
     config.environment.os = Os::MacOs;
     config.environment.platform = Some("macos");
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     app.press_key("mod+2").unwrap();
     app.wait_for_within("label:/^Report 1\\.pdf, /", WAIT)

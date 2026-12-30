@@ -15,8 +15,6 @@ pub use clipboard::set_clipboard_count_for_tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub use pages::webshare::set_web_page_for_tests;
 mod device;
-#[cfg(target_arch = "wasm32")]
-mod entropy;
 mod errors;
 mod files;
 mod hotkey;

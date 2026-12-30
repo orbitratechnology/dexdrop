@@ -102,7 +102,7 @@ fn send_offers_its_choices_in_thumb_reach() {
     // Something chosen: the choices in one row, above the way on.
     let file = dir.path().join("notes.txt");
     std::fs::write(&file, b"hello").unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:pick-files").unwrap();
     app.wait_for_within("id:next", Duration::from_secs(5))
         .unwrap();
@@ -139,6 +139,32 @@ fn send_offers_its_choices_in_thumb_reach() {
         .unwrap();
 }
 
+/// The system's picker closed without a choice: the card saying the files
+/// are on their way leaves, nothing is chosen, and the next pick works.
+#[test]
+fn a_cancelled_pick_leaves_nothing_behind() {
+    let (mut app, dir) = android(360.0, 760.0);
+    app.on_open_dialog(Vec::new()).unwrap();
+    app.press("id:send").unwrap();
+    app.wait_for("id:pick-files").unwrap();
+    app.press("id:pick-files").unwrap();
+    app.wait_until("the picker", Duration::from_secs(5), |s| {
+        s.file_requests().len() == 1
+    })
+    .unwrap();
+    app.wait_for_gone("Getting your files…", Duration::from_secs(5))
+        .unwrap();
+    assert!(app.screen().id("id:next").is_err(), "something was chosen");
+
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
+    app.press("id:pick-files").unwrap();
+    app.wait_for_within("id:next", Duration::from_secs(5))
+        .unwrap();
+    app.wait_for("text:notes.txt").unwrap();
+}
+
 /// A long selection lies in the page itself, every shown row laid out (a
 /// list virtualized against the page took the swipe on a phone and the
 /// page did not scroll), the rest counted, with room under it for the
@@ -153,7 +179,7 @@ fn a_long_selection_scrolls_with_the_page() {
             p
         })
         .collect();
-    app.on_pick_paths(files).unwrap();
+    app.on_open_dialog(files).unwrap();
     app.press("id:send").unwrap();
     app.wait_for("id:pick-files").unwrap();
     app.press("id:pick-files").unwrap();

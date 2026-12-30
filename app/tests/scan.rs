@@ -86,7 +86,7 @@ fn code_page(dir: &tempfile::TempDir) -> Headless {
     let mut app = phone(dir);
     let file = dir.path().join("talk.pdf");
     std::fs::write(&file, vec![7u8; 4096]).unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:send").unwrap();
     app.wait_for("id:pick-files").unwrap();
     app.press("id:pick-files").unwrap();

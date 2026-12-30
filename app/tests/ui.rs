@@ -428,7 +428,7 @@ fn home_without_devices_offers_codes_and_remembers_one() {
         .unwrap();
     let file = dir.path().join("plan.pdf");
     std::fs::write(&file, vec![1u8; 2048]).unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:pick-files").unwrap();
     app.wait_for_within("id:next", Duration::from_secs(5))
         .unwrap();

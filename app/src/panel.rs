@@ -225,7 +225,7 @@ fn foot() -> impl IntoElement {
                 .on_press(|| {
                     go(|| {
                         crate::state::open(Tab::Share, Route::Send);
-                        crate::pages::send::choose(nsh_core::file_dialog::OpenDialog::files());
+                        crate::pages::send::choose_files();
                     })
                 }),
         )

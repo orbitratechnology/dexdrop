@@ -12,6 +12,9 @@
 //!
 //! One test: the app's port and the fake change counter are process-wide.
 
+#[path = "common/window.rs"]
+mod window;
+
 #[path = "common/shot.rs"]
 mod shot;
 
@@ -147,7 +150,7 @@ fn a_mac_and_a_phone_share_their_clipboard() {
     config.environment.window = config.viewport;
     config.environment.os = Os::MacOs;
     config.environment.platform = Some("macos");
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     let camera = shot::Camera::attach(&mut app);
     let out = std::env::var_os("DEXDROP_SHOTS")
         .map(std::path::PathBuf::from)
@@ -221,7 +224,7 @@ fn a_mac_and_a_phone_share_their_clipboard() {
     // code pasted on Send): from then on its copies go there too.
     let file = dir.path().join("note.txt");
     std::fs::write(&file, b"hello").unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:send").unwrap();
     app.wait_for("id:pick-files").unwrap();
     app.press("id:pick-files").unwrap();
