@@ -477,6 +477,13 @@ skills moved together. Rust stays at 1.97+.
     faster plain lines.
   - `ui::window_bar`'s view for its padding: a title bar adds the app's
     padding to the room it keeps for the window controls.
+  - `e2e/web-browser.cjs`, the Playwright copy of `e2e/web.test.ts`: NSH's
+    web test runner builds for a Rust app and sees the page, so CI runs the
+    test itself (`nsh test --target web`). It builds the page the way
+    `nsh run` does (`web-dev`: optimized less, the page behaves as the
+    published one); the packaged page still runs in Chrome in
+    `e2e/local-browser.cjs`, which stays in Playwright because it downloads
+    a file and answers the browser's file picker.
 - **A patch stays, moved on.** `nsh-system-controls` 0.3.0, its newest
   release, requires NSH 0.9, so `third_party/` holds 0.3.0 with that
   requirement raised to 0.12 (third_party/README.md). `nsh package` still
@@ -2508,7 +2515,7 @@ is no network in common.
 - **The page** (`app/src/web_local.rs`) is local when its own address is an
   IP, it carries no invitation, and `/dexdrop/hello` there answers as a
   device (`web_local::device_at`); otherwise it is the internet page (a
-  copy of it served from an address, as CI's Playwright check does, stays
+  copy of it served from an address, as a test runner serves it, stays
   the internet page). It waits to be let in, lists the
   device's files with Download (an `<a download>` to the file: the browser's
   own download) and Download all, and sends files chosen in the browser's
