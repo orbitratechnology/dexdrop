@@ -108,8 +108,12 @@ mod native {
         {
             dexdrop_net::use_android_context();
             // Follows the activity in front from now on, for reading by
-            // tapping phones (docs/NFC.md).
+            // tapping phones (docs/NFC.md), starting with the one that
+            // shows the app now.
             dexdrop_nfc::use_android_context();
+            drop(run_on_main_thread(|| {
+                dexdrop_nfc::use_presented_activity(nsh::presenting_activity);
+            }));
         }
         let platform = os().name();
         let (state, downloads) = dirs(platform);

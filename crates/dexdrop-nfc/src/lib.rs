@@ -245,6 +245,16 @@ pub fn use_android_context() {
     android::prepare();
 }
 
+/// Android: the activity that shows the app already, which the bridge has not
+/// seen come to the front. Call it on the UI thread, with NSH's
+/// `presenting_activity`: this crate does not depend on NSH.
+#[cfg(target_os = "android")]
+pub fn use_presented_activity(
+    find: impl FnOnce(&mut jni::JNIEnv<'_>) -> jni::errors::Result<Option<jni::objects::GlobalRef>>,
+) {
+    android::presented(find);
+}
+
 /// Whether this device can read another phone now.
 pub fn reader() -> State {
     backend().reader()

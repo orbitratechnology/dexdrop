@@ -148,11 +148,11 @@ anything under `crates/dexdrop-nfc/android`, then commit `nfc.aar`.
 
 Reader mode belongs to the activity in front. The bridge follows
 activities with `ActivityLifecycleCallbacks` from the app's start
-(`dexdrop_nfc::use_android_context()`, next to dexdrop-net's). It takes
-the activity already in front from NSH's runtime by reflection
-(`com.longbridge.nsh.Permissions.front()`, NSH 0.7.2 to 0.8.1, internal). A newer
-NSH's `presenting_activity` should replace that. A read moves reader mode
-to whichever activity comes to the front.
+(`dexdrop_nfc::use_android_context()`, next to dexdrop-net's). The activity
+that shows the app by then is NSH's `presenting_activity`, which the app
+hands over on the UI thread (`dexdrop_nfc::use_presented_activity`); one
+resumed since stays. A read moves reader mode to whichever activity comes
+to the front.
 
 The bridge's lifecycle, as Android's NFC and HCE guides recommend:
 
