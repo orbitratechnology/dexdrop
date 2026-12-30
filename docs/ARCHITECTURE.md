@@ -489,6 +489,11 @@ skills moved together. Rust stays at 1.97+.
   (`--sign -`): since 0.10 a package is signed only when asked, and macOS
   posts notifications only from a signed app. The device name's field turns
   corrections off, which Windows now makes by default.
+- **Written where it happens.** NSH now warns, in debug builds, of a signal
+  written in a component's body or in an effect. The two that ran at every
+  launch are gone: the engine starts out starting (`bridge::Starting`'s
+  default), and a browser share the engine ends closes its sheet from the
+  event (`webshare::ended`).
 - **Unchanged, so these stay.** Phones' document pickers copy what they
   pick (`ShareActivity`, `PickerActivity`, ADR-009); no live QR scanner
   (ADR-016); the clipboard is not watched; the web has no save dialog

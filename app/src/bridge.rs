@@ -295,17 +295,28 @@ mod native {
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Generation(u64);
 
-/// Commands sent while the engine starts, sent to it once it runs.
+/// Commands sent while the engine starts, sent to it once it runs. The app
+/// opens with it starting.
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Starting(Option<Vec<Command>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for Starting {
+    fn default() -> Self {
+        Self(Some(Vec::new()))
+    }
+}
 
 /// Starts the engine (off the UI thread) and applies its events to the
 /// model. Until it runs, the model has no status ("Starting…") and
 /// commands wait for it.
 pub fn start() {
+    // A restart queues again; the first start finds it so.
     #[cfg(not(target_arch = "wasm32"))]
-    global::<Starting>().set(Starting(Some(Vec::new())));
+    if global::<Starting>().with_untracked(|s| s.0.is_none()) {
+        global::<Starting>().set(Starting::default());
+    }
     #[cfg(not(target_arch = "wasm32"))]
     spawn(async {
         let started = native::start().await;
@@ -519,7 +530,12 @@ fn apply(event: Event) {
         Event::Pairing(pairing) => engine::pairing().set(engine::PairingState(pairing)),
         Event::PairRequest(request) => engine::pair_request().set(engine::PairAsk(request)),
         Event::Links(links) => engine::links().set(engine::Links(links)),
-        Event::WebShare(share) => engine::web_share().set(engine::WebShareState(share)),
+        Event::WebShare(share) => {
+            if share.is_none() && engine::web_share().with_untracked(|s| s.0.is_some()) {
+                crate::pages::webshare::ended();
+            }
+            engine::web_share().set(engine::WebShareState(share));
+        }
         Event::PairingUsed { code, by } => {
             if code {
                 engine::code().set(engine::Code(None));
