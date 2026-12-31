@@ -41,7 +41,7 @@ jobs:
   # commit message) or what the changed files touch. Its summary says why.
   plan:
     name: Plan
-    runs-on: ubuntu-24.04
+    runs-on: instabox-medium
     outputs:
       engine: ${{ steps.plan.outputs.engine }}
       app: ${{ steps.plan.outputs.app }}
@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.apple == 'true' && '["ubuntu-24.04", "windows-latest", "macos-15"]' || '["ubuntu-24.04", "windows-latest"]') }}
+        os: ${{ fromJSON(needs.plan.outputs.apple == 'true' && '["instabox-medium", "windows-latest", "macos-15"]' || '["instabox-medium", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -148,7 +148,7 @@ jobs:
     name: App UI tests (Linux)
     needs: plan
     if: needs.plan.outputs.app == 'true' && needs.plan.outputs.checks == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: instabox-medium
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -173,7 +173,7 @@ jobs:
     name: Package Linux
     needs: [plan, package-web]
     if: ${{ !cancelled() && needs.plan.outputs.linux == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: instabox-medium
     steps:
       - uses: actions/checkout@v4
       # The browser page inside the app (ADR-029, dexdrop-webbundle), when
@@ -283,7 +283,7 @@ jobs:
     name: Package web preview
     needs: plan
     if: needs.plan.outputs.web == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: instabox-medium
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -352,7 +352,7 @@ jobs:
     name: Web page in a browser
     needs: [plan, package-web]
     if: needs.plan.outputs.checks == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: instabox-medium
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -495,7 +495,7 @@ jobs:
     name: Deploy web page (Vercel)
     needs: package-web
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: instabox-medium
     env:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       # The project that serves dexdrop.vercel.app, in its team (run 146:
@@ -533,6 +533,8 @@ jobs:
     name: Package Android
     needs: [plan, package-web]
     if: ${{ !cancelled() && needs.plan.outputs.android == 'true' }}
+    # Stays on GitHub's runner: the emulator needs /dev/kvm, which an
+    # Instabox machine does not have.
     runs-on: ubuntu-24.04
     env:
       NDK_VERSION: 27.2.12479018
@@ -1133,7 +1135,7 @@ jobs:
       needs.package-android.result == 'success' &&
       needs.package-windows.result == 'success' &&
       (needs.package-apple.result == 'success' || needs.package-apple.result == 'skipped')
-    runs-on: ubuntu-24.04
+    runs-on: instabox-medium
     permissions:
       contents: write
     steps:
@@ -1219,7 +1221,7 @@ jobs:
       needs.plan.outputs.checks == 'true' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.play != 'none'))
-    runs-on: ubuntu-24.04
+    runs-on: instabox-medium
     environment: google-play
     concurrency:
       group: google-play

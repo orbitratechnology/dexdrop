@@ -339,6 +339,14 @@ with both ends named alike) before it passed.
 
 ## CI
 
+CI's Linux jobs run on Instabox machines (`runs-on: instabox-medium`:
+Ubuntu 24.04 with the tools of GitHub's image, 4 vCPU, 8 GiB, a new one for
+each job; https://instabox.sh/docs/use-cases/ci.md). `instabox ci` says why
+a job waits or was refused, which GitHub shows only as queued. On GitHub's
+runners stay Package Android and Play videos (the emulator needs
+`/dev/kvm`, which Instabox's machines do not have), Windows (Instabox has
+none) and macOS.
+
 **macOS and iOS are off** (11 December 2026): DexDrop ships on Android and
 Windows for now and its owner has no Apple devices, so no run builds or
 checks them unless it names them: `[ci apple]` in a commit message, or
