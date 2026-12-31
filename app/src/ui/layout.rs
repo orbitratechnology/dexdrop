@@ -31,6 +31,12 @@ pub fn mobile() -> bool {
 /// The height of the tab bar a narrow window draws (desktops, the web).
 pub const DRAWN_TAB_BAR: f32 = 56.0;
 
+/// How far a scroll view's content fades out at an edge no line parts
+/// from what is beside it (`fadingEdgeLength`; the Design Guides, "Scroll
+/// edges": one short length across the app). The fade shows only while
+/// there is more content beyond that edge, so a page at rest reads in full.
+pub const SCROLL_FADE: f32 = 12.0;
+
 /// The height of the system's tab bar on Android (Material 3 Expressive's
 /// short bar since NSH 0.9; 80 dp before), above the system's navigation
 /// (gesture handle or buttons), which it reaches under. A larger font size

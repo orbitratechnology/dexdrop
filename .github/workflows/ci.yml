@@ -364,6 +364,9 @@ jobs:
           # Restores nothing saved by another job; saving would evict the
           # packaging jobs' caches (docs/TESTING.md, "CI caches").
           save-if: false
+          workspaces: |
+            . -> target
+            app -> target
       - uses: actions/download-artifact@v4
         with:
           name: dexdrop-web
@@ -386,8 +389,9 @@ jobs:
       - run: cargo build --release -p dexdrop-cli
         env:
           DEXDROP_WEB_BUNDLE: ${{ github.workspace }}/dist/web/DexDrop
-      # Builds the page for the browser too, before there are invitations,
-      # which are good for ten minutes.
+      # Builds the page for the browser too, before there are invitations:
+      # the first build takes about 20 minutes here, and an invitation is
+      # good for ten (run 49975952533: both had expired).
       - name: The page opens in a browser (nsh test, headless Chrome)
         working-directory: app
         run: nsh test e2e/web.test.ts --target web --filter "the page opens"
@@ -421,7 +425,8 @@ jobs:
           status=0
           printf 'export const invitation = "%s";\nexport const fromDevice = "%s";\n' \
             "$inv" "$browser_inv" > app/e2e/invitations.ts
-          (cd app && nsh test e2e/web.test.ts --target web --filter "over the internet") \
+          (cd app && nsh test e2e/web.test.ts --target web --filter "over the internet" \
+            --junit "../$out/e2e-web.xml") \
             > "$out/e2e-web.log" 2>&1 || status=$?
           cat "$out/e2e-web.log"
           kill "$receiver" 2>/dev/null || true

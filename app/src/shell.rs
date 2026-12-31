@@ -250,6 +250,7 @@ pub fn shell() -> impl IntoElement {
     // looks for the nearest target above the view under the pointer and
     // refuses the drop when there is none on the way).
     view()
+        .test_id("drop-target")
         .flex_1()
         .bg(move || theme().background)
         .on_file_drag_enter(move |_: &FileDragEvent| dragging().set(crate::state::Dragging(true)))
@@ -291,13 +292,18 @@ pub fn shell() -> impl IntoElement {
 /// The overlay while files are dragged over the window.
 fn drop_hint() -> impl IntoElement {
     view()
+        .test_id("drop-hint")
         .absolute()
         .top(px(space::L))
         .left(px(space::L))
         .right(px(space::L))
         .bottom(px(space::L))
         .rounded(px(ui::radius::xxl()))
+        // See-through, so frosted (the Design Guides, "Transparency and
+        // materials"): the page under it blurs instead of showing sharp
+        // behind "Drop to send".
         .bg(move || theme().card.opacity(0.92))
+        .backdrop_blur(20.0)
         .shadow_xl()
         .edge()
         .items_center()

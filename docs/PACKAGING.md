@@ -105,7 +105,7 @@ first).
 |---|---|---|
 | Linux | `nsh package app --target linux --build N` | `DexDrop/` and `DexDrop.tar.gz`; needs GTK 4.14+, Pango, WebKitGTK 6.0 on the target |
 | Windows | `nsh package app --target windows --build N` | `DexDrop\`, `.zip`, `.iss` and the per-user `DexDrop-setup.exe` (Inno Setup 6, on GitHub's Windows runners); CI appends a Send to shortcut (`{usersendto}\DexDrop`) to the `.iss` and builds the installer again with `ISCC.exe` |
-| macOS | `nsh package app --target macos --build N` | `DexDrop.app`, ad hoc signed |
+| macOS | `nsh package app --target macos --sign - --build N` | `DexDrop.app`, ad hoc signed (`--sign -`: since NSH 0.10 a package without `--sign` is unsigned) |
 | iOS simulator | `nsh package app --target ios-simulator --build N` | `DexDrop.app` |
 | Android | `nsh package app --target android --abi arm64-v8a,armeabi-v7a,x86_64 --build N [--keystore … --key-alias …]` | `DexDrop.apk` |
 | Android, Google Play | the same with `--format aab`, the upload keystore required | `DexDrop.aab` and its native debug symbols (`symbols/<abi>/libnsh.so`); `nsh publish android` uploads it (docs/PLAY.md) |

@@ -442,10 +442,10 @@ Rust. Tests:
 the packaged APK's manifest back (permissions, queries, the share-sheet
 filters, the icon, the bridges' classes).
 
-### 0.12.0 (from 0.9.0, over 0.10 and 0.11)
+### 0.12.0 (from 0.10.0, over 0.11)
 
 NSH 0.12.0 (https://github.com/longbridge/nsh/releases/tag/v0.12.0), by its
-upgrade page's Breaking Changes of 0.10, 0.11 and 0.12
+upgrade page's Breaking Changes of 0.11 and 0.12
 (https://nsh.dev/releases/upgrade). The pins (`=0.12.0`), `nsh.json`'s range
 (`>=0.12.0, <0.13`), CI's and `native-sim.yml`'s `NSH_VERSION` and the agent
 skills moved together. Rust stays at 1.97+.
@@ -462,9 +462,6 @@ skills moved together. Rust stays at 1.97+.
     backend for a Rust app too (ADR-012).
   - `MAIN_WIDTH`: GTK lays a new window's root out at the size it opens
     with, so the main window is a plain 1040 pt wide on Linux.
-  - The browser page's missing shared transition: NSH's web backend keeps
-    each leaving view's own transition, so the page's picture is one shared
-    pair again from step to step (ADR-010).
   - CI's `CARGO_PROFILE_RELEASE_*` for Android: `nsh package` builds
     Android's library in the `runner` profile like the others
     (docs/PACKAGING.md, "Size").
@@ -477,13 +474,6 @@ skills moved together. Rust stays at 1.97+.
     faster plain lines.
   - `ui::window_bar`'s view for its padding: a title bar adds the app's
     padding to the room it keeps for the window controls.
-  - `e2e/web-browser.cjs`, the Playwright copy of `e2e/web.test.ts`: NSH's
-    web test runner builds for a Rust app and sees the page, so CI runs the
-    test itself (`nsh test --target web`). It builds the page the way
-    `nsh run` does (`web-dev`: optimized less, the page behaves as the
-    published one); the packaged page still runs in Chrome in
-    `e2e/local-browser.cjs`, which stays in Playwright because it downloads
-    a file and answers the browser's file picker.
 - **A patch stays, moved on.** `nsh-system-controls` 0.3.0, its newest
   release, requires NSH 0.9, so `third_party/` holds 0.3.0 with that
   requirement raised to 0.12 (third_party/README.md). `nsh package` still
@@ -492,9 +482,7 @@ skills moved together. Rust stays at 1.97+.
 - **Taken as NSH now has it.** Desktop pages change at once, without a
   slide, as the Design Guides have desktop pages (`app/DESIGN.md`, "Motion
   inventory"); the phones' stacks keep the system's transitions.
-- **Set, because a default changed.** CI signs the macOS app ad hoc
-  (`--sign -`): since 0.10 a package is signed only when asked, and macOS
-  posts notifications only from a signed app. The device name's field turns
+- **Set, because a default changed.** The device name's field turns
   corrections off, which Windows now makes by default.
 - **Written where it happens.** NSH now warns, in debug builds, of a signal
   written in a component's body or in an effect. The two that ran at every
@@ -510,6 +498,87 @@ skills moved together. Rust stays at 1.97+.
   (`Notification::action`; docs/BACKGROUND_REQUESTS.md), "now playing" and
   media keys (`MediaSession`; docs/REMOTE_CONTROL.md) and a recorder for the
   global shortcut (`ShortcutInput`).
+
+### 0.10.0 (from 0.9.0)
+
+NSH 0.10.0 (https://github.com/longbridge/nsh/releases/tag/v0.10.0): 854
+pull requests since 0.9.0, the first release under the compatibility
+record, with a short list of breaking changes (mostly TSX's and the
+packaging crates'). Its upgrade steps: the CLI (`nsh upgrade`, or the
+install script with `NSH_VERSION=v0.10.0`); the pins (`=0.10.0`),
+`nsh.json`'s range (`>=0.10.0, <0.11`), CI's `NSH_VERSION` and
+`native-sim.yml`'s moved together; the agent skills follow NSH's `main`
+(`skills-lock.json`, `npx skills update`). Rust stays at 1.97+. Every
+workaround DexDrop keeps for NSH was checked against 0.10.0's source
+(the tag, 138a434). What it changed for DexDrop:
+
+- **One compile fix.** `AccessibilityValue` gained two hidden fields for
+  the editors' text boxes; the progress ring and the countdown fill them
+  with `..Default::default()`, as the release notes say for struct
+  literals. Nothing else in DexDrop's Rust broke.
+- **A workaround goes: shared transitions on the web.** 0.10.0's web
+  runtime queues each disappearing view with its own `delete` phase and
+  queues none without one (`detach`, `endLayoutAnimation`), so the
+  crossfade that threw on 0.9.0 ("Cannot read properties of null",
+  then "RefCell already borrowed") cannot. The browser's page keys its
+  picture from step to step again (radar, progress ring, outcome: one
+  shared pair, as before 6ace2bb), with its headless test
+  (`the_radar_gives_way_to_the_progress_ring_in_place`); the draft bug
+  report is gone. CI's browser job, which runs the page in Chrome, is
+  what shows it on the real backend.
+- **A workaround goes: Playwright for the browser check.** NSH's web
+  test runner works for a Rust app again (it saw nothing on 0.8; on 0.9
+  crates.io's `nsh-testing` did not build for wasm32). `e2e/web.test.ts`
+  ran locally against the development page, live network and clipboard
+  included, so CI's browser job runs it with `nsh test --target web`
+  and `e2e/web-browser.cjs` is gone. The offline check (ADR-029) stays
+  in Playwright: its page is served by the CLI from an IP address, which
+  the runner, opening `nsh.json`'s development build, cannot be.
+- **macOS packages are signed only when asked.** `nsh package --target
+  macos` leaves the app unsigned without `--sign`; CI passes `--sign -`,
+  so the release's app stays ad hoc signed, with its entitlements, as it
+  was (macOS posts notifications only from a signed app).
+- **The Design Guides' new rules, applied.** "Transparency and
+  materials": a see-through surface that content lies under is frosted,
+  so the hint files dragged over the window show (`shell::drop_hint`, a
+  92% card) blurs the page behind it (`backdrop_blur`, 20 pt). "Scroll
+  edges": a scroll view's edge with no line beside it fades its content
+  (`fadingEdgeLength`) rather than cutting it; a page's body fades over
+  12 pt (`ui::SCROLL_FADE`) under the app's own header on the desktops
+  and the web, only while there is more above. iOS and Android keep
+  their system headers' own scroll-edge look; no page fades at its foot,
+  where the tab bar or a foot bar floats over it. Both are read from the
+  mounted batches in `tests/design.rs`.
+- **Theme tokens win over Tailwind's steps.** `theme.json` sets
+  `radius-xs` to `radius-2xl`, which now also round `nsh-base`'s own
+  controls (DexDrop's Rust uses `ui::radius`, already the theme's).
+- **The module patch moves up.** `nsh-system-controls` 0.3.0 is the
+  release of the source DexDrop patched for 0.9 (the same files) and
+  requires NSH 0.9; with 0.10 that would bring a second `nsh-core`.
+  `third_party/nsh-system-controls-0.3.0` raises it to 0.10 (it compiles
+  unchanged), patched in `.cargo/config.toml`; it goes once a release
+  requires 0.10.
+- **Unchanged, so these stayed** (0.12.0, above, ends the GTK, getrandom
+  and `Permissions.front()` ones). The GTK backend's
+  `core_laid_out_at_content_size` is the same function as 0.9.0's, so
+  Linux keeps its main window 1040.25 pt wide (`MAIN_WIDTH`). NSH still
+  defines getrandom's custom backend only in its JavaScript engine
+  (`nsh-js`; `app/src/entropy.rs`). `pick_save_path` is new for the
+  desktops, but the web still has no save dialog (`web::download`).
+  `nsh-extra`'s camera still has no live preview (ADR-016).
+  `Permissions.front()` is still package-private (NFC's reflection,
+  ADR-015). An asset's source is still known only where it was built
+  (`dev_assets`).
+- **Not taken up yet.** Android's shared text (`next_open_text`,
+  `Application.on("openText")`) reaches NSH's own activity only for the
+  MIME types `nsh.json` lists, while DexDrop's share-sheet entry is its
+  own `ShareActivity` (files read in place, ADR-009): taking text would
+  mean forwarding `EXTRA_TEXT` from it and declaring `text/plain`, which
+  also adds NSH's copying entry, a Java change worth a device to check.
+  Also `linkedSignal`, async `computed` and `<Loading>`, right-to-left
+  layout, `accentColor()`, `headerBackgroundOnScroll`, the tab bar's
+  `labelVisibility`: nothing in DexDrop asks for them now. Predictive
+  back for modal sheets is NSH's own and needs nothing of the app.
 
 ### 0.9.0 (the API freeze)
 
