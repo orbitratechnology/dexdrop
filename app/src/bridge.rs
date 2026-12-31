@@ -295,16 +295,32 @@ mod native {
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Generation(u64);
 
-/// Commands sent while the engine starts, sent to it once it runs. The app
-/// opens with it starting.
+/// Commands sent while the engine starts, sent to it once it runs (`None`
+/// from then on). The app opens with it starting. Kept in a cell, not
+/// written as a signal: nothing shows it, and effects send commands
+/// (`device::keep_picked` does as the app opens).
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
-struct Starting(Option<Vec<Command>>);
+struct Starting(std::rc::Rc<std::cell::RefCell<Option<Vec<Command>>>>);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Default for Starting {
     fn default() -> Self {
-        Self(Some(Vec::new()))
+        Self(std::rc::Rc::new(std::cell::RefCell::new(Some(Vec::new()))))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Starting {
+    /// Keeps `command` for the engine to come; false when none is starting.
+    fn keep(&self, command: Command) -> bool {
+        match self.0.borrow_mut().as_mut() {
+            Some(waiting) => {
+                waiting.push(command);
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -314,14 +330,13 @@ impl Default for Starting {
 pub fn start() {
     // A restart queues again; the first start finds it so.
     #[cfg(not(target_arch = "wasm32"))]
-    if global::<Starting>().with_untracked(|s| s.0.is_none()) {
-        global::<Starting>().set(Starting::default());
-    }
+    let starting = global::<Starting>().get_untracked();
     #[cfg(not(target_arch = "wasm32"))]
-    spawn(async {
+    starting.0.borrow_mut().get_or_insert_default();
+    #[cfg(not(target_arch = "wasm32"))]
+    spawn(async move {
         let started = native::start().await;
-        let waiting = global::<Starting>().with_untracked(|s| s.0.clone().unwrap_or_default());
-        global::<Starting>().set(Starting(None));
+        let waiting = starting.0.borrow_mut().take().unwrap_or_default();
         match started {
             Ok(mut events) => {
                 for command in waiting {
@@ -431,10 +446,11 @@ pub fn send(command: Command) {
     #[cfg(not(target_arch = "wasm32"))]
     match native::handle() {
         Some(engine) => engine.send(command),
-        None if global::<Starting>().with_untracked(|s| s.0.is_some()) => {
-            global::<Starting>().update(|s| s.0.get_or_insert_with(Vec::new).push(command));
+        None => {
+            if !global::<Starting>().get_untracked().keep(command) {
+                toast(NoticeKind::Error, "The transfer service is not running.");
+            }
         }
-        None => toast(NoticeKind::Error, "The transfer service is not running."),
     }
     #[cfg(target_arch = "wasm32")]
     {
