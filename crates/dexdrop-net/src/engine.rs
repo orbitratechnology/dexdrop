@@ -901,7 +901,7 @@ impl RateMeter {
     fn average(&mut self, final_bytes: u64) -> Option<f64> {
         self.accumulate(Instant::now(), final_bytes, false);
         (self.active >= Duration::from_millis(800) && self.moved >= 1_000_000)
-            .then(|| self.moved as f64 / self.active.as_secs_f64())
+            .then_some(self.moved as f64 / self.active.as_secs_f64())
     }
 
     fn sample(&mut self, bytes: u64, active: bool) -> (Option<f64>, bool) {
