@@ -442,22 +442,6 @@ pub fn supersedes(new: &str, old: &str) -> bool {
         .is_some_and(|rest| old.strip_prefix("Receiving ") == Some(rest))
 }
 
-#[cfg(test)]
-mod toast_tests {
-    use super::supersedes;
-
-    #[test]
-    fn received_replaces_receiving() {
-        let old = "Receiving photo.bin and 1 more from Linux PC 5JTV.";
-        assert!(supersedes(
-            "Received photo.bin and 1 more from Linux PC 5JTV.",
-            old
-        ));
-        assert!(!supersedes("Received notes.txt from Linux PC 5JTV.", old));
-        assert!(!supersedes("Invitation copied.", old));
-    }
-}
-
 /// The devices picked before choosing files: a tap on a nearby device
 /// picks it alone; a long press (Shift-, Ctrl- or Cmd-click on a computer)
 /// starts choosing several (`choosing`), and taps then add or take one out.
@@ -526,5 +510,21 @@ pub fn platform_label(key: &str) -> &'static str {
         "linux" => "Linux",
         "web" => "Browser",
         _ => "Device",
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::supersedes;
+
+    #[test]
+    fn received_replaces_receiving() {
+        let old = "Receiving photo.bin and 1 more from Linux PC 5JTV.";
+        assert!(supersedes(
+            "Received photo.bin and 1 more from Linux PC 5JTV.",
+            old
+        ));
+        assert!(!supersedes("Received notes.txt from Linux PC 5JTV.", old));
+        assert!(!supersedes("Invitation copied.", old));
     }
 }

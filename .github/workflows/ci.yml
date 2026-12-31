@@ -32,7 +32,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NSH_VERSION: v0.10.0
+  NSH_VERSION: v0.12.0
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -343,9 +343,10 @@ jobs:
         run: rm -rf app/target/describe
 
   # The page in a real browser (headless Chrome), against the CLI as the
-  # device: over the internet through its relay (ADR-012) with NSH's own
-  # test runner, and served by the CLI on this machine's network with no
-  # internet (ADR-029) with Playwright.
+  # device: over the internet through its relay (ADR-012, NSH's test
+  # runner), and the packaged page served by the CLI on this machine's
+  # network with no internet (ADR-029, Playwright: it downloads a file and
+  # answers the browser's file picker).
   # Apart from package-web, so the app packages that embed its page wait
   # only for the page itself.
   web-e2e:
@@ -370,10 +371,8 @@ jobs:
         with:
           name: dexdrop-web
           path: dist/web/DexDrop
-      # `nsh test --target web` builds the page's development host: as
-      # package-web, the CLI's describe helper links GTK, the WebAssembly
-      # build's C code needs clang and llvm-ar, and the page's browser APIs
-      # the wasm-bindgen CLI of the version NSH links.
+      # As package-web: NSH, the libraries its describe build links, and the
+      # wasm-bindgen CLI of the version NSH links.
       - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang llvm
       - name: Install NSH
         uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
@@ -390,17 +389,16 @@ jobs:
       - run: cargo build --release -p dexdrop-cli
         env:
           DEXDROP_WEB_BUNDLE: ${{ github.workspace }}/dist/web/DexDrop
+      # Builds the page for the browser too, before there are invitations:
+      # the first build takes about 20 minutes here, and an invitation is
+      # good for ten (run 49975952533: both had expired).
+      - name: The page opens in a browser (nsh test, headless Chrome)
+        working-directory: app
+        run: nsh test e2e/web.test.ts --target web --filter "the page opens"
       # A real browser sends to a device over the internet: the CLI
       # receives (accepting), its invitation goes to app/e2e/web.test.ts in
       # headless Chrome, which writes text and sends it through the CLI's
       # Iroh relay; then the file is checked where the CLI saved it.
-      # The runner's first build of the page takes about 20 minutes, longer
-      # than the CLIs' invitations last (run 49975952533: both expired), so
-      # it is built here, before the CLIs start: a filter no test matches
-      # builds everything and runs nothing.
-      - name: Build the page for NSH's web runner
-        working-directory: app
-        run: nsh test e2e/web.test.ts --target web --filter build-only
       - name: A browser sends to and receives from a device (nsh test, headless Chrome)
         run: |
           out=dist/web-check
@@ -425,14 +423,10 @@ jobs:
           inv=$(grep -B1 'A browser can use it too.' "$out/receive.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
           browser_inv=$(grep -B1 'A browser can open it too' "$out/send.log" | grep -o 'DEXDROP1:[A-Z0-9]*' | tail -1)
           status=0
-          # NSH's runner (`nsh test --target web`, the runner's Chrome) runs
-          # the page's development build; the test reads the invitations
-          # from e2e/invitations.ts, as the runner does not pass on its
-          # environment. Until NSH 0.10 these two checks ran in Playwright
-          # (its runner saw nothing on 0.8, did not build on 0.9).
           printf 'export const invitation = "%s";\nexport const fromDevice = "%s";\n' \
             "$inv" "$browser_inv" > app/e2e/invitations.ts
-          (cd app && nsh test e2e/web.test.ts --target web --junit "../$out/e2e-web.xml") \
+          (cd app && nsh test e2e/web.test.ts --target web --filter "over the internet" \
+            --junit "../$out/e2e-web.xml") \
             > "$out/e2e-web.log" 2>&1 || status=$?
           cat "$out/e2e-web.log"
           kill "$receiver" 2>/dev/null || true
@@ -467,8 +461,7 @@ jobs:
           timeout 60 bash -c "until grep -qE 'http://[0-9.]+:[0-9]+' '$out/share.log'; do sleep 1; done" \
             || { cat "$out/share.log"; exit 1; }
           port=$(grep -oE 'http://[0-9.]+:[0-9]+' "$out/share.log" | head -1 | sed 's/.*://')
-          [ -d "$RUNNER_TEMP/pw/node_modules" ] \
-            || npm install --prefix "$RUNNER_TEMP/pw" --no-save --silent playwright-core@1.63.0
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --silent playwright-core@1.63.0
           status=0
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" DEXDROP_CHROME=/usr/bin/google-chrome DEXDROP_SHOTS="$out" \
             node app/e2e/local-browser.cjs "http://127.0.0.1:$port/" "$out/lan.txt" "$out/upload.txt" \
@@ -604,16 +597,6 @@ jobs:
       # with the bundle from the same build.
       - name: Package the APK (and the App Bundle for Google Play)
         env:
-          # NSH builds Android's libnsh.so with `cargo build --release`, not
-          # in the `runner` profile the other platforms get (nsh-cli's
-          # rust_app.rs, android_runtime), and its generated workspace
-          # leaves `release` at Cargo's defaults: no LTO, 16 codegen
-          # units, opt-level 3. These give Android the runner's fat LTO
-          # over one unit and .cargo/config.toml's opt-level "s" (docs/PACKAGING.md,
-          # "Size"), here alone so the CLI's release builds stay quick.
-          CARGO_PROFILE_RELEASE_LTO: fat
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}
@@ -947,8 +930,8 @@ jobs:
         with:
           version: ${{ env.NSH_VERSION }}
           cache: false
-      # Ad hoc signed (`--sign -`): since NSH 0.10 a macOS package is signed
-      # only with `--sign`, and the app's entitlements apply only when it is.
+      # Signed ad hoc: since NSH 0.10 a package is signed only when asked, and
+      # macOS shows notifications only from a signed app.
       - run: nsh package app --target macos --sign - --build ${{ github.run_number }} -o dist/macos
       - run: nsh package app --target ios-simulator --build ${{ github.run_number }} -o dist/ios-simulator
       - run: cargo build --release -p dexdrop-cli

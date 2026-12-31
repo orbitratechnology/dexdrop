@@ -1,17 +1,19 @@
-// DexDrop in a real browser (FR-083, ADR-012): the web build's page sends
-// to a device and receives from one over the internet, through the
-// device's Iroh relay, from headless Chrome with NSH's test runner:
+// DexDrop in a real browser (FR-083, ADR-012), with NSH's test runner in
+// headless Chrome:
 //
 //   cd app
 //   nsh test e2e/web.test.ts --target web
 //
-// The devices are the CLI: `dexdrop receive --yes --invite` accepts and
-// prints its invitation; `dexdrop send browser <file>` prints one for a
-// browser to take the file. CI starts both, writes their invitations into
-// e2e/invitations.ts (the test runner does not pass on its environment),
-// then checks what the first received and that the second sent. A
-// browser's file picker cannot be answered on a real platform, so the first
-// test sends written text, which goes as a text file all the same.
+// The page opens; then it sends to a device and receives from one over the
+// internet, through the device's Iroh relay. The devices are the CLI:
+// `dexdrop receive --yes --invite` accepts and prints its invitation;
+// `dexdrop send browser <file>` prints one for a browser to take the file.
+// CI runs "the page opens" first, which builds the page (minutes, and an
+// invitation is good for ten), then starts both devices, writes their
+// invitations into e2e/invitations.ts (the test runner does not pass on its
+// environment), and checks what the first received and that the second sent.
+// A browser's file picker cannot be answered on a real platform, so the
+// page sends written text, which goes as a text file all the same.
 import { expect, open, test } from "nsh/test";
 import { fromDevice, invitation } from "./invitations";
 
@@ -22,6 +24,13 @@ const device = "CI Desk";
 // longer than the runner's 30 s default (run 144: 1m 12s with both
 // transfers done).
 const internet = 180_000;
+
+test("the page opens", async () => {
+  const app = await open("../nsh.json", { width: 1100, height: 800, network: "live" });
+  await app.waitFor("id:web-title");
+  await app.waitFor("id:web-send");
+  await app.waitFor("id:web-receive");
+});
 
 test("a browser sends text to a device over the internet", async () => {
   expect(invitation.startsWith("DEXDROP1:")).toBe(true);

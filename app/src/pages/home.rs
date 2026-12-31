@@ -128,7 +128,7 @@ fn status() -> impl IntoElement {
         })
         .child(ui::dot(tone))
         .child(
-            text(move || ui::fit(&line()))
+            text(line)
                 .flex_shrink(1.0)
                 .number_of_lines(1)
                 .text_size(px(ui::size::SMALL))

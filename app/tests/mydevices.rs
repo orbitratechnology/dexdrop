@@ -12,8 +12,14 @@
 //!
 //! One test: the app's port is process-wide.
 
+#[path = "common/window.rs"]
+mod window;
+
 #[path = "common/shot.rs"]
 mod shot;
+
+#[path = "common/shown.rs"]
+mod shown;
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -118,7 +124,7 @@ fn a_phone_becomes_one_of_my_devices() {
     config.environment.window = config.viewport;
     config.environment.os = Os::MacOs;
     config.environment.platform = Some("macos");
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     let camera = shot::Camera::attach(&mut app);
     let out = std::env::var_os("DEXDROP_SHOTS")
         .map(PathBuf::from)
@@ -151,11 +157,11 @@ fn a_phone_becomes_one_of_my_devices() {
 
     // Asked: the same number on both; Not now refuses.
     let sas = ask(&mut app, &pixel, &mut events, mac_id);
-    app.wait_for_within("id:pair-number", WAIT).unwrap();
+    shown::appears(&mut app, "id:pair-number", WAIT);
     assert!(app.shows("Add Pixel as your device?"));
     assert!(app.shows(&sas), "the Mac shows Pixel's number {sas}");
     camera.shoot(&mut app, &out, "pair-request");
-    app.wait_for_within("id:pair-decline", WAIT).unwrap();
+    shown::appears(&mut app, "id:pair-decline", WAIT);
     app.press("id:pair-decline").unwrap();
     app.wait_for_gone("id:pair-number", WAIT).unwrap();
     let why = next(&mut app, &mut events, "the refusal", |e| match e {
@@ -166,20 +172,19 @@ fn a_phone_becomes_one_of_my_devices() {
 
     // Asked again: Add.
     ask(&mut app, &pixel, &mut events, mac_id);
-    app.wait_for_within("id:pair-accept", WAIT).unwrap();
+    shown::appears(&mut app, "id:pair-accept", WAIT);
     app.press("id:pair-accept").unwrap();
     next(&mut app, &mut events, "added", |e| match e {
         Event::Pairing(Pairing::Added { peer_id, .. }) if *peer_id == mac_id => Some(()),
         Event::Pairing(Pairing::Failed(why)) => panic!("{why}"),
         _ => None,
     });
-    app.wait_for_within("text:Pixel is one of your devices.", WAIT)
-        .unwrap();
+    shown::appears(&mut app, "text:Pixel is one of your devices.", WAIT);
 
     // Home: My devices, Pixel connected.
-    app.wait_for_within("id:my-devices", WAIT).unwrap();
-    app.wait_for_within("label:Send to Pixel", WAIT).unwrap();
-    app.wait_for_within("text:/^Connected/", WAIT).unwrap();
+    shown::appears(&mut app, "id:my-devices", WAIT);
+    shown::appears(&mut app, "label:Send to Pixel", WAIT);
+    shown::appears(&mut app, "text:/^Connected/", WAIT);
     camera.shoot(&mut app, &out, "home-my-devices");
 
     // Pixel's copy lands on the Mac's clipboard: no file was ever sent.
@@ -194,16 +199,14 @@ fn a_phone_becomes_one_of_my_devices() {
     // Settings › My devices › Add a device: nobody nearby; a code no
     // device shows says why.
     app.press_key("mod+3").unwrap();
-    app.wait_for_within("id:add-my-device", WAIT).unwrap();
+    shown::appears(&mut app, "id:add-my-device", WAIT);
     assert!(app.shows("Pixel"));
     app.press("id:add-my-device").unwrap();
-    app.wait_for_within("text:Looking for your devices nearby…", WAIT)
-        .unwrap();
+    shown::appears(&mut app, "text:Looking for your devices nearby…", WAIT);
     camera.shoot(&mut app, &out, "add-a-device");
     app.type_text("id:add-code", "K7P2-QX9M").unwrap();
     app.press("id:add-code-go").unwrap();
-    app.wait_for_within("id:add-failed", Duration::from_secs(30))
-        .unwrap();
+    shown::appears(&mut app, "id:add-failed", Duration::from_secs(30));
     camera.shoot(&mut app, &out, "add-failed");
     app.press("id:add-close").unwrap();
     app.wait_for_gone("id:add-code", WAIT).unwrap();

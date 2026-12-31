@@ -3,11 +3,13 @@
 //! the devices, the transfer page's invitation copied, and this test as the
 //! browser (`dexdrop_web`), which opens it and takes the files.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::time::Duration;
 
 use nsh_core::{element::Os, geometry::size, prelude::px};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
 
 #[path = "common/shot.rs"]
 mod shot;
@@ -39,14 +41,14 @@ fn a_device_sends_to_a_browser_with_the_invitation_it_shows() {
     config.environment.window = config.viewport;
     config.environment.os = Os::MacOs;
     config.environment.platform = Some("macos");
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     let camera = shot::Camera::attach(&mut app);
     app.wait_for("Nearby").unwrap();
 
     let file = dir.path().join("talk.pdf");
     let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
     std::fs::write(&file, &bytes).unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:send").unwrap();
     app.wait_for("id:pick-files").unwrap();
     app.press("id:pick-files").unwrap();

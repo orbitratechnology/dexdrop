@@ -141,6 +141,30 @@ pub(crate) fn prepare() {
     }
 }
 
+/// Tells the bridge which activity shows the app, found with `find`.
+pub(crate) fn presented(
+    find: impl FnOnce(&mut JNIEnv<'_>) -> jni::errors::Result<Option<GlobalRef>>,
+) {
+    let told = bridge().and_then(|(vm, bridge)| {
+        let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+        let told = find(&mut env).and_then(|activity| match activity {
+            Some(activity) => env
+                .call_method(
+                    bridge.as_obj(),
+                    "presented",
+                    "(Landroid/app/Activity;)V",
+                    &[JValue::Object(activity.as_obj())],
+                )
+                .map(drop),
+            None => Ok(()),
+        });
+        told.map_err(|err| describe(&mut env, err))
+    });
+    if let Err(err) = told {
+        log::warn!("nfc: presented: {err}");
+    }
+}
+
 pub(crate) fn backend() -> Arc<dyn Backend> {
     static ONE: OnceLock<Arc<AndroidNfc>> = OnceLock::new();
     ONE.get_or_init(|| Arc::new(AndroidNfc::default())).clone()

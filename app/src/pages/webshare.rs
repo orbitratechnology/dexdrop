@@ -67,6 +67,12 @@ fn stop() {
     bridge::send(Command::StopWebShare);
 }
 
+/// The engine stopped sharing (half an hour with no request, or it could not
+/// go on): the sheet goes too.
+pub fn ended() {
+    opened().set(Opened(false));
+}
+
 /// Whether the sheet shows (the shell's keys stay off the page meanwhile).
 pub fn showing() -> bool {
     opened().get().0
@@ -96,16 +102,6 @@ pub fn row(
 
 /// The sheet, mounted by the shell.
 pub fn sheet() -> impl IntoElement {
-    // Stopped by the engine (half an hour with no request, or it could not
-    // start): the sheet goes too.
-    let was = signal(false);
-    effect(move || {
-        let on = engine::web_share().with(|engine::WebShareState(s)| s.is_some());
-        if was.get_untracked() && !on {
-            opened().set(Opened(false));
-        }
-        was.set(on);
-    });
     ui::panel_sheet(
         "Share with a browser",
         "webshare-close",

@@ -5,6 +5,9 @@
 //! (an engine in this test) whose invitation the app takes, as
 //! `tests/take.rs` does.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
@@ -96,7 +99,7 @@ fn take_a_file(sounds: bool) -> (Vec<String>, Vec<String>) {
     config.environment.window = config.viewport;
     config.environment.os = Os::MacOs;
     config.environment.platform = Some("macos");
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     app.press("id:receive").unwrap();
     app.wait_for_within("id:take-open", Duration::from_secs(10))

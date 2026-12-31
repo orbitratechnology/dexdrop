@@ -1,6 +1,9 @@
 //! Sending to several devices, headless: a computer with two devices it
 //! knows, files dropped on Send, then each device tapped in the list.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::time::Duration;
 
 use dexdrop_core::{
@@ -51,7 +54,7 @@ fn start() -> (Headless, tempfile::TempDir) {
     config.environment.window = config.viewport;
     config.environment.os = Os::MacOs;
     config.environment.platform = Some("macos");
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     (app, dir)
 }
@@ -123,12 +126,12 @@ fn devices_clear_the_tab_bar_on_a_small_phone() {
     config.environment.window = config.viewport;
     config.environment.os = Os::Android;
     config.environment.platform = Some("android");
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
 
     let file = dir.path().join("talk.pdf");
     std::fs::write(&file, vec![7u8; 4096]).unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:send").unwrap();
     app.wait_for("id:pick-files").unwrap();
     app.press("id:pick-files").unwrap();

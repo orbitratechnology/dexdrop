@@ -219,7 +219,7 @@ pub fn hero_btn_with(
         .disabled_style(|s| s.opacity(0.4))
         .child(icon(i, 24.0, fg))
         .child(
-            text(move || fit(&label()))
+            text(label)
                 .text_size(px(size::SECTION))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(fg),
@@ -958,7 +958,7 @@ fn segments<T: Copy + PartialEq + 'static>(
                         .accessibility_label(*label)
                         .children(glyph.map(|g| icon(g, 16.0, tint).accessible(false)))
                         .child(
-                            text(fit(label))
+                            text(*label)
                                 .text_size(px(size::SMALL))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(tint),

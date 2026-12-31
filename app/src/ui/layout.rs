@@ -46,7 +46,7 @@ pub const ANDROID_TAB_BAR: f32 = 64.0;
 /// Whether the app draws its own tab bar: in a narrow window on a desktop
 /// or the web, which have no system tab bar. Phones show the system's
 /// (iOS's in the app's colors; Android's Material bar in the theme's
-/// background, which NSH 0.9 gives it).
+/// background, which NSH gives it).
 pub fn drawn_tabs() -> bool {
     !mobile()
 }
@@ -183,19 +183,9 @@ pub fn window_bar(id: &str, content: impl IntoElement + 'static) -> AnyElement {
     }
     view()
         .test_id(id)
-        // The app's padding on a view inside the bar: the bar's own padding
-        // is the room it keeps for the window controls, which a padding set
-        // on it would replace (docs/title-bar).
-        .child(
-            nsh_base::title_bar().child(
-                view()
-                    .flex_1()
-                    .flex_row()
-                    .items_center()
-                    .px(px(super::space::M))
-                    .child(content),
-            ),
-        )
+        // The bar adds this padding to the room it keeps for the window
+        // controls (docs/title-bar).
+        .child(nsh_base::title_bar().px(px(super::space::M)).child(content))
         .into_element()
 }
 
@@ -231,8 +221,9 @@ pub fn in_window<R>(f: impl FnOnce() -> R) -> R {
 /// once.
 ///
 /// `end` names this end among its siblings (`Element::key`), differently
-/// at each end: a region made again matches an unnamed element with the
-/// old one of its kind and keeps that view, so nothing would leave and
+/// at each end: the app's steps are the runs of a `dynamic`, which changes
+/// a view of the same kind in place whatever its shared key (only a `when`
+/// and its `otherwise` make such views anew), so nothing would leave and
 /// nothing would pair.
 pub fn shared_bounds(key: impl Into<std::sync::Arc<str>>, end: &'static str) -> View {
     let key: std::sync::Arc<str> = key.into();

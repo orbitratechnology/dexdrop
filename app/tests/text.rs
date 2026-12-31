@@ -3,6 +3,9 @@
 //! line, on a Mac-sized window (a third choice) and on an Android phone
 //! (a link under the heading).
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::time::Duration;
 
 use nsh_core::{element::Os, geometry::size, prelude::px};
@@ -31,7 +34,7 @@ fn start(os: Os, platform: &'static str, w: f32, h: f32) -> (Headless, tempfile:
     config.environment.window = config.viewport;
     config.environment.os = os;
     config.environment.platform = Some(platform);
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     (app, dir)
 }

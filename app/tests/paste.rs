@@ -4,6 +4,9 @@
 //! cannot fake the system's clipboard files and images, so the app's seam
 //! (`dexdrop_app::set_clipboard_for_tests`) stands in for them.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::{
     sync::{Mutex, MutexGuard},
     time::Duration,
@@ -46,7 +49,7 @@ fn start(os: Os) -> (Headless, tempfile::TempDir, MutexGuard<'static, ()>) {
         Os::Linux => "linux",
         _ => "macos",
     });
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for_within("Nearby", Duration::from_secs(10))
         .unwrap();
     (app, dir, one)

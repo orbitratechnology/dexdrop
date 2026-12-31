@@ -732,7 +732,7 @@ fn this_browser(me: ReadSignal<String>) -> impl IntoElement {
         .bg(ui::surface)
         .child(ui::dot(|| Tone::Success))
         .child(
-            text(move || ui::fit(&me.get()))
+            text(move || me.get())
                 .flex_shrink(1.0)
                 .number_of_lines(1)
                 .accessible(false)

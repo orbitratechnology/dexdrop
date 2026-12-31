@@ -10,7 +10,7 @@ use dexdrop_core::{
     unix_now,
 };
 use nsh_base::theme;
-use nsh_core::{file_dialog::OpenDialog, prelude::*};
+use nsh_core::{element::Answer, prelude::*};
 
 use crate::state::engine;
 use crate::{
@@ -212,13 +212,23 @@ pub fn remove(path: PathBuf) {
     }
 }
 
-/// Desktops: the system's open dialog.
-pub fn choose(dialog: OpenDialog) {
-    let picked = pick_paths(dialog.multiple(true).button_label("Choose"));
+/// Desktops: files from the system's open dialog.
+pub fn choose_files() {
+    chosen(file_dialog().button_label("Choose").open_files());
+}
+
+/// Desktops: folders from the system's open dialog.
+pub fn choose_folders() {
+    chosen(file_dialog().button_label("Choose").open_folders());
+}
+
+/// Selects what the dialog answers: nothing when it was cancelled (an empty
+/// list). Where the system has no such dialog, the picker with copies.
+fn chosen(picked: Answer<Result<Vec<PathBuf>, String>>) {
     spawn(async move {
         match picked.await {
-            Ok(Some(paths)) => select(paths),
-            Ok(None) => {}
+            Ok(paths) if paths.is_empty() => {}
+            Ok(paths) => select(paths),
             Err(_) => choose_staged(Kind::Files),
         }
     });
@@ -373,7 +383,7 @@ fn choose_staged(kind: Kind) {
             Kind::Apks => "Getting your APK files…".into(),
         }));
         // Videos, files and APKs: the system's document picker through
-        // `pick_paths`, which copies each file to app storage without
+        // `file_dialog`, which copies each file to app storage without
         // holding it in memory and with no size limit, so a 5 GB video
         // can be sent. Photos keep the photo library's picker.
         if kind != Kind::Photos {
@@ -385,14 +395,15 @@ fn choose_staged(kind: Kind) {
                 Kind::Apks => Some(FileFilter::new("Android apps", ["apk"])),
                 _ => None,
             };
-            let mut dialog = OpenDialog::files().multiple(true).button_label("Choose");
-            if let Some(filter) = filter {
-                dialog = dialog.filter(filter);
-            }
-            let picked = pick_paths(dialog);
+            let picked = file_dialog()
+                .button_label("Choose")
+                .filters(filter)
+                .open_files();
             detached(async move {
                 match picked.await {
-                    Ok(Some(paths)) => {
+                    // Cancelled.
+                    Ok(paths) if paths.is_empty() => set_loading(None),
+                    Ok(paths) => {
                         let staging = bridge::state_dir("staging");
                         let moved = blocking(move || adopt(paths, &staging)).await;
                         set_loading(None);
@@ -400,7 +411,6 @@ fn choose_staged(kind: Kind) {
                             select(paths);
                         }
                     }
-                    Ok(None) => set_loading(None),
                     // No path picker here: the byte picker, with its limit.
                     Err(_) => choose_bytes(kind),
                 }
@@ -679,14 +689,14 @@ fn sources() -> Vec<Source> {
                 label: "Choose files",
                 detail: "Any kind, any size",
                 hue: ui::Source::Files,
-                pick: || choose(OpenDialog::files()),
+                pick: choose_files,
             },
             Source {
                 icon: Icon::Folder,
                 label: "Choose folder",
                 detail: "Everything in it, as it is",
                 hue: ui::Source::Folder,
-                pick: || choose(OpenDialog::folders()),
+                pick: choose_folders,
             },
             Source {
                 icon: Icon::Doc,
@@ -2235,19 +2245,15 @@ fn take_qr_photo(then: impl FnOnce(String) + 'static) {
 /// Reads a QR invitation from a screenshot or photo (FR-025).
 pub fn read_qr_picture(then: impl FnOnce(String) + 'static) {
     if desktop_platform() {
-        let picked = pick_paths(
-            OpenDialog::files()
-                .filter(nsh_core::file_dialog::FileFilter::new(
-                    "Pictures",
-                    ["png", "jpg", "jpeg", "webp"],
-                ))
-                .button_label("Read"),
-        );
+        let picked = file_dialog()
+            .filter(nsh_core::file_dialog::FileFilter::new(
+                "Pictures",
+                ["png", "jpg", "jpeg", "webp"],
+            ))
+            .button_label("Read")
+            .open_file();
         spawn(async move {
-            let Ok(Some(paths)) = picked.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
+            let Ok(Some(path)) = picked.await else {
                 return;
             };
             let read = bridge::off_thread(move || std::fs::read(path)).await;

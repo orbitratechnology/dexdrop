@@ -16,6 +16,9 @@
 //! network" (`receive-local-browser`) shares to receive only. Pictures in
 //! `target/shots/webshare`.
 
+#[path = "common/window.rs"]
+mod window;
+
 #[path = "common/shot.rs"]
 mod shot;
 
@@ -89,7 +92,7 @@ fn start(dir: &std::path::Path, os: Os, width: f32, height: f32, dark: bool) -> 
     if dark {
         config.environment.color_scheme = ColorScheme::Dark;
     }
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     app
 }
@@ -134,7 +137,7 @@ fn a_browser_on_the_network_takes_and_sends_files() {
 
     let mut app = start(&dir.path().join("mac"), Os::MacOs, 1040.0, 720.0, false);
     let camera = shot::Camera::attach(&mut app);
-    app.on_pick_paths(vec![file.clone()]).unwrap();
+    app.on_open_dialog(vec![file.clone()]).unwrap();
     app.press("id:send").unwrap();
     app.wait_for("id:pick-files").unwrap();
     app.press("id:pick-files").unwrap();

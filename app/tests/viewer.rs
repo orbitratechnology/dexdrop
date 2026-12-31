@@ -3,6 +3,9 @@
 //! with NSH's audio player (the test's fake speaker): Play and Pause, its
 //! position dragged to seek, and its end.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::time::Duration;
 
 use nsh_core::{
@@ -45,7 +48,7 @@ fn a_song_plays_pauses_seeks_and_ends() {
     config.environment.window = config.viewport;
     config.environment.os = Os::MacOs;
     config.environment.platform = Some("macos");
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     dexdrop_app::set_clipboard_for_tests(Some((vec![format!("file://{}", song.display())], None)));
     app.press_key("mod+v").unwrap();

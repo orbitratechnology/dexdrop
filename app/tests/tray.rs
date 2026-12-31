@@ -4,6 +4,9 @@
 //! quits again. The tray and the quit mode are read from the desktop
 //! commands the app sends, as a platform would get them.
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::time::Duration;
 
 use nsh_core::{
@@ -44,7 +47,7 @@ fn start_on(menu_bar: bool, os: Os) -> (Headless, tempfile::TempDir) {
     config.environment.window = config.viewport;
     config.environment.os = os;
     config.environment.platform = Some(if os == Os::Linux { "linux" } else { "macos" });
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     app.wait_for("Nearby").unwrap();
     (app, dir)
 }

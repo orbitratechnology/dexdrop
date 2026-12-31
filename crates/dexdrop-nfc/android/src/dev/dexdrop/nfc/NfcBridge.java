@@ -20,7 +20,6 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -48,8 +47,8 @@ import java.util.concurrent.TimeUnit;
  * <p>The lifecycle (docs/NFC.md, "Android's lifecycle"):
  * <ul>
  *   <li>Reader mode belongs to an activity in front. This bridge follows
- *   the activity in front from when it is made (the app makes it at start)
- *   and turns reader mode on for whichever one is resumed while a read
+ *   the activity in front from when it is made (the app makes it at start,
+ *   and says which one shows it then: {@link #presented}) and turns reader mode on for whichever one is resumed while a read
  *   waits; ending the read turns it off for every activity it was turned on
  *   for, so no activity keeps reader mode (which turns this phone's card
  *   off) after its read.
@@ -129,7 +128,6 @@ public final class NfcBridge {
     public NfcBridge(Context context) {
         this.context = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         this.card = new ComponentName(this.context, ApduService.class);
-        front = new WeakReference<>(nshFront(this.context));
         if (this.context instanceof Application) {
             ((Application) this.context).registerActivityLifecycleCallbacks(new Follower());
         }
@@ -148,19 +146,20 @@ public final class NfcBridge {
     }
 
     /**
-     * The activity in front as NSH follows it (its runtime's
-     * {@code Permissions.front()}), for a bridge made after it came to front.
-     * {@code null} when NSH has no such method.
+     * {@code activity} shows the app now, for a bridge made after it came
+     * to the front (NSH's {@code presenting_activity}). The one resumed
+     * since, if any, stays. UI thread.
      */
-    private static Activity nshFront(Context context) {
+    public void presented(Activity activity) {
         try {
-            Class<?> permissions = Class.forName("com.longbridge.nsh.Permissions", false, context.getClassLoader());
-            Method method = permissions.getDeclaredMethod("front");
-            method.setAccessible(true);
-            Object activity = method.invoke(null);
-            return activity instanceof Activity ? (Activity) activity : null;
+            if (activity == null || front.get() != null) {
+                return;
+            }
+            front = new WeakReference<>(activity);
+            prefer(activity, true);
+            follow(activity);
         } catch (Throwable e) {
-            return null;
+            Log.w(TAG, "presented", e);
         }
     }
 

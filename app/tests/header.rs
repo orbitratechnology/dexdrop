@@ -5,6 +5,9 @@
 //! page's Clear button and no bar items. The bar items are read from the
 //! screens' configuration as the platform gets it (mount items).
 
+#[path = "common/window.rs"]
+mod window;
+
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -63,7 +66,7 @@ fn start(os: Os) -> (Headless, tempfile::TempDir, Bar) {
     config.environment.window = config.viewport;
     config.environment.os = os;
     config.environment.platform = Some(if phone { "ios" } else { "macos" });
-    let mut app = Headless::start(config).unwrap();
+    let mut app = window::start(config).unwrap();
     let bar: Bar = Arc::default();
     let seen = bar.clone();
     app.observe(move |_, batch| {

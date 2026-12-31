@@ -108,8 +108,12 @@ mod native {
         {
             dexdrop_net::use_android_context();
             // Follows the activity in front from now on, for reading by
-            // tapping phones (docs/NFC.md).
+            // tapping phones (docs/NFC.md), starting with the one that
+            // shows the app now.
             dexdrop_nfc::use_android_context();
+            drop(run_on_main_thread(|| {
+                dexdrop_nfc::use_presented_activity(nsh::presenting_activity);
+            }));
         }
         let platform = os().name();
         let (state, downloads) = dirs(platform);
@@ -291,22 +295,48 @@ mod native {
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Generation(u64);
 
-/// Commands sent while the engine starts, sent to it once it runs.
+/// Commands sent while the engine starts, sent to it once it runs (`None`
+/// from then on). The app opens with it starting. Kept in a cell, not
+/// written as a signal: nothing shows it, and effects send commands
+/// (`device::keep_picked` does as the app opens).
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Default)]
-struct Starting(Option<Vec<Command>>);
+#[derive(Clone)]
+struct Starting(std::rc::Rc<std::cell::RefCell<Option<Vec<Command>>>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for Starting {
+    fn default() -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(Some(Vec::new()))))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Starting {
+    /// Keeps `command` for the engine to come; false when none is starting.
+    fn keep(&self, command: Command) -> bool {
+        match self.0.borrow_mut().as_mut() {
+            Some(waiting) => {
+                waiting.push(command);
+                true
+            }
+            None => false,
+        }
+    }
+}
 
 /// Starts the engine (off the UI thread) and applies its events to the
 /// model. Until it runs, the model has no status ("Starting…") and
 /// commands wait for it.
 pub fn start() {
+    // A restart queues again; the first start finds it so.
     #[cfg(not(target_arch = "wasm32"))]
-    global::<Starting>().set(Starting(Some(Vec::new())));
+    let starting = global::<Starting>().get_untracked();
     #[cfg(not(target_arch = "wasm32"))]
-    spawn(async {
+    starting.0.borrow_mut().get_or_insert_default();
+    #[cfg(not(target_arch = "wasm32"))]
+    spawn(async move {
         let started = native::start().await;
-        let waiting = global::<Starting>().with_untracked(|s| s.0.clone().unwrap_or_default());
-        global::<Starting>().set(Starting(None));
+        let waiting = starting.0.borrow_mut().take().unwrap_or_default();
         match started {
             Ok(mut events) => {
                 for command in waiting {
@@ -416,10 +446,11 @@ pub fn send(command: Command) {
     #[cfg(not(target_arch = "wasm32"))]
     match native::handle() {
         Some(engine) => engine.send(command),
-        None if global::<Starting>().with_untracked(|s| s.0.is_some()) => {
-            global::<Starting>().update(|s| s.0.get_or_insert_with(Vec::new).push(command));
+        None => {
+            if !global::<Starting>().get_untracked().keep(command) {
+                toast(NoticeKind::Error, "The transfer service is not running.");
+            }
         }
-        None => toast(NoticeKind::Error, "The transfer service is not running."),
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -515,7 +546,12 @@ fn apply(event: Event) {
         Event::Pairing(pairing) => engine::pairing().set(engine::PairingState(pairing)),
         Event::PairRequest(request) => engine::pair_request().set(engine::PairAsk(request)),
         Event::Links(links) => engine::links().set(engine::Links(links)),
-        Event::WebShare(share) => engine::web_share().set(engine::WebShareState(share)),
+        Event::WebShare(share) => {
+            if share.is_none() && engine::web_share().with_untracked(|s| s.0.is_some()) {
+                crate::pages::webshare::ended();
+            }
+            engine::web_share().set(engine::WebShareState(share));
+        }
         Event::PairingUsed { code, by } => {
             if code {
                 engine::code().set(engine::Code(None));

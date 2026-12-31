@@ -6,7 +6,7 @@ use dexdrop_core::{
     store::TrustedPeer,
 };
 use nsh_base::theme;
-use nsh_core::{file_dialog::OpenDialog, prelude::*};
+use nsh_core::prelude::*;
 
 use crate::state::engine;
 use crate::{
@@ -110,6 +110,8 @@ fn device() -> impl IntoElement {
                                 .on_change(move |v: &str| draft.set(v.to_owned()))
                                 .on_submit(move |_: &str| save())
                                 .placeholder("Device name")
+                                // A name, not words: no corrections.
+                                .auto_correct(false)
                                 .w(px(220.0)),
                         )
                         .child(ui::icon_btn(Icon::Check, "Save", Variant::Primary).on_press(save))
@@ -322,11 +324,9 @@ fn receiving() -> impl IntoElement {
 
 /// Computers: the system's folder dialog chooses where files go.
 fn choose_folder() {
-    let picked = pick_paths(OpenDialog::folders().button_label("Use this folder"));
+    let picked = file_dialog().button_label("Use this folder").open_folder();
     spawn(async move {
-        if let Ok(Some(paths)) = picked.await
-            && let Some(dir) = paths.into_iter().next()
-        {
+        if let Ok(Some(dir)) = picked.await {
             bridge::send(Command::SetDownloadDir(Some(dir)));
         }
     });

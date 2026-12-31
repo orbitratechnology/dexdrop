@@ -89,7 +89,7 @@ fn receive_starts_and_stops_a_direct_link() {
     app.press("id:send").unwrap();
     let file = _dir.path().join("trip.jpg");
     std::fs::write(&file, b"a photo").unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:pick-files").unwrap();
     app.wait_for_within("id:next", Duration::from_secs(5))
         .unwrap();

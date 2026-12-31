@@ -1,6 +1,6 @@
 //! Documents picked in place on iOS (`ios-doc`): the system's document
 //! picker in open mode (`UIDocumentPickerViewController`, `asCopy: false`)
-//! hands over the provider's own files, not copies (NSH's `pick_paths`
+//! hands over the provider's own files, not copies (NSH's `file_dialog`
 //! copies). Each one is kept as a bookmark of its URL, the item's token,
 //! resolved when the item is described or read; its security scope is open
 //! only while that happens (a transfer's read included), so nothing stays

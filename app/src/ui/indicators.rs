@@ -32,9 +32,6 @@ pub fn countdown_bar(
         .accessibility_value(move || {
             let s = seconds();
             Some(nsh_core::AccessibilityValue {
-                min: None,
-                max: None,
-                now: None,
                 text: Some(
                     match s {
                         1 => "1 second left".to_owned(),

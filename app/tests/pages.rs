@@ -86,7 +86,7 @@ fn pushed_pages_have_the_whole_height_on_phones() {
             .unwrap();
         let file = dir.path().join("notes.txt");
         std::fs::write(&file, b"hello").unwrap();
-        app.on_pick_paths(vec![file]).unwrap();
+        app.on_open_dialog(vec![file]).unwrap();
         app.press("id:pick-files").unwrap();
         app.wait_for_within("id:next", Duration::from_secs(5))
             .unwrap();
@@ -101,9 +101,7 @@ fn pushed_pages_have_the_whole_height_on_phones() {
         );
         // A press there is the page's, not the bar's.
         app.press("id:next").unwrap();
-        // The devices page: its title is the system header's, which NSH
-        // 0.10's headless engine leaves out on phones, so its contents.
-        app.wait_for_within("id:send-to-browser", Duration::from_secs(5))
+        app.wait_for_within("text:Send to", Duration::from_secs(5))
             .unwrap();
     }
 }

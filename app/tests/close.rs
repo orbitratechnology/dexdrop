@@ -87,7 +87,7 @@ const SETTINGS: &str = r#"{"local_network_explained":true,"device_name":"Test"}"
 fn choose_a_file(app: &mut Headless, dir: &tempfile::TempDir) {
     let file = dir.path().join("plan.pdf");
     std::fs::write(&file, vec![9u8; 4096]).unwrap();
-    app.on_pick_paths(vec![file]).unwrap();
+    app.on_open_dialog(vec![file]).unwrap();
     app.press("id:send").unwrap();
     app.wait_for_within("id:pick-files", WAIT).unwrap();
     app.press("id:pick-files").unwrap();
